@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.20.3 (see §15). MCP health that names each failure and repairs every location, and an MCP start that no longer blocks the handshake
+**Latest release:** v0.21.0 (see §15). Self-serve PerunChat key provisioning from the dashboard, plus a friends-card layout fix
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3172,6 +3172,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-09 — v0.21.0: Self-serve PerunChat key provisioning from the dashboard, plus a friends-card layout fix
+
 ### 2026-11-25 — v0.20.3: MCP health that names each failure and repairs every location, and an MCP start that no longer blocks the handshake
 
 ### 2026-11-23 — v0.20.2: Fastmcp pin and the memory kernel, above the 0.20 line

@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.21.0
+
+*Released 2026-12-09.*
+
 ### Added
 
 * **PerunChat keys can be created from the Perun dashboard.** The PerunChat page
