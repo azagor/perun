@@ -4,7 +4,73 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Added
+
+* **PerunChat keys can be created from the Perun dashboard.** The PerunChat page
+  no longer sends you to the company website: it offers **Create my API key**
+  (agent id pre-filled from the hostname, room scopes, label), then Perun asks
+  the gateway for the key on your behalf, stores it in `config.json` (encrypted
+  when a password or `PERUN_PASSWORD` is available) and restarts the chat
+  bridge once the running process can read the new key. A stored key can be
+  **rotated** in place, **revealed** to a loopback
+  dashboard, or replaced when the gateway reports it revoked; registering a
+  second key is refused without an explicit recovery step, and a stored key
+  that is encrypted but locked (no password available to the process) is still
+  treated as configured. The mint call is
+  server-to-server (`POST /api/perunchat/register` → `POST /api/v1/keys`), so
+  the plaintext key never reaches the browser from the mint and is never
+  logged; the response carries only `agent_id`, `key_prefix`, `encrypted`,
+  `password_source`, `needs_password` and whether the bridge restarted, and the
+  dashboard reveals the key through the loopback-only `/api/perunchat/key`.
+  Rotating an encrypted key keeps it encrypted, a form password is adopted by
+  the running process, and an endpoint override is limited to the public
+  gateway, loopback/private hosts and the already-configured host. Gateway rate
+  limits (429), duplicate agent ids (409) and revoked keys (401) are surfaced
+  verbatim.
+
+### Docs
+
+* Documentation audited against the v0.20.3 code. `docs/CODEMAP.md` now names the
+  command handlers it had never listed (`checks`, `agent-catalog`,
+  `dependencies`/`deploy-plan`, the `memory`/`forget`/`supersede` group,
+  `proposals-mcp`) and the dashboard's `vscode_launch.js`. `README.md`'s layout
+  lists the modules and directories added since it was written (`agent_policy`,
+  `agent_catalog`, `agent_assignments`, `checks.py`, `mcp_health.py`,
+  `telegram_format.py`, `vscode_*`, `instructions/`, `data/`,
+  `extensions/vscode/`), its CLI block lists `mcp-health`, and `tools/` names
+  `agency_index.py` and `check-installer-exclusions.py`. The duplicated `§9.1`
+  heading in `docs/TECHNICAL_DOCUMENTATION.md` is fixed (VS Code is §9.2, agent
+  rosters §9.3). `docs/DESIGN.md` and `docs/AGENTS_OPTIMIZATION.md` carry the
+  re-measured kernel sizes (3,634 B managed block; 27,580 B for Perun's own
+  `AGENTS.md`) instead of the migration-time figures, and `AGENTS.md` plus the
+  `.perun/context` docs document the `perun mcp-health` repair path.
+
+* Documentation re-audited after the self-serve key provisioning fix: `README.md`,
+  `docs/TECHNICAL_DOCUMENTATION.md` (§10), `docs/CODEMAP.md` (endpoint group and
+  `test_perunchat_proxy.py`) and `AGENTS.md` now describe the conditional bridge
+  restart, the locked-key rule and the endpoint allowlist (`ws://`/`wss://`,
+  no embedded credentials), and
+  `docs/AGENTS_OPTIMIZATION.md` carries freshly measured sizes (3,634 B global
+  managed block; 27,580 B for Perun's own `AGENTS.md`; trading-bot at 121,429 B).
+
+### Fixed
+
+* **Provisioning only persists a well-formed WebSocket endpoint.** The endpoint
+  field used to be checked by host alone, so `ws://user:pass@…` would have been
+  written to `config.json` and the activity log in plain text, and an `http://`
+  URL would have been stored as the chat endpoint. It now accepts only
+  `ws://`/`wss://` without userinfo (and still only the public gateway,
+  loopback/private hosts or the configured host). Regression tests cover the
+  rejected shapes, the `.local` allowance, lock release after a failed
+  provisioning, and the `needs_password` path that must not restart the bridge.
+
+* **The PerunChat friends card no longer spills out of its column.** The friend
+  row's action group was `flex: 0 0 auto`, so at the four-column grid width it
+  kept its max-content width and its buttons ran past the card edge — the
+  **Remove** button was clipped and overlapped the next card. The actions can
+  now shrink and wrap inside the card, long agent ids break instead of widening
+  the row, blocked/trusted rows wrap the same way, and `.btn.small` (the class
+  the social rows use) finally gets the compact style it was asking for.
 
 ## v0.20.3
 

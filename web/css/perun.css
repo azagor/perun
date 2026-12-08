@@ -199,7 +199,7 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
 .btn.ghost:hover { color: var(--text-primary); background: var(--bg-card-hover); }
 .btn.danger { border-color: rgba(224,90,90,.4); color: var(--red); }
 .btn.danger:hover { background: rgba(224,90,90,.12); border-color: var(--red); }
-.btn.sm { padding: 5px 10px; font-size: .76rem; }
+.btn.sm, .btn.small { padding: 5px 10px; font-size: .76rem; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn:disabled:hover { border-color: var(--border-strong); color: var(--text-primary); }
 
@@ -521,6 +521,10 @@ select { cursor: pointer; }
 .perunchat-needs-you { border: 1px solid var(--amber); border-radius: var(--radius-sm); padding: 8px 10px; margin: 8px 0; background: rgba(224, 168, 60, .08); font-size: .86rem; }
 .perunchat-list-box { min-height: 80px; }
 .perunchat-list-box .row:last-child { border-bottom: none; }
+/* Social rows hold an agent id and one or more buttons; when the card narrows
+   the buttons move under the id instead of spilling past the card edge. */
+.perunchat-list-box .row { flex-wrap: wrap; row-gap: 6px; }
+.perunchat-list-box .row > span { min-width: 0; overflow-wrap: anywhere; }
 /* Friends list: the presence dot is its own flex item, so a wrapped or long
    name can never push it onto a line of its own. The actions wrap as a group
    instead of squeezing the identity line, which is how the card adapts. */
@@ -528,7 +532,7 @@ select { cursor: pointer; }
 .pc-friend-who { flex: 1 1 18ch; min-width: 12ch; gap: 6px; align-items: flex-start; }
 .pc-friend-status { flex: none; line-height: 1; }
 .pc-friend-name { min-width: 0; overflow-wrap: anywhere; }
-.pc-friend-actions { flex: 0 0 auto; margin-left: auto; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pc-friend-actions { flex: 0 1 auto; min-width: 14ch; margin-left: auto; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .perunchat-reply-bar { display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: rgba(201, 162, 39, 0.08); border: 1px solid var(--border-strong); font-size: 13px; }
 
 /* ==========================================================================

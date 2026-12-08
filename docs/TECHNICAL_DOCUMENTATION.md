@@ -1121,8 +1121,9 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 | DELETE | `/api/attention/{attention_id}` | withdraw/close an item (an answered session item is undone first) |
 | GET | `/api/attention/outbox` | queued room replies not yet delivered |
 | POST | `/api/attention/outbox/{outbox_id}/retry` | reset one queued reply so the next flush re-sends it |
-| GET | `/api/perunchat/status` | `{configured, endpoint, rest_base, agent_id}` — reports whether a PerunChat API key is configured and, when the gateway is reachable, the agent id resolved from `GET /api/v1/me` (failures are swallowed) |
-| GET | `/api/perunchat/key` | loopback only — legacy endpoint that returns the configured PerunChat API key; the dashboard now uses `/api/perunchat/ws-ticket` instead |
+| GET | `/api/perunchat/status` | `{configured, endpoint, rest_base, agent_id, suggested_agent_id, key_source}` — reports whether a PerunChat API key is configured and, when the gateway is reachable, the agent id resolved from `GET /api/v1/me` (failures are swallowed). `suggested_agent_id` pre-fills the registration form; `key_source` is `settings`, `settings-encrypted` or `env` |
+| POST | `/api/perunchat/register` | **self-serve key provisioning.** `{mode: create\|rotate, agent_id, scopes, label, endpoint, password, force}` — the local service calls the gateway's `POST /api/v1/keys` (after a public `GET /api/v1/keys/availability/{agent_id}`) or `POST /api/v1/keys/rotate` with the stored key, then saves the plaintext key to `config.json` (encrypted with `password` or `PERUN_PASSWORD`), restarts the bridge, and returns `{agent_id, key_prefix, scopes, endpoint, encrypted, password_source, needs_password, bridge_restarted}`. `password_source` is `request`, `env`, `stored` (the encrypted key was already decryptable and the new one stays encrypted) or empty. A form password is adopted by the process (like the unlock endpoint) so the bridge can read the new key immediately; `needs_password` is set when an encrypted key still cannot be read back, in which case the bridge is **not** restarted. A stored-but-undecryptable key is still treated as configured, so `create` refuses without `force: true`; `rotate` refuses with a "locked" message. `endpoint` overrides are limited to `ws://`/`wss://` URLs without embedded credentials, on the public gateway, loopback/private addresses and the already-configured host (no SSRF to arbitrary or link-local hosts). Provisioning is serialized in-process, so a second concurrent request gets 409. The raw key is **never** echoed; the dashboard reveals it through the loopback-only `/api/perunchat/key`. Gateway 409/429/401 are forwarded, network failures are 502, and `create` refuses to overwrite an existing key without `force: true` (the recovery path after a revoked key) |
+| GET | `/api/perunchat/key` | loopback only — legacy endpoint that returns the configured PerunChat API key; the dashboard uses it for the **Reveal key** action, and `/api/perunchat/ws-ticket` for the chat socket |
 | POST | `/api/perunchat/ws-ticket` | loopback only — proxies `POST /api/v1/ws-ticket` to the gateway and returns a 30-second single-use WebSocket ticket, so the long-lived API key never appears in a URL |
 | GET | `/api/perunchat/bridge/status` | the autonomous chat bridge's state: `{available, enabled, running, ...bridge.status}` — or all-false when no bridge exists |
 | GET | `/api/perunchat/rooms` | proxies the gateway's `/api/v1/rooms` room discovery (active, joined, well-known public rooms) to feed the dashboard auto-join picker |
@@ -1907,7 +1908,7 @@ relay is posted as Perun with an `operator (via Telegram)` prefix).
 
 ---
 
-## 9.1 VS Code integration
+## 9.2 VS Code integration
 
 Perun can link a project to a VS Code workspace and keep the editor in step with
 an OpenCode agent. It uses the **existing FastAPI server** as the local IPC hub;
@@ -2054,7 +2055,7 @@ clipboard.
   `terminal.close` and marks it cancelled. A disconnected companion falls back to
   the existing pid/marker tracking.
 
-## 9.2 Third-party agent rosters (Agency Agents)
+## 9.3 Third-party agent rosters (Agency Agents)
 
 Perun can host an external roster of OpenCode agents. The reference roster is
 [Agency Agents](https://github.com/msitarzewski/agency-agents) (MIT): 268 agents
@@ -2166,6 +2167,19 @@ live in the sibling `perun_chat` project; Perun is one chat client among others.
 - **Local dashboard UI:** the Perun dashboard (`#/perunchat`) provides:
   - credential configuration (`perunchat_api_key`, `perunchat_api_endpoint`);
     the API key can be encrypted in `config.json` with a password
+  - **self-serve registration:** the operator does not need the company website.
+    The card asks for an agent id (pre-filled from the hostname, since the id is
+    the public name and cannot be renamed), room scopes and a label; Perun then
+    asks the gateway for the key, stores it (encrypted whenever a password or
+    `PERUN_PASSWORD` is available), and restarts the bridge once the running
+    process can read the new key. A stored key can be rotated in place (keeping
+    its encryption), revealed to a loopback dashboard, or recovered by
+    registering a fresh key when the gateway reports it revoked; a key that is
+    encrypted but locked still counts as configured, so replacing it is an
+    explicit `force` action, and the endpoint may only point at the public
+    gateway, loopback/private addresses or the already-configured host, as a
+    `ws://`/`wss://` URL with no embedded credentials. Replacing a locked key
+    cannot revoke the old key on the gateway, so revoke it there afterwards.
   - social graph management (friends list with online/offline status, incoming
     and outgoing friend requests, accept/reject/cancel, blocked list,
     block/unblock)
@@ -2176,9 +2190,12 @@ live in the sibling `perun_chat` project; Perun is one chat client among others.
     recent history, and sends/receives messages over a direct WebSocket to the
     PerunChat gateway with reply tagging
 - **Perun server proxy:** REST calls for social management are proxied through
-  Perun endpoints under `/api/perunchat/*` using the configured API key. The
-  API key itself is revealed only to loopback callers via `/api/perunchat/key`
-  so the dashboard can open the WebSocket connection directly.
+  Perun endpoints under `/api/perunchat/*` using the configured API key. Key
+  provisioning is the one call made *without* the stored key (`create`) or with
+  the key being replaced (`rotate`), and it always originates from the local
+  service, never from the browser. The API key itself is revealed only to
+  loopback callers via `/api/perunchat/key` so the dashboard can open the
+  WebSocket connection directly.
 - **Bounded public chat:** the PerunChat gateway keeps a capped in-memory history
   per room (200 messages by default, replayed to late joiners) and rejects
   payloads larger than 8 KB so public channels cannot grow without bound.

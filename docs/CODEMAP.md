@@ -1679,8 +1679,14 @@ FastAPI app + SSE + static dashboard.
   `api_vscode_open_run()` (Mode B terminal request). Stop
   and Focus try `vscode_bridge.BRIDGE` before the OS terminal fallbacks.
 * Endpoint groups: health (`/api/health` — includes the `control` slug — and the
-  structured `/api/models`), PerunChat (`/api/perunchat/status`, `/api/perunchat/key`
-  kept for legacy loopback callers, and loopback-only `POST /api/perunchat/ws-ticket`
+  structured `/api/models`), PerunChat (`/api/perunchat/status`,
+  `POST /api/perunchat/register` — self-serve key mint/rotate through the gateway
+  (server-to-server, serialized by `_PC_PROVISION_LOCK`, endpoint restricted to
+  `ws://`/`wss://` URLs without embedded credentials on the public gateway,
+  loopback/private addresses and the configured host),
+  stored encrypted and never echoed; a locked key still counts as configured;
+  `/api/perunchat/key`
+  kept for loopback reveal, and loopback-only `POST /api/perunchat/ws-ticket`
   which proxies a 30 s single-use WebSocket ticket), providers (`/api/providers…` — read-only
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
   — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills`, `/api/tools`),
@@ -1734,7 +1740,9 @@ FastAPI app + SSE + static dashboard.
   optional logon task, `unlock` decrypts an encrypted token and starts/reloads
   the bridge, `send`),
   perunchat (`/api/perunchat/*`: `status` reports configuration plus the resolved
-  `agent_id`, `key` reveals the API key to loopback only,
+  `agent_id`, `key` reveals the API key to loopback only, `register` mints or
+  rotates the key through the gateway (stored encrypted, never echoed; a locked
+  key still counts as configured),
   `bridge/status` reports the autonomous bridge state, social endpoints proxy to
   the PerunChat gateway, `trusted` is the local trust list, `rooms` proxies the
   gateway's `/api/v1/rooms` room discovery (active/joined/well-known public
@@ -1762,7 +1770,17 @@ memory facts; `docs audit [slug] [--all]` checks CODEMAP file/identifier/version
 traceability),
 `cmd_context` (**`perun context list|get|search|sync|map|index|verify|stats|dedupe`** —
 the Context layer), `cmd_secret` (**`perun secret list|get|set|delete|password|status`**),
-`cmd_update` (**`perun update check|status|apply|dismiss`** - check GitHub releases and self-update Perun from the CLI or dashboard), `cmd_mcp`, `cmd_mcp_health` (**`perun mcp-health [--all | --directory DIR] [--server NAME] [--fix] [--selftest] [--json]`** - diagnose and repair the Perun MCP connection, one per location), `build_parser()`, `main()`.
+`cmd_memory_list` / `cmd_memory_stats` / `cmd_memory_repair`
+(**`perun memory stats|list|repair`**), `cmd_forget` (`perun forget <fact_id>`),
+`cmd_supersede` (`perun supersede <fact_id> <text>`), `cmd_checks`
+(**`perun checks list|add|remove|run|history`** — operator-declared verification,
+`checks.py`), `cmd_agent_catalog` (`perun agent-catalog …` — roster custody:
+status, available, installed, install, adopt, preflight, backup, accept, forget,
+remove, promote, team, limit; `agent_catalog.py`), `cmd_dependencies` (`perun
+dependencies <slug> [--impact]`, `registry.analyze_impact()`) and
+`cmd_deploy_plan` (`perun deploy-plan <slug> [--changed …] [--include-auto]`,
+`registry.get_deploy_plan()`),
+`cmd_update` (**`perun update check|status|apply|dismiss`** - check GitHub releases and self-update Perun from the CLI or dashboard), `cmd_mcp`, `cmd_proposals_mcp` (`perun proposals-mcp` - the `perun-proposals` stdio server), `cmd_mcp_health` (**`perun mcp-health [--all | --directory DIR] [--server NAME] [--fix] [--selftest] [--json]`** - diagnose and repair the Perun MCP connection, one per location), `build_parser()`, `main()`.
 * `_is_owner()` (best-effort owner check: always true on Windows, UID-checked on
   Unix), `_resolve_project_targets()` (owner-level `--all` includes hidden
   projects), `_context_project_id()` (slug/path → project id; the cwd's project by
@@ -2024,6 +2042,15 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   finishes the row; a network-uncertain failure leaves it stopable because the
   terminal may have opened. Exposed as `window.CardControls`
   and as a CommonJS module.
+* `web/js/vscode_launch.js` - the pure "can this project host the TUI in VS Code?"
+  decision, kept out of `perun.js` so `node --test` can cover it. Before asking
+  for a Mode B terminal the dashboard reads `/api/vscode/status?project=<slug>`,
+  and a machine-wide client count is not enough: `shouldAttemptVscode(status,
+  slug)` requires a client bound to *this* project, while `fallbackReason()`
+  returns `untrusted` (a Restricted window never hosts a run), `disconnected`,
+  or `unknown` (an older server that reports only the machine-wide count -
+  attempt and let the caller fall back). Exposed as `window.VSCodeLaunch` and as
+  a CommonJS module.
 * `web/js/perun.js` — SPA: `api()`, `toast()`, `modal()`, `confirmDialog()`,
   `router()`, `renderMarkdown()`, `modelSelect()`, `agentSelect()`, `multiSelect()`,
   `terminalId()`,
@@ -2377,9 +2404,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `test_shared_agent.py` — the `perun-shared` execution agent: the V2
   permissions array, graceful failure when the config dir is not writable, and
   prefixed guard tools in the execution prompt.
-* `test_perunchat_proxy.py` — the `/api/perunchat/*` proxy layer: status
-  (`agent_id`), key reveal restricted to loopback, room discovery, the trusted
-  list, and gateway-failure degradation.
+* `test_perunchat_proxy.py` - the `/api/perunchat/*` proxy layer: status
+  (`agent_id`), key reveal restricted to loopback, self-serve registration
+  (locked keys, encryption preserved on rotate, form-password adoption, endpoint
+  allowlist, one provisioning at a time), room discovery, the trusted list, and
+  gateway-failure degradation.
 * `test_control.py` — control plane: `ensure()` / `is_control()` / `resolve()`,
   the delete guard, and "a run with no project targets the orchestrator".
 * `test_orchestrator_agent.py` — the control-plane `perun-orchestrator` agent:

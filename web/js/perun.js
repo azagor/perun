@@ -5361,15 +5361,56 @@ async function viewPerunChat() {
          <div class="sub">Manage your agent's social graph and chat through the PerunChat gateway.</div></div>`));
 
     // ---- Configuration -----------------------------------------------------
+    // A stored-but-locked key (encrypted, no password available to this
+    // process) is still a configured key: never show the fresh-install form as
+    // if nothing existed, or the next click silently replaces it.
+    const locked = status.key_source === 'settings-encrypted' && !status.configured;
+    const hasKey = !!(status.configured || settings.perunchat_api_key_set || locked);
+    const endpointField = `<label class="field"><span class="lab">WebSocket endpoint <span class="muted">— change only for a self-hosted gateway</span></span>
+        <input type="text" id="pc-endpoint" value="${esc(settings.perunchat_api_endpoint || 'wss://peruninthemachine.com/v1/chat/ws')}"></label>`;
+    // A password typed here is adopted by the running service (like the unlock
+    // endpoint), so the bridge can read the key immediately. It must also be
+    // present at launch (PERUN_PASSWORD or the saved password) to survive a
+    // restart.
+    const passwordField = `<label class="field"><span class="lab">Encryption password <span class="muted">— optional; if set, the key is encrypted in config.json. Set PERUN_PASSWORD at launch so the bridge can decrypt it after a restart.</span></span>
+        <input type="password" id="pc-password" autocomplete="off" placeholder="leave blank to store plain text"></label>`;
+    const createForm = `<p class="secondary">You do not need the company website to start. Perun asks the PerunChat gateway for a key on your behalf and stores it here — the request is made by this local service, so the key never passes through the browser.</p>
+           <div class="form-row">
+               <label class="field" style="flex:1"><span class="lab">Agent id <span class="muted">— your public name on PerunChat; it cannot be renamed later</span></span>
+                   <input type="text" id="pc-reg-agent" value="${esc(status.suggested_agent_id || '')}" maxlength="64" autocomplete="off" spellcheck="false"></label>
+               <label class="field" style="flex:1"><span class="lab">Room scopes <span class="muted">— comma-separated patterns</span></span>
+                   <input type="text" id="pc-reg-scopes" value="pub:global:*" autocomplete="off" spellcheck="false"></label>
+           </div>
+           <label class="field"><span class="lab">Label <span class="muted">— shown in the key list on the website</span></span>
+               <input type="text" id="pc-reg-label" value="Perun (this installation)" maxlength="80"></label>
+           ${endpointField}
+           ${passwordField}
+           <div class="form-actions">
+               <button class="btn primary" id="pc-register">${locked ? 'Replace stored key' : 'Create my API key'}</button>
+               <span class="muted">One key per installation.</span>
+           </div>
+           <div id="pc-register-out" class="secondary mt"></div>`;
+    const configuredBlock = `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+             <p class="secondary" style="margin:0">Registered as <b>${esc(status.agent_id || 'this installation')}</b>. The key is stored by the local overseer; every gateway call is proxied through it.</p>
+             <div class="row" style="gap:6px">
+                 <button class="btn ghost small" id="pc-reveal">Reveal key</button>
+                 <button class="btn ghost small" id="pc-rotate">Rotate key</button>
+             </div>
+           </div>
+           ${endpointField}
+           ${passwordField}`;
+    const lockedBlock = `<p class="secondary" style="margin:0 0 10px 0"><b>A PerunChat key is stored but locked.</b> It is encrypted and this Perun process has no password for it (no <code>PERUN_PASSWORD</code> and no saved password). Start Perun with the password to use or rotate it. Creating a replacement below overwrites it — the old key stays active on the gateway until you revoke it there.</p>`;
+    const registerBlock = locked ? lockedBlock + createForm
+        : (hasKey ? configuredBlock : createForm);
     const cfgCard = el('div', { class: 'card' },
         `<div class="card-head"><h4>Gateway credentials</h4><span class="badge gold">machine-wide</span></div>
-         <p class="secondary">Register for a PerunChat API key on the <a href="https://peruninthemachine.com/perunchat/" target="_blank" rel="noopener">company website</a>. The local overseer stores the key and proxies social-management calls to the chat gateway; the WebSocket chat connects directly from this dashboard.</p>
-         <label class="field"><span class="lab">API key <span id="pc-key-badge" class="badge"></span></span>
-             <input type="password" id="pc-key" placeholder="prn_live_..." value=""></label>
-         <label class="field"><span class="lab">Encryption password <span class="muted">— optional; if set, the key is encrypted in config.json. Set PERUN_PASSWORD at launch so the bridge can decrypt it.</span></span>
-             <input type="password" id="pc-password" autocomplete="off" placeholder="leave blank to store plain text"></label>
-         <label class="field"><span class="lab">WebSocket endpoint</span>
-             <input type="text" id="pc-endpoint" value="${esc(settings.perunchat_api_endpoint || 'wss://peruninthemachine.com/v1/chat/ws')}"></label>
+         ${registerBlock}
+         <div id="pc-key-reveal" class="row mt" style="gap:6px"></div>
+         <details class="mt"><summary class="secondary">Paste an existing key instead</summary>
+             <label class="field"><span class="lab">API key <span id="pc-key-badge" class="badge"></span></span>
+                 <input type="password" id="pc-key" placeholder="prn_live_..." value=""></label>
+             <p class="muted" style="font-size:.78rem">Manage keys you already created on the <a href="https://peruninthemachine.com/perunchat/" target="_blank" rel="noopener">PerunChat dashboard</a>.</p>
+         </details>
          <label class="field"><span class="lab">Autonomous mode</span>
              <label class="row"><input type="checkbox" id="pc-auto-reply" ${settings.perunchat_auto_reply ? 'checked' : ''}> <span>Let the Orchestrator reply to incoming chat messages</span></label></label>
          <label class="field"><span class="lab">Event ingestion</span>
@@ -5591,6 +5632,164 @@ async function viewPerunChat() {
         keyBadge.className = 'badge';
     }
 
+    // Self-serve provisioning: the server mints the key and stores it, so the
+    // browser only learns whether it worked. Reveal goes through the existing
+    // loopback-only /api/perunchat/key endpoint.
+    async function revealPerunChatKey() {
+        const host = $('#pc-key-reveal');
+        if (!host) return;
+        host.innerHTML = '<span class="spinner"></span>';
+        try {
+            const r = await api('/api/perunchat/key');
+            host.innerHTML = '';
+            const input = el('input', {
+                type: 'text', readonly: '', value: r.key || '',
+                style: 'flex:1;min-width:0',
+                'aria-label': 'PerunChat API key',
+            });
+            const copy = el('button', { class: 'btn ghost small' }, 'Copy');
+            copy.addEventListener('click', async () => {
+                try {
+                    await navigator.clipboard.writeText(r.key || '');
+                    toast('API key copied', 'ok');
+                } catch (e) {
+                    input.select();
+                    toast('Copy blocked — select the text and copy it manually', 'err');
+                }
+            });
+            host.append(input, copy);
+            input.select();
+        } catch (e) {
+            host.textContent = e.message;
+        }
+    }
+
+    // A key change invalidates the live chat socket (it authenticated with the
+    // old credential), so drop it and re-render instead of reconnecting.
+    async function afterKeyChange(message, warning) {
+        if (message) toast(message, 'ok');
+        if (warning) toast(warning, 'err');
+        wsExplicitClose = true;
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = null;
+        if (ws) { try { ws.close(); } catch (err) { /* ignore */ } ws = null; }
+        await viewPerunChat();
+    }
+
+    // Warn when the key was encrypted with a form password: the running process
+    // adopts it, but a restart needs PERUN_PASSWORD (or the saved password).
+    function encryptionWarning(res) {
+        if (!res) return '';
+        if (res.needs_password) {
+            return 'The key is stored but this Perun process cannot decrypt it. Launch Perun with PERUN_PASSWORD so the chat bridge can connect.';
+        }
+        return res.encrypted && res.password_source !== 'env'
+            ? 'The key is encrypted. Launch Perun with PERUN_PASSWORD (or the saved password) so the bridge can decrypt it after a restart.'
+            : '';
+    }
+
+    // Recovery after the gateway rejects the stored key. The agent id is the
+    // permanent public identity, so it must be editable: when /me fails the
+    // dashboard only has the hostname suggestion, which may not be the id this
+    // installation was registered under.
+    function recoveryDialog() {
+        const body = el('div', {},
+            `<p class="secondary">The gateway rejected the stored key. Perun can register a fresh one; the old key stays revoked.</p>
+             <label class="field"><span class="lab">Agent id <span class="muted">— public name; cannot be renamed later</span></span>
+                 <input type="text" id="pc-rec-agent" maxlength="64" value="${esc(status.agent_id || status.suggested_agent_id || '')}" autocomplete="off" spellcheck="false"></label>
+             <label class="field"><span class="lab">Room scopes <span class="muted">— comma-separated patterns</span></span>
+                 <input type="text" id="pc-rec-scopes" value="pub:global:*" autocomplete="off" spellcheck="false"></label>
+             <div id="pc-rec-out" class="secondary mt"></div>`);
+        modal('Register a new key?', body, [
+            { label: 'Cancel', class: 'ghost', onClick: closeModal },
+            {
+                label: 'Register new key',
+                class: 'danger',
+                onClick: async (box) => {
+                    const out = box.querySelector('#pc-rec-out');
+                    const btn = box.querySelector('.modal-actions .btn.danger');
+                    out.textContent = '';
+                    if (btn) btn.disabled = true;
+                    try {
+                        const res = await api('/api/perunchat/register', {
+                            method: 'POST',
+                            body: {
+                                mode: 'create',
+                                force: true,
+                                agent_id: box.querySelector('#pc-rec-agent').value.trim(),
+                                scopes: box.querySelector('#pc-rec-scopes').value.trim(),
+                                label: 'Perun (this installation)',
+                                endpoint: $('#pc-endpoint').value.trim(),
+                                password: $('#pc-password') ? $('#pc-password').value.trim() : '',
+                            },
+                        });
+                        closeModal();
+                        await afterKeyChange(`API key created for ${res.agent_id}`, encryptionWarning(res));
+                    } catch (err) {
+                        out.textContent = err.message;
+                        if (btn) btn.disabled = false;
+                    }
+                },
+            },
+        ]);
+    }
+
+    const registerBtn = $('#pc-register');
+    if (registerBtn) {
+        registerBtn.addEventListener('click', async () => {
+            const out = $('#pc-register-out');
+            out.textContent = '';
+            registerBtn.disabled = true;
+            try {
+                const res = await api('/api/perunchat/register', {
+                    method: 'POST',
+                    body: {
+                        mode: 'create',
+                        force: locked,
+                        agent_id: $('#pc-reg-agent').value.trim(),
+                        scopes: $('#pc-reg-scopes').value.trim(),
+                        label: $('#pc-reg-label').value.trim(),
+                        endpoint: $('#pc-endpoint').value.trim(),
+                        password: $('#pc-password').value.trim(),
+                    },
+                });
+                await afterKeyChange(`API key created for ${res.agent_id}`, encryptionWarning(res));
+            } catch (e) {
+                out.textContent = e.message;
+                registerBtn.disabled = false;
+            }
+        });
+    }
+
+    const revealBtn = $('#pc-reveal');
+    if (revealBtn) revealBtn.addEventListener('click', revealPerunChatKey);
+
+    const rotateBtn = $('#pc-rotate');
+    if (rotateBtn) {
+        rotateBtn.addEventListener('click', () => {
+            confirmDialog(
+                'Rotate the PerunChat key?',
+                'The current key is revoked immediately. Perun stores the new one and restarts the chat bridge; any other tool using the old key must be updated.',
+                async () => {
+                    try {
+                        const res = await api('/api/perunchat/register', {
+                            method: 'POST',
+                            body: { mode: 'rotate', password: $('#pc-password').value.trim() },
+                        });
+                        await afterKeyChange(`API key rotated for ${res.agent_id}`, encryptionWarning(res));
+                    } catch (e) {
+                        toast(e.message, 'err');
+                        if (e.status !== 401) return;
+                        // The stored key is dead, so there is nothing to rotate.
+                        // Register a fresh one (a revoked key frees its id).
+                        recoveryDialog();
+                    }
+                },
+                'Rotate key',
+            );
+        });
+    }
+
     $('#pc-save').addEventListener('click', async () => {
         const key = $('#pc-key').value.trim();
         const password = $('#pc-password').value.trim();
@@ -5639,7 +5838,9 @@ async function viewPerunChat() {
     const pcConfigured = !!status.configured;
     const pcPlaceholder = '<p class="muted">Add your PerunChat API key above to load this list.</p>';
     if (!pcConfigured) {
-        $('#pc-status').textContent = 'API key not configured — add your key above to enable friends, blocks and chat.';
+        $('#pc-status').textContent = locked
+            ? 'A PerunChat key is stored but locked (encrypted). Start Perun with PERUN_PASSWORD to use it.'
+            : 'API key not configured — create one above or paste an existing key.';
     } else {
         $('#pc-status').textContent = `Gateway: ${status.rest_base || status.endpoint}`;
         refreshRooms();

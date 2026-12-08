@@ -469,10 +469,11 @@ AGENTS.md tool table can never disagree with the MCP schema.
 * `perun/handbook.py` + `perun/integrations/templates/handbook/` — nine
   reference docs, `tools.md` generated from the live MCP registry.
 * The **global kernel** is live in `~/.config/opencode/AGENTS.md`: the managed
-  block is 1,832 B (was ≈6.1 KB), and the previous guide is retained verbatim
-  as `handbook.global`.
+  block was 1,832 B at migration (3,634 B today - see the re-measurement note at
+  the end of this section), and the previous guide is retained verbatim as
+  `handbook.global`.
 * `perun_context` and `perun_secret` MCP tools, plus the full current MCP
-  inventory (**34 tools**).
+  inventory (**34 tools then; 37 today**).
 * `perun context …` and `perun secret …` CLI groups.
 * `orchestrator.compose_prompt()` pre-fetch, injected as
   `--- PERUN CONTEXT START/END ---`.
@@ -523,6 +524,18 @@ AGENTS.md tool table can never disagree with the MCP schema.
 * **Total ambient floor** (global + project AGENTS.md + instructions + MCP
   schemas + skill frontmatter) is **~12.4 k tokens**, down from **~36.8 k
   tokens** before the migration (−66 %).
+
+**Re-measured for v0.20.3** (`python -m perun context stats` is the way to
+re-measure; the numbers above are the migration snapshot):
+
+* the perun-managed block in the global `AGENTS.md` is **3,634 B**;
+* Perun's own `AGENTS.md` is **27,580 B** — the kernel has since accumulated the
+  always-on invariants for checks, coroutines, VS Code, the MCP handshake, agent
+  rosters and key provisioning, while the `.perun/context/` split stayed intact;
+* trading-bot's `AGENTS.md` is **121,429 B** (re-measured, not the migration
+  snapshot);
+* the MCP inventory is **37 tools** (the schema size is reported by
+  `perun context stats`, not hard-coded here).
 
 **Outstanding:**
 

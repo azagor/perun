@@ -33,9 +33,11 @@ map, the memory, the orchestration, and a remote control.
    instructions mean *every* project — including ones you create later —
    automatically gets Perun's tools. No per-project setup.
 3. **Bounded ambient context.** `AGENTS.md` is paid for on every request, so it
-   is a generated **kernel** (1,832 B) that points at a keyed **Context layer**
-   retrieved on demand. Nothing is deleted: the original text is retained
-   verbatim, and `perun context verify` proves the migration was lossless.
+   is a generated **kernel** (the machine-wide managed block is 3.6 kB today;
+   `python -m perun context stats` re-measures it) that points at a keyed
+   **Context layer** retrieved on demand. Nothing is deleted: the original text
+   is retained verbatim, and `perun context verify` proves the migration was
+   lossless.
 4. **Additive and reversible.** Touching a user's global OpenCode config is
    invasive, so we back up first, merge only our keys, and can remove exactly
    what we added.

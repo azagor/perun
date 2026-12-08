@@ -158,4 +158,16 @@ def test_status_dot_is_a_separate_flex_item_so_it_never_breaks_from_the_name():
     css = (config.REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
     assert ".pc-friend-status { flex: none;" in css
     assert ".pc-friend-row { flex-wrap: wrap;" in css
-    assert ".pc-friend-actions { flex: 0 0 auto;" in css
+    # The actions group may shrink so its own flex-wrap can engage; with
+    # flex: 0 0 auto it kept its max-content width and spilled out of the card.
+    assert ".pc-friend-actions { flex: 0 1 auto; min-width: 14ch;" in css
+
+
+def test_narrow_cards_wrap_social_rows_instead_of_clipping():
+    """A 4-column grid squeezes a card to ~300 px; rows must wrap, not overflow."""
+    css = (config.REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    assert ".perunchat-list-box .row { flex-wrap: wrap;" in css
+    assert ".perunchat-list-box .row > span { min-width: 0; overflow-wrap: anywhere; }" in css
+    # ``small`` is the class the social rows use; only ``.sm`` was styled, so
+    # every one of those buttons rendered at full size and widened the row.
+    assert ".btn.sm, .btn.small {" in css

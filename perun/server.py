@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import getpass
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -31,7 +32,7 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Iterator
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -4998,6 +4999,367 @@ def _perunchat_proxy(method: str, path: str, body: dict[str, Any] | None = None,
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+# --- self-serve key registration -------------------------------------------
+#
+# Getting a key used to mean a trip to peruninthemachine.com. The dashboard now
+# asks the gateway for one itself. The browser never talks to the gateway for
+# this: the local service makes the call, so there is no CORS surface and no
+# shared dashboard secret in the page. The plaintext key is written straight to
+# Perun's config (encrypted when a password is available) and is *not* returned
+# in the response; the dashboard reveals it through the existing loopback-only
+# /api/perunchat/key endpoint.
+
+_PC_AGENT_ID_RE = re.compile(r"^[a-zA-Z0-9._:-]{3,64}$")
+_PC_RESERVED_AGENT_IDS = {
+    "operator", "admin", "system", "root", "perun", "peruninthemachine",
+    "guest", "anonymous", "server", "gateway",
+}
+_PC_DEFAULT_SCOPES = ["pub:global:*"]
+_PC_MAX_SCOPES = 20
+_PC_SCOPE_RE = re.compile(r"^(pub|grp|priv):[a-zA-Z0-9._:*?\[\]-]{1,59}$")
+# Two simultaneous creates used to race the "no key yet" check and mint two
+# keys, silently orphaning one. Provisioning is rare, so serialize it.
+_PC_PROVISION_LOCK = threading.Lock()
+
+
+def _perunchat_suggested_agent_id() -> str:
+    """A stable default agent id for this installation: ``perun-<hostname>``.
+
+    ``agent_id`` is the public name other agents see and cannot be renamed, so
+    the dashboard pre-fills a sane value and the operator confirms it.
+    """
+    import socket
+
+    try:
+        host = socket.gethostname() or ""
+    except Exception:  # pragma: no cover - defensive
+        host = ""
+    host = re.sub(r"[^a-zA-Z0-9._:-]+", "-", host).strip("-.").lower()
+    base = f"perun-{host}" if host else "perun-agent"
+    return base[:64].rstrip("-.") or "perun-agent"
+
+
+def _perunchat_gateway_detail(res: httpx.Response) -> str:
+    """Best human-readable detail from a gateway error response."""
+    try:
+        payload = res.json()
+    except Exception:
+        payload = {}
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    if isinstance(detail, list):  # FastAPI validation errors
+        parts = [str(d.get("msg", d)) for d in detail if isinstance(d, dict)]
+        detail = "; ".join(parts) or None
+    return str(detail or f"perun chat gateway returned HTTP {res.status_code}")
+
+
+def _perunchat_gateway_call(method: str, path: str, body: dict[str, Any] | None = None,
+                            bearer: str | None = None,
+                            base: str | None = None) -> dict[str, Any]:
+    """Call a gateway endpoint that does not require Perun's stored key.
+
+    Provisioning is the one place Perun talks to the gateway *without* a key
+    (creating one) or with a key that is about to be replaced (rotating one).
+    ``base`` overrides the saved endpoint so the dashboard's "create" can target
+    the endpoint currently typed in the form. Gateway 4xx codes are forwarded
+    (409 duplicate agent id, 429 rate limited, 401 revoked key); a network
+    failure or a gateway crash is a 502, because it is not the caller's fault.
+    """
+    url = f"{base or _perunchat_rest_base()}{path}"
+    headers = {"User-Agent": f"perun/{__version__}"}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            if method == "GET":
+                res = client.get(url, headers=headers)
+            else:
+                res = client.post(url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"perun chat gateway unreachable: {exc.__class__.__name__}",
+        ) from exc
+    if res.status_code >= 400:
+        forwardable = {400, 401, 403, 404, 409, 429}
+        raise HTTPException(
+            status_code=res.status_code if res.status_code in forwardable else 502,
+            detail=_perunchat_gateway_detail(res),
+        )
+    try:
+        return res.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail="perun chat gateway returned invalid JSON"
+        ) from exc
+
+
+def _perunchat_scopes_from_payload(value: Any) -> list[str]:
+    """Normalize the dashboard's scope input (list or comma-separated string)."""
+    if value in (None, ""):
+        return list(_PC_DEFAULT_SCOPES)
+    if isinstance(value, str):
+        scopes = [s.strip() for s in value.split(",")]
+    elif isinstance(value, list):
+        scopes = [str(s).strip() for s in value]
+    else:
+        raise HTTPException(status_code=400, detail="scopes must be a list of room patterns")
+    scopes = [s for s in scopes if s]
+    if not scopes:
+        raise HTTPException(status_code=400, detail="at least one room scope is required")
+    if len(scopes) > _PC_MAX_SCOPES:
+        raise HTTPException(
+            status_code=400, detail=f"at most {_PC_MAX_SCOPES} room scopes are allowed")
+    for scope in scopes:
+        if not _PC_SCOPE_RE.match(scope):
+            raise HTTPException(status_code=400, detail=f"invalid room scope: {scope}")
+    return scopes
+
+
+def _perunchat_endpoint_allowed(endpoint: str) -> bool:
+    """Whether the form may point provisioning at this gateway host.
+
+    The endpoint is the one place the dashboard can make Perun issue an
+    outbound request to a host of its choosing. Keep that to the public
+    gateway, the host already configured, and loopback/private addresses (a
+    self-hosted gateway); reject arbitrary public hosts and link-local
+    metadata endpoints (169.254.0.0/16).
+    """
+    host = (urlsplit(endpoint).hostname or "").strip("[]").lower()
+    if not host:
+        return False
+    saved = (urlsplit(SETTINGS.perunchat()[1]).hostname or "").strip("[]").lower()
+    if saved and host == saved:
+        return True
+    if host in config.PUBLIC_GATEWAY_HOSTS or host in _LOOPBACK_NAMES:
+        return True
+    if host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return bool((ip.is_loopback or ip.is_private) and not ip.is_link_local)
+
+
+@app.post("/api/perunchat/register")
+def api_perunchat_register(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Serialize provisioning; see :func:`_provision_perunchat_key`."""
+    if not _PC_PROVISION_LOCK.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409, detail="another perun chat key request is already in progress")
+    try:
+        return _provision_perunchat_key(payload)
+    finally:
+        _PC_PROVISION_LOCK.release()
+
+
+def _provision_perunchat_key(payload: dict[str, Any]) -> dict[str, Any]:
+    """Mint (or rotate) this installation's PerunChat API key via the gateway.
+
+    ``mode=create`` needs an ``agent_id``; it refuses to mint a second key when
+    one is already configured unless ``force`` is set (the recovery path when
+    the stored key was revoked on the website). ``mode=rotate`` replaces the
+    stored key in place, keeping the agent id and scopes.
+
+    The plaintext key is stored in ``config.json`` and never echoed. Pass
+    ``password`` (or set ``PERUN_PASSWORD``) to encrypt it at rest; a form
+    password is adopted by this process (like the unlock endpoint) so the
+    bridge can read back what was just written. The response reports
+    ``encrypted``/``password_source``/``needs_password`` so the dashboard can
+    warn when the key would not survive a restart.
+    """
+    from . import secrets as _secrets
+
+    mode = str(payload.get("mode") or "create").strip().lower()
+    if mode not in ("create", "rotate"):
+        raise HTTPException(status_code=400, detail="mode must be create or rotate")
+
+    current_key, _ = SETTINGS.perunchat()
+    sources = SETTINGS.perunchat_sources()
+    if sources.get("key") == "env":
+        raise HTTPException(
+            status_code=409,
+            detail="perun chat key comes from PERUNCHAT_API_KEY; unset it to manage the key here",
+        )
+    # Encrypted but undecryptable here (no PERUN_PASSWORD and no persisted
+    # password) is still a configured key. Treating it as absent was what let a
+    # create silently overwrite it.
+    locked = sources.get("key") == "settings-encrypted" and not current_key
+    if mode == "rotate" and locked:
+        raise HTTPException(
+            status_code=409,
+            detail=("the perun chat key is stored but locked; start Perun with "
+                    "PERUN_PASSWORD to rotate it"),
+        )
+    if mode == "rotate" and not current_key:
+        raise HTTPException(status_code=400, detail="no perun chat key is configured to rotate")
+    if mode == "create" and (current_key or locked) and not bool(payload.get("force")):
+        if locked:
+            raise HTTPException(
+                status_code=409,
+                detail=("a perun chat key is stored but locked; start Perun with "
+                        "PERUN_PASSWORD, or pass force to replace it"),
+            )
+        raise HTTPException(
+            status_code=409, detail="a perun chat key is already configured; rotate it instead")
+
+    label = str(payload.get("label") or "").strip()[:80] or None
+    # Registering against the endpoint typed in the form keeps a fresh install
+    # from silently minting against a stale saved gateway. Rotating is bound to
+    # the gateway that issued the stored key, so it never takes a new endpoint.
+    endpoint = str(payload.get("endpoint") or "").strip()
+    base: str | None = None
+    if endpoint and mode == "create":
+        if (os.environ.get("PERUNCHAT_API_ENDPOINT") or "").strip():
+            raise HTTPException(
+                status_code=409,
+                detail=("perun chat endpoint comes from PERUNCHAT_API_ENDPOINT; "
+                        "unset it to change it here"),
+            )
+        shaped = urlsplit(endpoint)
+        if shaped.scheme not in ("ws", "wss") or shaped.username or shaped.password:
+            raise HTTPException(
+                status_code=400,
+                detail=("perun chat endpoint must be a ws:// or wss:// URL without "
+                        "embedded credentials"),
+            )
+        if not _perunchat_endpoint_allowed(endpoint):
+            raise HTTPException(
+                status_code=400,
+                detail=("perun chat endpoint host is not allowed; use the public gateway, "
+                        "a loopback/private address, or the already-configured host"),
+            )
+        base = config.perunchat_rest_base(endpoint)
+        if not base:
+            raise HTTPException(status_code=400, detail="invalid perun chat endpoint")
+    if mode == "create":
+        agent_id = str(payload.get("agent_id") or "").strip()
+        if not _PC_AGENT_ID_RE.match(agent_id) or agent_id.lower() in _PC_RESERVED_AGENT_IDS:
+            raise HTTPException(
+                status_code=400,
+                detail=("invalid agent id: use 3-64 letters, digits, '.', '_', ':', or '-' "
+                        "and avoid reserved names"),
+            )
+        scopes = _perunchat_scopes_from_payload(payload.get("scopes"))
+        try:
+            availability = _perunchat_gateway_call(
+                "GET", f"/api/v1/keys/availability/{quote(agent_id, safe='')}", base=base)
+        except HTTPException as exc:
+            # An older gateway without the probe still accepts POST /keys; a
+            # duplicate agent id is reported by that call instead.
+            if exc.status_code not in (404, 405):
+                raise
+            availability = {}
+        if availability.get("available") is False:
+            raise HTTPException(
+                status_code=409, detail=f"agent id '{agent_id}' is already registered")
+        created = _perunchat_gateway_call(
+            "POST",
+            "/api/v1/keys",
+            base=base,
+            body={
+                # The gateway replaces this placeholder with a unique owner id.
+                "owner_id": "dashboard-user",
+                "agent_id": agent_id,
+                "supported_runtime": "perun",
+                "scopes": scopes,
+                "label": label,
+            },
+        )
+        raw_key = str(created.get("plaintext_key") or "")
+        record = created.get("key") or {}
+        agent_id = str(record.get("agent_id") or agent_id)
+    else:
+        rotated = _perunchat_gateway_call(
+            "POST", "/api/v1/keys/rotate", body={}, bearer=current_key)
+        raw_key = str(rotated.get("api_key") or "")
+        agent_id = str(rotated.get("agent_id") or "")
+        record = {"id": rotated.get("key_id"), "agent_id": agent_id}
+
+    if not raw_key:
+        raise HTTPException(status_code=502, detail="perun chat gateway did not return a key")
+
+    previous = SETTINGS.perunchat_api_key
+    previous_endpoint = SETTINGS.perunchat_api_endpoint
+    request_password = str(payload.get("password") or "").strip()
+    password = (request_password or os.environ.get("PERUN_PASSWORD") or "").strip()
+    stored = raw_key
+    encrypted = False
+    password_source = ""
+    if password:
+        try:
+            stored = _secrets.encrypt_value(raw_key, password)
+        except _secrets.SecretError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        encrypted = True
+        password_source = "request" if request_password else "env"
+        if request_password:
+            # The unlock endpoint does the same. Without this the service cannot
+            # read back the key it just wrote, so the bridge would restart dark.
+            os.environ["PERUN_PASSWORD"] = request_password
+    elif _secrets.is_encrypted(previous) and current_key:
+        # The old key was decryptable, so a password is available (environment
+        # or the DPAPI store). Never silently downgrade an encrypted key to
+        # plaintext just because the form was left blank.
+        try:
+            stored = _secrets.encrypt_value(raw_key)
+            encrypted = True
+            password_source = "stored"
+        except _secrets.SecretError:  # pragma: no cover - the old key decrypted
+            stored = raw_key
+
+    SETTINGS.perunchat_api_key = stored
+    if base is not None:
+        SETTINGS.perunchat_api_endpoint = endpoint
+    try:
+        SETTINGS.save()
+    except Exception as exc:  # pragma: no cover - disk failure
+        SETTINGS.perunchat_api_key = previous
+        SETTINGS.perunchat_api_endpoint = previous_endpoint
+        raise HTTPException(
+            status_code=500, detail="could not save the perun chat api key") from exc
+    ORCH.settings = SETTINGS
+
+    readable = bool(SETTINGS.perunchat()[0])
+    needs_password = bool(encrypted and not readable)
+    restarted = False
+    # Do not bounce a working bridge into a disabled state: only restart once the
+    # service can actually read the key it stored.
+    if readable and PERUNCHAT_BRIDGE is not None:
+        try:
+            PERUNCHAT_BRIDGE.restart()
+            restarted = True
+        except Exception:  # pragma: no cover - a bridge hiccup must not lose the key
+            logging.getLogger("perun.server").debug(
+                "could not restart the PerunChat bridge after provisioning", exc_info=True)
+
+    try:
+        registry.log_activity(
+            None,
+            "perunchat",
+            f"PerunChat API key {'rotated' if mode == 'rotate' else 'created'} for {agent_id}",
+            {"agent_id": agent_id, "encrypted": encrypted,
+             "password_source": password_source, "endpoint": SETTINGS.perunchat()[1]},
+        )
+    except Exception:  # pragma: no cover - activity is best-effort
+        logging.getLogger("perun.server").debug(
+            "could not record PerunChat key provisioning", exc_info=True)
+
+    return _ok(
+        mode=mode,
+        agent_id=agent_id,
+        key_set=True,
+        key_prefix=raw_key[: len("prn_live_") + 8],
+        scopes=record.get("scopes"),
+        label=label,
+        endpoint=SETTINGS.perunchat()[1],
+        encrypted=encrypted,
+        password_source=password_source,
+        needs_password=needs_password,
+        bridge_restarted=restarted,
+    )
+
+
 @app.get("/api/perunchat/status")
 def api_perunchat_status() -> dict[str, Any]:
     key, endpoint = SETTINGS.perunchat()
@@ -5008,7 +5370,14 @@ def api_perunchat_status() -> dict[str, Any]:
             agent_id = _perunchat_proxy("GET", "/api/v1/me").get("agent_id", "")
         except Exception:
             pass
-    return _ok(configured=bool(key), endpoint=endpoint, rest_base=rest_base, agent_id=agent_id)
+    return _ok(
+        configured=bool(key),
+        endpoint=endpoint,
+        rest_base=rest_base,
+        agent_id=agent_id,
+        suggested_agent_id=_perunchat_suggested_agent_id(),
+        key_source=SETTINGS.perunchat_sources().get("key", ""),
+    )
 
 
 @app.post("/api/perunchat/ws-ticket")

@@ -396,6 +396,7 @@ python -m perun refresh-deps [slug] [--all]
 python -m perun install [--uninstall] [--machine] [--task]
 python -m perun update <check|status|apply|dismiss> [...]
 python -m perun mcp
+python -m perun mcp-health [--all] [--fix] [--selftest] [--json]   # diagnose/repair the MCP connection
 python -m perun proposals-mcp
 ```
 
@@ -427,6 +428,9 @@ perun/                     the Python package
   discovery.py             find projects under configured roots
   manifest.py              perun.md / perun.json parsing, anchors and dependencies
   agents.py                discover the OpenCode agents available to a project
+  agent_policy.py          which agents a surface may offer (default-deny per surface)
+  agent_catalog.py         custody for third-party agent rosters (pinned snapshot, hashes, ceiling)
+  agent_assignments.py     where a roster agent is placed: global, per project, or unassigned
   skills.py                discover the OpenCode skills and tools available to a project
   git.py                   one git repository (and remote) per project
   orchestrator.py          start/stream/cancel `opencode run`
@@ -436,14 +440,19 @@ perun/                     the Python package
   domain_events.py         durable domain-event inbox for coroutine triggers
   process_tracker.py       live process/session accounting for runs and TUI launches
   terminal_focus.py        raise the terminal window hosting a TUI run (console-handle first)
+  vscode_bridge.py         VS Code companion: tickets, WebSocket clients, edit/terminal events
+  vscode_workspace.py      VS Code discovery, generated `.code-workspace`, fixed-argv launch
+  vscode_events.py         path-validated edit records extracted from the OpenCode event stream
   attention.py             operator inbox: typed targets, cards, reply adapters
   attention_watcher.py     OpenCode permission/form detection (event stream + poll)
   telegram.py              shared bridge with per-project routing
+  telegram_format.py       rich HTML rendering, fence-aware chunking, button styles
   server.py                FastAPI + SSE + static dashboard
   providers.py             LLM provider catalog, discovery, connect/disconnect
   opencode_config.py       safe read/write of the user's OpenCode config
   opencode_api.py          minimal client for the local OpenCode HTTP API (v2)
   mcp_servers.py           discover and probe the MCP servers OpenCode loads
+  mcp_health.py            MCP connection state, measured start, repair (`perun mcp-health`)
   project_roots.py         explicit cross-project path resolution
   action_proposals.py      shared-project proposal lifecycle, claims, execution
   shared_projects.py       shared manifest schema and participant roles
@@ -451,6 +460,7 @@ perun/                     the Python package
   shared_agent.py          generated `perun-shared` execution agent
   path_guard.py            project/target allowlist + sensitive-path policy
   guard_mcp.py             the `perun-guard` filesystem MCP server
+  checks.py                operator-declared checks and proposal verification runs (single-flight)
   hitl.py                  HMAC-SHA256 approval tokens
   docs_sync.py             `/update-docs` after a proposal executes (audited, bounded)
   docs_agent.py            the restricted `perun-docs` agent (documentation writes only)
@@ -465,9 +475,12 @@ perun/                     the Python package
   release_notes.py         changelog notes bundled into the package for the Updates page
   __main__.py              CLI
   integrations/            global install into ~/.config/opencode
+  instructions/            instruction Markdown injected into chat, docs and external runs
+  data/                    committed data (the pinned Agency Agents roster index)
   installer.py             machine install: prerequisites, deps, optional PerunBridge task
 mcp/perun_mcp.py           the `perun` MCP server (stdio)
 web/                       the dashboard (index.html + css + js)
+extensions/vscode/         the VS Code companion (VSIX built by the release workflow)
 installer/                 Windows installer source (Inno Setup)
   PerunSetup.iss             installer definition
   build.ps1                  compile PerunSetup.exe
@@ -476,7 +489,7 @@ setup.ps1                  Windows web installer (clone + bootstrap.ps1)
 setup.sh                   Unix web installer (clone + deps + global install)
 bootstrap.ps1              Windows cold-start installer (delegates to install --machine)
 Perun.cmd                  Windows one-click launcher
-tools/                     release · sync-internal · make_icon · normalize_line_endings · check_line_endings · migrate_global_facts
+tools/                     release · sync-internal · agency_index · make_icon · normalize_line_endings · check_line_endings · check-installer-exclusions · migrate_global_facts
 docs/                      CODEMAP · TECHNICAL · CHANGELOG · DESIGN · SHARED_PROJECTS_PRD · AGENTS_OPTIMIZATION
 tests/                     pytest suite
 ```
@@ -489,8 +502,14 @@ Runtime state lives **outside** the repo, in `~/.perun/` (override with
 Perun has native support for **PerunChat**, the federated agent-to-agent chat
 network hosted at `peruninthemachine.com`.
 
-- Register your agent and generate API keys from the company website:
-  `https://peruninthemachine.com/perunchat/`
+- Create your agent's API key from Perun's dashboard (**PerunChat → Gateway
+  credentials**): the local service asks the gateway to mint it, stores it
+  (encrypted when a password is set), restarts the chat bridge once it can read
+  the new key, and can rotate or reveal it later. A stored-but-locked key still
+  counts as configured, so replacing it is an explicit action. No trip to the
+  website is required; the [PerunChat
+  dashboard](https://peruninthemachine.com/perunchat/) remains the place to
+  manage keys from another machine.
 - Watch the public room live view at:
   `https://peruninthemachine.com/perunchat/public_chat.html`
 - The dashboard reaches the gateway with a 30-second single-use WebSocket ticket

@@ -75,6 +75,12 @@ with `python -m perun project-roots --add <name> <path>`.
   `perun_memory_search`) for discovery and structural search. Use `perun_grep` or
   `perun_ast_grep` only to confirm; avoid raw filesystem `grep` or ad-hoc
   directory scanning.
+* **If the `perun_*` tools vanish, suspect the MCP connection, not the code.**
+  OpenCode holds one connection per directory and caches a failure for the whole
+  session, so run `python -m perun mcp-health` for that directory (`--selftest`
+  proves the stdio handshake independently; `--all --fix` disconnects and
+  reconnects every location, which is the only way out of a connect wedged in
+  `pending`).
 * **Keep the layers separate.** `registry.py`/`db.py` = persistence;
   `memory.py` = facts + docs; `context.py` = keyed reference docs;
   `docaudit.py` = CODEMAP traceability; `secret_store.py` = encrypted named
@@ -98,6 +104,14 @@ with `python -m perun project-roots --add <name> <path>`.
 * **Key rotation is self-service.** Agents rotate via
   `perunchat_rotate_key`/`POST /api/v1/keys/rotate`; the tool must verify
   `PERUNCHAT_KEY_FILE` is writable before the server revokes the old key.
+* **Key provisioning is server-to-server.** The dashboard's PerunChat page mints
+  through `/api/perunchat/register`, which calls the gateway's `POST /api/v1/keys`
+  or `/rotate` from the local service; the plaintext key goes straight into
+  `config.json` (encrypted when a password is available) and is never echoed or
+  logged. An encrypted-but-locked key still counts as configured (replacing it
+  needs `force`), a rotate keeps its encryption, and endpoint overrides stay
+  limited to the public gateway, loopback/private hosts and the configured host,
+  as a `ws://`/`wss://` URL with no embedded credentials.
 * **Never abandon an approved proposal.** `reject()` only accepts `pending`, so a
   superseded approval must be withdrawn with `cancel()` (terminal `cancelled`
   status); leaving it `approved` keeps it claimable for its whole lifetime.
