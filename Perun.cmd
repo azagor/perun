@@ -101,11 +101,29 @@ if defined PERUN_PORT (
 set "URL=http://127.0.0.1:%PORT%"
 
 rem -- is the dashboard already up? then just show it -------------------
+rem  A listening socket is NOT readiness: uvicorn binds before the lifespan
+rem  startup finishes, so netstat alone can report "running" while HTTP still
+rem  hangs. Confirm with a real GET /api/health before calling it up.
 netstat -ano | findstr /r /c:":%PORT% .*LISTENING" >nul 2>nul
 if not errorlevel 1 (
-    echo [Perun] Dashboard already running - opening %URL%
-    if not defined PERUN_NO_BROWSER start "" "%URL%"
-    exit /b 0
+    echo [Perun] Something is listening on port %PORT% - waiting up to 60s for it to answer...
+    %PY% -m perun open --port %PORT% --wait 60
+    rem  Exit codes from `perun open` are tested with `if errorlevel N` - which
+    rem  reads the code at execution time. `%errorlevel%` inside a block would be
+    rem  expanded when the block is parsed, i.e. before the probe even ran.
+    if not errorlevel 1 exit /b 0
+    if errorlevel 2 (
+        rem  Readiness cannot be checked at all; the socket is the only evidence,
+        rem  so show it rather than start a second server that cannot bind.
+        echo [Perun] Cannot check readiness - opening %URL% anyway.
+        if not defined PERUN_NO_BROWSER start "" "%URL%"
+        exit /b 0
+    )
+    echo.
+    echo [Perun] Port %PORT% is in use by something that is not a ready Perun dashboard.
+    echo         Close that program, or set PERUN_PORT to a free port.
+    if not defined PERUN_NO_BROWSER pause
+    exit /b 1
 )
 
 rem -- Telegram: the bridge is a SINGLETON, never started more than once --
@@ -152,8 +170,13 @@ echo   Close this window (or Ctrl+C) to stop the dashboard.
 echo  ---------------------------------------------------------------
 echo.
 
-rem -- open the dashboard once the server is listening ------------------
-if not defined PERUN_NO_BROWSER start "" /min powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 3; Start-Process '%URL%'" 1>nul 2>nul
+rem -- open the dashboard once it actually answers ----------------------
+rem  A fixed 3-second sleep raced the server: the page opened before uvicorn
+rem  served requests, so the operator saw a connection error and had to
+rem  refresh by hand. `perun open` polls GET /api/health and gives up instead
+rem  of opening a dead tab. `start /b` keeps its message in this console; it
+rem  must never delay the server.
+if not defined PERUN_NO_BROWSER start "" /b %PY% -m perun open --port %PORT% --wait 120
 
 :serve
 if not defined PERUN_PASSWORD (

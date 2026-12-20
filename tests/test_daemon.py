@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import os
+import socket
 import subprocess
 import sys
+import threading
 import time
 import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
@@ -429,3 +433,211 @@ def test_identity_is_confirmed_once_per_lookup(monkeypatch, tmp_path):
     settings = type("S", (), {"port": 8760})()
     assert daemon.is_another_perun_running(settings) == 4242
     assert calls == [4242]
+
+
+# --------------------------------------------------------------------------- #
+# Readiness probe: a bound socket is not a served request
+# --------------------------------------------------------------------------- #
+class _HealthStub(BaseHTTPRequestHandler):
+    """Fake dashboard: 503 for the first ``failures`` hits, then ``body``."""
+
+    failures = 0
+    status = 200
+    body = '{"ok": true, "version": "test"}'
+    hits = 0
+
+    def do_GET(self):  # noqa: N802 - http.server API
+        type(self).hits += 1
+        if self.path != "/api/health":
+            self.send_response(404)
+            self.end_headers()
+            return
+        if type(self).failures > 0:
+            type(self).failures -= 1
+            self.send_response(503)
+            self.end_headers()
+            return
+        payload = type(self).body.encode("utf-8")
+        self.send_response(type(self).status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args):  # keep pytest output clean
+        pass
+
+
+class _health_dashboard:
+    """Context manager: a stub dashboard on a real loopback port."""
+
+    def __init__(self, **attrs):
+        handler = type("_Stub", (_HealthStub,), attrs)
+        self.handler = handler
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+
+    def __enter__(self):
+        threading.Thread(
+            target=self.httpd.serve_forever, daemon=True).start()
+        return self.httpd.server_address[1]
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        return False
+
+
+def _closed_port() -> int:
+    """A loopback port nothing is listening on."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_check_health_reports_a_serving_dashboard():
+    with _health_dashboard() as port:
+        body = daemon.check_health(port, timeout=2.0)
+    assert body is not None
+    assert body["ok"] is True
+    assert body["version"] == "test"
+
+
+def test_check_health_returns_none_when_nothing_listens():
+    assert daemon.check_health(_closed_port(), timeout=0.5) is None
+
+
+def test_check_health_rejects_a_dashboard_that_is_not_ok():
+    with _health_dashboard(body='{"ok": false}') as port:
+        assert daemon.check_health(port, timeout=2.0) is None
+
+
+def test_check_health_rejects_a_non_json_body():
+    with _health_dashboard(body="starting up") as port:
+        assert daemon.check_health(port, timeout=2.0) is None
+
+
+def test_check_health_rejects_json_without_the_ok_flag():
+    """Another app squatting on the port must not look like a ready Perun."""
+    with _health_dashboard(body='{"status": "fine"}') as port:
+        assert daemon.check_health(port, timeout=2.0) is None
+
+
+def test_dashboard_url_normalizes_a_wildcard_bind():
+    assert daemon.dashboard_url("0.0.0.0", 8760) == "http://127.0.0.1:8760"
+    assert daemon.dashboard_url("::", 8760) == "http://127.0.0.1:8760"
+    assert daemon.dashboard_url("", 8760) == "http://127.0.0.1:8760"
+    assert daemon.dashboard_url(None, 8760) == "http://127.0.0.1:8760"
+
+
+def test_dashboard_url_keeps_a_specific_host_and_brackets_ipv6():
+    assert daemon.dashboard_url("perun.local", 8760) == "http://perun.local:8760"
+    assert daemon.dashboard_url("::1", 8760) == "http://[::1]:8760"
+
+
+def test_probe_supported_is_true_when_httpx_is_installed():
+    assert daemon.probe_supported() is True
+
+
+def test_wait_until_ready_survives_a_slow_start():
+    """503 while starting must not be mistaken for readiness, nor end the wait."""
+    with _health_dashboard(failures=3, hits=0) as port:
+        assert daemon.wait_until_ready(port, timeout=5.0, interval=0.05) is True
+
+
+def test_wait_until_ready_gives_up_and_opens_nothing():
+    started = time.monotonic()
+    assert daemon.wait_until_ready(
+        _closed_port(), timeout=0.4, interval=0.1) is False
+    assert time.monotonic() - started < 5.0
+
+
+def test_open_waits_before_opening_and_returns_zero(monkeypatch):
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr(daemon, "wait_until_ready", lambda *a, **k: True)
+    monkeypatch.setattr(cli, "_ensure", lambda: None)
+    monkeypatch.delenv("PERUN_NO_BROWSER", raising=False)
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    args = argparse.Namespace(port=8760, wait=5.0, no_browser=None)
+    assert cli.cmd_open(args) == 0
+    assert opened == ["http://127.0.0.1:8760"]
+
+
+def test_open_opens_nothing_when_the_dashboard_never_answers(monkeypatch):
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr(daemon, "wait_until_ready", lambda *a, **k: False)
+    monkeypatch.setattr(cli, "_ensure", lambda: None)
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    args = argparse.Namespace(port=8760, wait=0.1, no_browser=None)
+    assert cli.cmd_open(args) == 1
+    assert opened == []
+
+
+def test_open_cannot_answer_when_readiness_cannot_be_checked(monkeypatch):
+    """Exit code 2 is not "nothing is there": the launcher must not start a
+    second server just because the probe is unavailable."""
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr(daemon, "probe_supported", lambda: False)
+    monkeypatch.setattr(cli, "_ensure", lambda: None)
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    args = argparse.Namespace(port=8760, wait=5.0, no_browser=None)
+    assert cli.cmd_open(args) == 2
+    assert opened == []
+
+
+def test_open_prints_the_url_when_browsers_are_suppressed(monkeypatch, capsys):
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr(daemon, "wait_until_ready", lambda *a, **k: True)
+    monkeypatch.setattr(cli, "_ensure", lambda: None)
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    args = argparse.Namespace(port=8760, wait=5.0, no_browser=True)
+    assert cli.cmd_open(args) == 0
+    assert opened == []
+    assert "http://127.0.0.1:8760" in capsys.readouterr().out
+
+
+def test_open_when_ready_opens_the_dashboard_once(monkeypatch):
+    """`serve --open` waits for a real answer, then opens exactly one tab."""
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    with _health_dashboard() as port:
+        cli._open_dashboard_when_ready(
+            port, timeout=5.0, no_browser=False).join(10)
+    assert opened == [f"http://127.0.0.1:{port}"]
+
+
+def test_open_when_ready_opens_nothing_when_it_never_answers(monkeypatch):
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    cli._open_dashboard_when_ready(
+        _closed_port(), timeout=0.3, no_browser=False).join(10)
+    assert opened == []
+
+
+def test_open_when_ready_prints_the_url_when_browsers_are_suppressed(
+    monkeypatch, capsys
+):
+    from perun import __main__ as cli
+
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    with _health_dashboard() as port:
+        cli._open_dashboard_when_ready(
+            port, timeout=5.0, no_browser=True).join(10)
+    assert opened == []
+    assert f"http://127.0.0.1:{port}" in capsys.readouterr().out

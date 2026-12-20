@@ -2,9 +2,10 @@
 
 Usage::
 
-    python -m perun serve [--host H] [--port P] [--reload] [--bridge]
+    python -m perun serve [--host H] [--port P] [--reload] [--bridge] [--open]
+    python -m perun open [--port P] [--wait S]
     python -m perun stop [--timeout S] [--force]
-    python -m perun restart [--host H] [--port P] [--bridge] [--foreground] [--timeout S] [--force]
+    python -m perun restart [--host H] [--port P] [--bridge] [--open] [--foreground] [--timeout S] [--force]
     python -m perun bridge
     python -m perun discover [--roots a;b] [--index]
     python -m perun projects
@@ -129,6 +130,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
         run_argv += ["--reload"]
     if args.bridge:
         run_argv += ["--bridge"]
+    open_browser = bool(getattr(args, "open", False))
+    if open_browser:
+        run_argv += ["--open"]
     try:
         daemon.record_run(run_argv)
     except OSError as exc:
@@ -138,6 +142,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
     try:
         if args.bridge:
             _start_bridge_thread()
+        if open_browser:
+            # Off-thread: a slow import/migration must never delay binding, and
+            # the browser must open only once the dashboard actually answers.
+            _open_dashboard_when_ready(
+                args.port or settings.port,
+                host=args.host or settings.host,
+            )
         from .server import serve
 
         serve(host=args.host, port=args.port, reload=args.reload)
@@ -148,6 +159,106 @@ def cmd_serve(args: argparse.Namespace) -> int:
         raise
     finally:
         daemon.clear_pid()
+    return 0
+
+
+def _open_dashboard_when_ready(
+    port: int,
+    *,
+    host: str | None = None,
+    timeout: float = 120.0,
+    no_browser: bool | None = None,
+) -> threading.Thread:
+    """Open the dashboard in the browser once it actually answers.
+
+    Runs off the server thread so a slow start never delays binding. A blind
+    ``Start-Sleep`` used to race the server, so the operator landed on a
+    connection-refused page and had to refresh by hand; this waits for a
+    served ``/api/health`` request or gives up without opening a dead tab.
+    """
+
+    def _run() -> None:
+        url = daemon.dashboard_url(host, port)
+        if not daemon.probe_supported():
+            print(
+                f"[perun] httpx is not installed, so readiness cannot be "
+                f"checked - open {url} yourself",
+                flush=True,
+            )
+            return
+        if not daemon.wait_until_ready(port, host=host, timeout=timeout):
+            print(
+                f"[perun] dashboard did not answer on {url} within "
+                f"{timeout:g}s - not opening a browser",
+                flush=True,
+            )
+            return
+        suppress = (
+            bool(os.environ.get("PERUN_NO_BROWSER"))
+            if no_browser is None else bool(no_browser)
+        )
+        if suppress:
+            print(f"[perun] dashboard ready at {url}", flush=True)
+            return
+        import webbrowser
+
+        try:
+            opened = webbrowser.open(url)
+        except Exception:  # pragma: no cover - headless/broken desktop
+            opened = False
+        if not opened:
+            print(f"[perun] dashboard ready - open {url}", flush=True)
+
+    thread = threading.Thread(
+        target=_run, name="perun-open-dashboard", daemon=True)
+    thread.start()
+    return thread
+
+
+def cmd_open(args: argparse.Namespace) -> int:
+    """Wait for the dashboard to answer, then open it in the browser.
+
+    Exit codes: ``0`` the dashboard answered (opened, or the URL printed when
+    no browser is available/wanted); ``1`` it never answered, so nothing was
+    opened; ``2`` readiness could not be checked at all (``httpx`` missing), so
+    the caller must not read the answer as "nothing is there". Callers
+    (``Perun.cmd``) rely on that split to decide whether to start a server of
+    their own.
+    """
+    _ensure()
+    settings = config.Settings.load()
+    port = int(args.port or settings.port)
+    wait = 90.0 if args.wait is None else float(args.wait)
+    url = daemon.dashboard_url(settings.host, port)
+    if not daemon.probe_supported():
+        print(
+            f"[perun] httpx is not installed, so readiness cannot be checked "
+            f"- open {url} yourself",
+            flush=True,
+        )
+        return 2
+    if not daemon.wait_until_ready(port, host=settings.host, timeout=wait):
+        print(
+            f"[perun] the dashboard on {url} did not answer within "
+            f"{wait:g}s - not opening a browser",
+            flush=True,
+        )
+        return 1
+    suppress = (
+        bool(os.environ.get("PERUN_NO_BROWSER"))
+        if args.no_browser is None else bool(args.no_browser)
+    )
+    if suppress:
+        print(url, flush=True)
+        return 0
+    import webbrowser
+
+    try:
+        opened = webbrowser.open(url)
+    except Exception:  # pragma: no cover - headless/broken desktop
+        opened = False
+    if not opened:
+        print(f"[perun] dashboard ready - open {url}", flush=True)
     return 0
 
 
@@ -269,6 +380,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
         args.port = _recorded_port(recorded)
     args.bridge = bool(args.bridge or "--bridge" in recorded)
     args.reload = bool(args.reload or "--reload" in recorded)
+    args.open = bool(getattr(args, "open", False) or "--open" in recorded)
 
     if args.foreground:
         print("[perun] starting server (foreground; Ctrl+C to stop)...")
@@ -287,6 +399,8 @@ def cmd_restart(args: argparse.Namespace) -> int:
         argv.append("--bridge")
     if args.reload:
         argv.append("--reload")
+    if args.open:
+        argv.append("--open")
     new_pid = daemon.start_detached(argv)
     daemon.write_pid_for(new_pid)
     print(f"[perun] started detached server (PID {new_pid})")
@@ -2506,7 +2620,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--reload", action="store_true")
     p.add_argument("--bridge", action="store_true", help="also start the Telegram bridge")
+    p.add_argument("--open", action="store_true",
+                   help="open the dashboard in the browser once it answers")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser(
+        "open", help="wait for the dashboard to answer, then open it in the browser")
+    p.add_argument("--port", type=int, default=None)
+    p.add_argument("--wait", type=float, default=90.0,
+                   help="seconds to wait for the dashboard to answer")
+    p.add_argument("--no-browser", action="store_true", default=None,
+                   help="print the URL instead of opening a browser")
+    p.set_defaults(func=cmd_open)
 
     p = sub.add_parser("stop", help="stop the running Perun server")
     p.add_argument("--timeout", type=float, default=30,
@@ -2523,6 +2648,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=None)
     p.add_argument("--reload", action="store_true")
     p.add_argument("--bridge", action="store_true", help="also start the Telegram bridge")
+    p.add_argument("--open", action="store_true",
+                   help="open the dashboard in the browser once it answers")
     p.add_argument("--detach", action="store_true",
                    help="start detached (default since v0.7.9; kept for compatibility)")
     p.add_argument("--foreground", action="store_true",

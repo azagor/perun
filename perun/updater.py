@@ -947,22 +947,19 @@ def _port_in_use(port: int, host: str = "127.0.0.1") -> bool:
 
 
 def _wait_health(port: int, version: str | None, timeout: float = 150.0) -> dict[str, Any] | None:
-    """Poll ``/api/health`` until a server answers; prefer the new version."""
-    import httpx
+    """Poll ``/api/health`` until a server answers; prefer the new version.
 
+    The probe itself lives in :func:`perun.daemon.check_health` so readiness
+    means the same thing here, in ``perun open`` and in the launcher.
+    """
     deadline = time.time() + timeout
     best: dict[str, Any] | None = None
     while time.time() < deadline:
-        try:
-            with httpx.Client(timeout=2.5) as client:
-                response = client.get(f"http://127.0.0.1:{port}/api/health")
-                if response.status_code == 200:
-                    data = response.json()
-                    best = data
-                    if not version or str(data.get("version")) == str(version):
-                        return data
-        except Exception:  # noqa: BLE001 - the server is expected to be down
-            pass
+        data = daemon.check_health(port, timeout=2.5)
+        if data is not None:
+            best = data
+            if not version or str(data.get("version")) == str(version):
+                return data
         time.sleep(1.0)
     return best
 

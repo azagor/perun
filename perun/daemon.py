@@ -379,6 +379,117 @@ def is_another_perun_running(settings: "config.Settings | None" = None) -> int |
     return None
 
 
+_WILDCARD_BINDS = {"", "0.0.0.0", "::", "*"}
+
+
+def probe_host(host: str | None) -> str:
+    """A host that can actually be connected to for *host*.
+
+    A wildcard bind (``0.0.0.0``/``::``) is reachable on loopback, and an empty
+    value means the configured default.
+    """
+    candidate = (host or "").strip()
+    return "127.0.0.1" if candidate in _WILDCARD_BINDS else candidate
+
+
+def dashboard_url(host: str | None, port: int) -> str:
+    """``http://host:port``, with an IPv6 literal bracketed."""
+    target = probe_host(host)
+    if ":" in target and not target.startswith("["):
+        target = f"[{target}]"
+    return f"http://{target}:{int(port)}"
+
+
+def health_url(host: str | None, port: int) -> str:
+    """The readiness probe target for the dashboard on *port*."""
+    return f"{dashboard_url(host, port)}/api/health"
+
+
+def _httpx() -> Any:
+    """The ``httpx`` module, or ``None`` when it is not installed."""
+    try:
+        import httpx  # noqa: PLC0415 - keep ``perun --help`` cheap
+    except ImportError:  # pragma: no cover - httpx ships with the server deps
+        return None
+    return httpx
+
+
+def probe_supported() -> bool:
+    """Whether readiness can be probed at all (``httpx`` is available)."""
+    return _httpx() is not None
+
+
+def _health_body(client: Any, url: str) -> dict[str, Any] | None:
+    """One ``/api/health`` GET through *client*; ``None`` unless it is ok."""
+    try:
+        response = client.get(url)
+        if response.status_code != 200:
+            return None
+        body = response.json()
+    except Exception:  # noqa: BLE001 - "down" is the expected case while starting
+        return None
+    # Strict: the dashboard always sends ``ok: true``. A 200 from some other
+    # app on the port must not be mistaken for a ready Perun.
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return None
+    return body
+
+
+def check_health(
+    port: int,
+    *,
+    host: str = "127.0.0.1",
+    timeout: float = 2.0,
+) -> dict[str, Any] | None:
+    """Return the ``/api/health`` body when the dashboard answers, else ``None``.
+
+    A listening socket is *not* readiness: uvicorn binds before the lifespan
+    startup finishes, so a TCP or ``netstat`` probe can succeed while HTTP
+    requests still hang. Only a real request proves the dashboard can serve a
+    page. ``GET /api/health`` is a safe method, so the token middleware lets it
+    through and no credential is needed to probe.
+    """
+    httpx = _httpx()
+    if httpx is None:
+        return None
+    # trust_env=False: a corporate proxy must never intercept loopback.
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
+        return _health_body(client, health_url(host, port))
+
+
+def wait_until_ready(
+    port: int,
+    *,
+    host: str = "127.0.0.1",
+    timeout: float = 90.0,
+    interval: float = 0.4,
+    probe_timeout: float = 2.0,
+) -> bool:
+    """Poll ``/api/health`` until the dashboard answers or *timeout* expires.
+
+    Use this before opening a browser: a blind sleep races the server, so the
+    operator would land on a connection-refused page and have to refresh by
+    hand. Returns ``True`` only when a request was actually served.
+    """
+    httpx = _httpx()
+    if httpx is None:  # pragma: no cover - httpx ships with the server deps
+        print(
+            "[perun] httpx is not installed - cannot check whether the "
+            "dashboard is ready",
+            flush=True,
+        )
+        return False
+    url = health_url(host, port)
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    with httpx.Client(timeout=probe_timeout, trust_env=False) as client:
+        while True:
+            if _health_body(client, url) is not None:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(max(0.0, float(interval)))
+
+
 def stop(pid: int, timeout: float = 30.0) -> bool:
     """Gracefully stop *pid*, waiting up to *timeout* seconds.
 
