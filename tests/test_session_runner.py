@@ -164,6 +164,102 @@ def test_execute_admits_once_and_finalizes_from_events(orch, hub, api, project):
     assert registry.run_lease_owned(run["run_uid"], "test", 1) is False
 
 
+def _drain(q):
+    """Every event currently queued on the orchestrator bus for a run."""
+    import queue as _queue
+
+    out = []
+    while True:
+        try:
+            out.append(q.get_nowait())
+        except _queue.Empty:
+            return out
+
+
+def _observe_events(orch, hub, api, project, uid, emit):
+    """Run one turn, feed it ``emit(sid)`` events, return what hit the bus."""
+    run = _run(project, uid=uid)
+    q = orch.bus.subscribe(run["run_uid"])
+    runner = SessionRunner(orch, api=api, hub=hub, owner="test")
+    thread = threading.Thread(target=runner.execute,
+                              args=(run["run_uid"], project, run["prompt"], run))
+    thread.start()
+    # Wait for the admission, not the subscription: the session is subscribed
+    # just before the prompt is posted, so this ordering also means the run is
+    # observing.
+    assert _wait(lambda: bool(api.prompts)), "the run never admitted its prompt"
+    sid = api.prompts[0]["session_id"]
+    emit(sid)
+    hub.emit(_event("session.execution.succeeded", sid))
+    thread.join(timeout=5)
+    assert not thread.is_alive(), "the run never finished"
+    return _drain(q)
+
+
+def test_a_delta_stream_travels_with_its_message_id(orch, hub, api, project):
+    """Deltas are published per message, numbered; the dashboard applies each once.
+
+    Shapes captured from OpenCode 2.2.5: ``session.text.delta`` carries
+    ``assistantMessageID`` and ``delta`` and no part id at all, so a renderer
+    keyed by part id would mint one card per token — and one keyed by nothing
+    would double the text when the bus replays the run on a reconnect.
+    """
+    def emit(sid):
+        hub.emit(_event("session.text.delta", sid, assistantMessageID="msg_1", delta="Hel"))
+        hub.emit(_event("session.text.delta", sid, assistantMessageID="msg_1", delta="lo"))
+        hub.emit(_event("session.text.ended", sid, assistantMessageID="msg_1", text="Hello"))
+
+    events = _observe_events(orch, hub, api, project, "run_deltas", emit)
+    texts = [e for e in events if e.get("type") == "text"]
+
+    assert [e["text"] for e in texts] == ["Hel", "lo", "Hello"]
+    assert all(e.get("message") == "msg_1" for e in texts)
+    assert [e.get("n") for e in texts] == [1, 2, 2], "each delta is counted"
+    assert "id" not in texts[0], "a delta must not look like a complete part"
+    # The completed text replaces the accumulated card instead of adding one.
+    assert texts[-1]["id"] == "msg:msg_1"
+
+
+def test_a_tool_card_carries_the_call_id_the_name_and_the_result(orch, hub, api, project):
+    """One card per call: all four phases update it, keyed by the call id.
+
+    ``session.tool.called``/``success`` carry no tool name, and the result is a
+    ``content[]`` array, not the CLI runner's ``state.output``. Reading either
+    the wrong field left a card titled "tool" with an empty body.
+    """
+    def emit(sid):
+        hub.emit(_event("session.tool.input.started", sid, id="call_1", name="shell"))
+        hub.emit(_event("session.tool.called", sid, id="call_1",
+                        input={"command": "ls"}, executed=False))
+        hub.emit(_event("session.tool.success", sid, id="call_1",
+                        content=[{"type": "text", "text": "a.py"}],
+                        metadata={"status": "completed", "truncated": False, "exit": 0},
+                        executed=False))
+
+    events = _observe_events(orch, hub, api, project, "run_tools", emit)
+    tools = [e for e in events if e.get("type") == "tool"]
+
+    assert [e["status"] for e in tools] == ["streaming", "running", "completed"]
+    assert {e["id"] for e in tools} == {"call_1"}, "one key, so one card"
+    assert tools[0]["tool"] == "shell"
+    assert tools[1]["input"] == '{"command": "ls"}'
+    assert tools[2]["output"] == "a.py"
+
+
+def test_a_failed_tool_reports_its_error_on_the_same_card(orch, hub, api, project):
+    def emit(sid):
+        hub.emit(_event("session.tool.input.started", sid, id="call_2", name="read"))
+        hub.emit(_event("session.tool.failed", sid, id="call_2",
+                        error={"message": "no such file"}))
+
+    events = _observe_events(orch, hub, api, project, "run_tool_fail", emit)
+    tools = [e for e in events if e.get("type") == "tool"]
+
+    assert {e["id"] for e in tools} == {"call_2"}
+    assert tools[-1]["status"] == "error"
+    assert "no such file" in tools[-1]["output"]
+
+
 def test_execute_falls_back_before_admission_when_the_service_is_down(orch, hub, api, project):
     api.unavailable = True
     run = _run(project)
@@ -174,6 +270,50 @@ def test_execute_falls_back_before_admission_when_the_service_is_down(orch, hub,
 
     assert api.prompts == []
     assert registry.get_run(run["run_uid"])["status"] == "queued"
+
+
+def test_a_tool_call_without_an_id_keeps_one_card(orch, hub, api, project):
+    """The service should always send the call id, but the phases must survive
+    it being absent: one card, not one card per phase."""
+    def emit(sid):
+        hub.emit(_event("session.tool.input.started", sid, name="shell"))
+        hub.emit(_event("session.tool.called", sid, input={"command": "ls"}))
+        hub.emit(_event("session.tool.success", sid,
+                        content=[{"type": "text", "text": "a.py"}]))
+
+    events = _observe_events(orch, hub, api, project, "run_anon_tool", emit)
+    tools = [e for e in events if e.get("type") == "tool"]
+
+    assert len({e["id"] for e in tools}) == 1, [e.get("id") for e in tools]
+    assert tools[-1]["tool"] == "shell"
+    assert tools[-1]["output"] == "a.py"
+
+
+def test_a_cancel_whose_interrupt_failed_keeps_its_reason(orch, hub, api, project):
+    """The reason must survive finalization, not only the live `end` event.
+
+    After a reload the dashboard reads `runs.error`; when the observer finalized
+    with an empty error it overwrote the "may still be running" note, so a turn
+    that might have kept working read as a clean "stopped by you".
+    """
+    run = _run(project)
+    runner = SessionRunner(orch, api=api, hub=hub, owner="test")
+    thread = threading.Thread(target=runner.execute,
+                              args=(run["run_uid"], project, run["prompt"], run))
+    thread.start()
+    assert _wait(lambda: bool(api.prompts)), "the prompt was never admitted"
+
+    def refuse(_sid):
+        raise opencode_api.OpenCodeError("service refused the interrupt")
+
+    api.interrupt = refuse  # type: ignore[assignment]
+    orch.cancel(run["run_uid"])
+    thread.join(timeout=5)
+    assert not thread.is_alive(), "the run never finished"
+
+    final = registry.get_run(run["run_uid"])
+    assert final["status"] == "cancelled"
+    assert "may still be running" in (final["error"] or "")
 
 
 def test_cancel_interrupts_the_session_and_finalizes_cancelled(orch, hub, api, project):

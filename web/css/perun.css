@@ -745,3 +745,40 @@ body[data-storm="storm"] .topbar::after { opacity: .9; animation: bar-sweep 2.2s
 .cor-trigger-form select { max-width: 240px; }
 
 .method-card.selected { border-color: var(--gold); background: rgba(201,162,39,.1); box-shadow: 0 0 0 1px rgba(201,162,39,.25) inset; }
+
+/* --- Orchestrator chat: parts, tool cards, honest status ------------------ */
+/* The assistant body is a stack of parts, not one bubble: a text chunk, a tool
+   card and a reasoning block each get their own surface. `orch-body` opts out
+   of the shared bubble styling without touching other chat surfaces. */
+.chat { position: relative; }
+.orch-body { background: transparent; border: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.orch-part { min-width: 0; }
+.orch-body .orch-text { background: var(--bg-inset); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; }
+.orch-empty { margin: 4px 2px; }
+.orch-history { max-width: 260px; height: 34px; }
+.orch-chip { margin-left: 8px; font-size: .64rem; letter-spacing: .8px; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-muted); }
+.orch-chip[data-tone="live"] { color: var(--gold-light); border-color: var(--gold-dark); }
+.orch-chip[data-tone="ok"] { color: var(--green); border-color: rgba(78, 201, 160, .4); }
+.orch-chip[data-tone="warn"] { color: var(--amber); border-color: rgba(224, 168, 60, .45); }
+.orch-chip[data-tone="err"] { color: var(--red); border-color: rgba(224, 90, 90, .45); }
+
+.orch-tool { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-inset); overflow: hidden; }
+.orch-tool > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; font-size: .8rem; }
+.orch-tool > summary::-webkit-details-marker { display: none; }
+.orch-tool > summary::before { content: "▸"; color: var(--text-muted); font-size: .7rem; }
+.orch-tool[open] > summary::before { content: "▾"; }
+.orch-tool-name { font-weight: 600; color: var(--text-primary); }
+.orch-tool-title { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.orch-tool-status { margin-left: auto; font-size: .68rem; text-transform: uppercase; letter-spacing: .7px; color: var(--text-muted); }
+.orch-tool[data-status="completed"] .orch-tool-status { color: var(--green); }
+.orch-tool[data-status="error"] .orch-tool-status,
+.orch-tool[data-status="failed"] .orch-tool-status { color: var(--red); }
+.orch-tool-input, .orch-tool-output { margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font-size: .74rem; line-height: 1.5; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orch-tool-output { color: var(--text-secondary); background: rgba(0, 0, 0, .18); }
+
+.orch-reasoning { border-left: 2px solid var(--border-strong); padding-left: 10px; }
+.orch-reasoning > summary { cursor: pointer; font-size: .74rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }
+.orch-reasoning .md-body { margin-top: 6px; font-size: .82rem; color: var(--text-muted); }
+
+.orch-jump { position: absolute; right: 22px; bottom: 86px; z-index: 5; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text-primary); border-radius: 999px; padding: 6px 12px; font-size: .76rem; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+.orch-jump:hover { border-color: var(--gold-dark); }

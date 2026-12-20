@@ -32,6 +32,11 @@ from . import config, control, opencode_api, providers, registry
 LOG = logging.getLogger(__name__)
 
 MAX_STORED_OUTPUT = 200_000
+#: Bounds for what the *stream* carries; the run log keeps the full text, so the
+#: history can still show everything. Shared by both producers: the CLI parser
+#: here and ``session_runner``.
+TOOL_OUTPUT_STREAM_LIMIT = 8_000
+TOOL_INPUT_STREAM_LIMIT = 400
 HISTORY_LIMIT = 4000
 _PROMPT_FILE_PATTERN = "perun_prompt_*.txt"
 _PROMPT_FILE_MAX_AGE_SECONDS = 24 * 3600
@@ -689,6 +694,22 @@ def _child_env(depth: int) -> dict[str, str]:
     return env
 
 
+def part_identity(part: Any) -> tuple[str, str]:
+    """``(part_id, message_id)`` for one event's ``part``, or ``("", "")``.
+
+    OpenCode puts the part id in ``part.id`` for text/reasoning parts and in
+    ``part.partID`` for tool parts (where ``part.id`` is the tool call's uuid).
+    Both are stable across a reconnect, which is what makes a replayed stream
+    idempotent: the renderer keys on these, so a second delivery of the same
+    part is a no-op instead of a duplicated paragraph.
+    """
+    if not isinstance(part, dict):
+        return "", ""
+    pid = part.get("partID") or part.get("id") or ""
+    mid = part.get("messageID") or ""
+    return str(pid), str(mid)
+
+
 def parse_event(line: str) -> dict[str, Any] | None:
     """Parse one ``opencode run --format json`` line into a normalized event."""
     line = line.strip()
@@ -706,6 +727,13 @@ def parse_event(line: str) -> dict[str, Any] | None:
         out["session_id"] = sid
     etype = evt.get("type") or evt.get("event") or ""
     part = evt.get("part") or {}
+    # Identity travels with every event that has a part: the renderer dedupes a
+    # replayed stream by it, and history can be rebuilt with the same keys.
+    pid, mid = part_identity(part)
+    if pid:
+        out["id"] = pid
+    if mid:
+        out["message"] = mid
     if etype == "text" and isinstance(part, dict) and part.get("type") == "text":
         out["kind"] = "text"
         out["text"] = part.get("text", "")
@@ -719,11 +747,19 @@ def parse_event(line: str) -> dict[str, Any] | None:
         out["kind"] = "tool"
         out["tool"] = tool
         out["status"] = status
-        if isinstance(state, dict) and state.get("input"):
-            try:
-                out["text"] = json.dumps(state["input"])[:400]
-            except Exception:
-                pass
+        if isinstance(state, dict):
+            if state.get("title"):
+                out["title"] = str(state["title"])[:200]
+            if state.get("input"):
+                try:
+                    out["text"] = json.dumps(state["input"])[:TOOL_INPUT_STREAM_LIMIT]
+                except Exception:
+                    pass
+            # The result is what makes a tool card worth showing; the full
+            # output stays in the run log, the stream carries a bounded copy.
+            output = state.get("output")
+            if isinstance(output, str) and output:
+                out["output"] = output[:TOOL_OUTPUT_STREAM_LIMIT]
     elif etype in ("error", "session.error") or (isinstance(etype, str) and etype.startswith("provider.")):
         out["kind"] = "error"
         out["text"] = json.dumps(evt.get("error") or evt.get("message") or evt)[:1000]
@@ -973,6 +1009,11 @@ class Orchestrator:
         with self._lock:
             proc = self._procs.get(run_uid)
             self._cancelled.add(run_uid)
+        # Whether the *session turn* was actually stopped. A killed child is
+        # enough for a process run; a session-based run needs the service to
+        # interrupt, and that call can fail. The run is still finalized either
+        # way, but the reason must say so — "stopped" is a claim, not a state.
+        turn_stopped = True
         if proc and proc.poll() is None:
             terminate_tree(proc)
         elif run.get("admitted_at"):
@@ -984,15 +1025,20 @@ class Orchestrator:
 
                     opencode_api.default_api().interrupt(sid)
                 except Exception:  # pragma: no cover - best effort
+                    turn_stopped = False
                     self._publish_text(run_uid, "\n[perun] could not interrupt the session\n")
         # Even if the process already exited, force the run to a final state so
         # the dashboard never shows a zombie run. The worker's _finalize may run
         # later for a run that was still queued; _emit_end keeps "end"
         # single-shot per run.
-        registry.update_run(run_uid, status="cancelled", ended_at=registry.now_iso(),
-                            error="cancelled by user")
+        registry.update_run(
+            run_uid, status="cancelled", ended_at=registry.now_iso(),
+            error="cancelled by user" if turn_stopped else
+                  "cancelled by user (the session could not be interrupted;"
+                  " it may still be running)")
         self._publish_run_event(registry.get_run(run_uid) or run, "cancelled")
-        self._emit_end(run_uid, {"type": "end", "run": run_uid, "status": "cancelled"})
+        self._emit_end(run_uid, {"type": "end", "run": run_uid, "status": "cancelled",
+                                 "turn_stopped": turn_stopped})
         return True
 
     def is_cancelled(self, run_uid: str) -> bool:
@@ -1290,11 +1336,27 @@ class Orchestrator:
                             reply_parts.append(text)
                             _trim_parts(reply_parts, MAX_STORED_OUTPUT)
                             self.bus.publish(run_uid, {"type": "text", "run": run_uid,
-                                                       "text": text})
+                                                       "text": text,
+                                                       "id": evt.get("id", ""),
+                                                       "message": evt.get("message", "")})
+                    elif kind == "reasoning":
+                        # Never part of the reply, never accounted as output: it is
+                        # shown collapsed, or not at all.
+                        text = evt.get("text", "")
+                        if text:
+                            self.bus.publish(run_uid, {"type": "reasoning", "run": run_uid,
+                                                       "text": text,
+                                                       "id": evt.get("id", ""),
+                                                       "message": evt.get("message", "")})
                     elif kind == "tool":
                         self.bus.publish(run_uid, {"type": "tool", "run": run_uid,
                                                    "tool": evt.get("tool", ""),
-                                                   "status": evt.get("status", "")})
+                                                   "status": evt.get("status", "") or "",
+                                                   "id": evt.get("id", ""),
+                                                   "message": evt.get("message", ""),
+                                                   "title": evt.get("title", ""),
+                                                   "input": evt.get("text", ""),
+                                                   "output": evt.get("output", "")})
                     elif kind == "error" or (isinstance(kind, str) and kind.startswith("provider.")):
                         err_text = evt.get("text", "")
                         if err_text:

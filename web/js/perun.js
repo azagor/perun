@@ -57,8 +57,6 @@ const state = {
     tools: [],
     runSource: null,
     activitySource: null,
-    // Orchestrator chat continuity (session per dashboard visit).
-    orchestrator: { sessionPk: null, ocSid: '' },
     update: null,
 };
 
@@ -4296,6 +4294,13 @@ function gatherManifest(card) {
 /* ===================================================== ORCHESTRATOR ===== */
 async function viewOrchestrator() {
     $('#topbar-title').textContent = 'Orchestrator';
+    if (!window.PerunOrchestratorChat) {
+        // A cached index.html from before the module existed must not throw.
+        $('#view').innerHTML = '';
+        $('#view').appendChild(el('div', { class: 'empty' },
+            'The chat module did not load. Reload the page (Ctrl+F5).'));
+        return;
+    }
     await Promise.all([loadHealth(), loadSettings(), loadProjects(), loadModels(), loadAgents()]);
     const controlSlug = (state.health && state.health.control) || '';
     const s = state.settings || {};
@@ -4310,6 +4315,8 @@ async function viewOrchestrator() {
             <span id="orch-model-host"></span>
             <span class="mselect-label">Agent</span>
             <span id="orch-agent-host"></span>
+            <span class="mselect-label">History</span>
+            <select id="orch-history" class="orch-history" aria-label="Conversation history"></select>
             <button class="btn ghost sm" id="orch-new">＋ New session</button>
          </div>`));
 
@@ -4330,106 +4337,215 @@ async function viewOrchestrator() {
     });
     v.querySelector('#orch-agent-host').appendChild(msAgent);
 
-    const chat = el('div', { class: 'chat card' });
-    const log = el('div', { class: 'chat-log' });
-    const composer = el('div', { class: 'chat-composer' });
-    const ta = el('textarea', { id: 'orch-input', rows: '1', placeholder: 'Ask Perun to do something…  (Enter to send · Shift+Enter for a newline)' });
-    const sendBtn = el('button', { class: 'btn primary', id: 'orch-send' }, '➤ Send');
-    composer.appendChild(ta); composer.appendChild(sendBtn);
-    chat.appendChild(log); chat.appendChild(composer);
-    v.appendChild(chat);
+    let session = { sessionPk: null, ocSid: '' };
+    let sessionKey = '';
+    let sessionsByKey = {};
+    let runningUid = null;
+    let pendingSeq = 0;
 
-    const bubble = (role, text = '') => {
-        const msg = el('div', { class: 'chat-msg ' + role });
-        msg.appendChild(el('div', { class: 'chat-role' }, role === 'user' ? 'You' : 'Perun'));
-        const body = el('div', { class: 'chat-body md-body' });
-        if (text) body.innerHTML = renderMarkdown(text);
-        msg.appendChild(body);
-        log.appendChild(msg);
-        log.scrollTop = log.scrollHeight;
-        return body;
-    };
-    const greeting = () => {
-        log.innerHTML = '';
-        bubble('assistant', 'Ask me anything about your projects — or tell me to create, launch, or remove one. Use the model and agent pickers above to change how I run.');
-    };
-    greeting();
-
-    v.querySelector('#orch-new').addEventListener('click', () => {
-        state.orchestrator = { sessionPk: null, ocSid: '' };
-        greeting();
-        toast('New orchestrator session', 'ok');
+    const chat = PerunOrchestratorChat.mount(v, {
+        renderMarkdown,
+        onSend: (text) => sendPrompt(text),
+        onStop: () => stopRun(),
     });
 
     if (!controlSlug) {
-        log.appendChild(el('div', { class: 'empty' }, 'The orchestrator is not registered. Start Perun with `python -m perun serve`, then reload.'));
-        sendBtn.disabled = true; ta.disabled = true;
+        chat.destroy();
+        v.appendChild(el('div', { class: 'empty' },
+            'The orchestrator is not registered. Start Perun with `python -m perun serve`, then reload.'));
         return;
     }
 
-    let running = false;
-    const setRunning = (on) => { running = on; sendBtn.disabled = on; ta.disabled = on; };
+    const historySelect = $('#orch-history');
 
-    const sendPrompt = async () => {
-        const prompt = ta.value.trim();
-        if (!prompt || running) return;
-        ta.value = '';
-        bubble('user', prompt);
-        const asst = bubble('assistant');
-        asst.innerHTML = '<span class="spinner"></span>';
-        setRunning(true);
-        let acc = '';
+    /**
+     * Switching the conversation while a turn is streaming.
+     *
+     * The stream keeps delivering into whatever thread the controller holds, so
+     * replacing the thread mid-run painted the live turn into the conversation
+     * now on screen (an empty bubble per delta). Refuse instead — the run is
+     * still there when it finishes.
+     */
+    function busySwitching() {
+        if (!chat.isRunning()) return false;
+        toast('Stop the current turn, or wait for it, before switching', 'err');
+        historySelect.value = sessionKey;
+        return true;
+    }
+
+    function newSession() {
+        if (busySwitching()) return;
+        session = { sessionPk: null, ocSid: '' };
+        sessionKey = '';
+        chat.clear();
+        historySelect.value = '';
+        chat.focus();
+    }
+
+    function openSession(key) {
+        const group = sessionsByKey[key];
+        if (!group) return;
+        if (busySwitching()) return;
+        session = { sessionPk: group.sessionPk, ocSid: group.ocSid };
+        sessionKey = key;
+        chat.setThread(PerunOrchestratorChat.fromRuns(group.runs));
+        historySelect.value = key;
+    }
+
+    // History is the thread list. It is the reason a reload keeps the
+    // conversation: the newest session is reopened on entry, and every earlier
+    // one stays selectable. A failed fetch costs the list, never the chat.
+    async function loadHistory(autoOpen) {
         try {
-            const body = {
-                project: controlSlug,
-                prompt,
-                model: msModel.getValue(),
-                agent: msAgent.getValue(),
-                session_pk: state.orchestrator.sessionPk,
-                opencode_session_id: state.orchestrator.ocSid,
-            };
-            const res = await api('/api/runs', { method: 'POST', body });
-            const uid = res.run.run_uid;
-            refreshPresence();
-            perunFx.flash($('#perun-sigil'));
-            let replyFlashed = false;
-            streamOrchestrator(uid, (ev) => {
-                if (ev.type === 'text') {
-                    if (!replyFlashed) {
-                        replyFlashed = true;
-                        perunFx.flash($('#perun-sigil'));
-                    }
-                    acc += ev.text || '';
-                    asst.innerHTML = renderMarkdown(acc) || '<span class="spinner"></span>';
-                    log.scrollTop = log.scrollHeight;
-                } else if (ev.type === 'error') {
-                    acc += `\n\n> ⚠ ${ev.text || 'error'}`;
-                    asst.innerHTML = renderMarkdown(acc);
-                }
-            }, async (status) => {
-                setRunning(false);
-                if (!acc) asst.innerHTML = `<span class="muted">(${esc(status || 'no output')})</span>`;
-                try {
-                    const r = await api(`/api/runs/${uid}`);
-                    const run = r.run || {};
-                    state.orchestrator.sessionPk = run.session_pk || state.orchestrator.sessionPk;
-                    state.orchestrator.ocSid = run.opencode_session_id || state.orchestrator.ocSid;
-                } catch (_) { /* keep the previous session */ }
-                loadProjects();
-                refreshPresence();
+            const res = await api(`/api/runs?project=${encodeURIComponent(controlSlug)}&limit=200`);
+            const groups = PerunOrchestratorChat.groupSessions(res.runs || []);
+            sessionsByKey = {};
+            historySelect.innerHTML = '';
+            historySelect.appendChild(el('option', { value: '' }, 'New session'));
+            groups.forEach((g) => {
+                sessionsByKey[g.key] = g;
+                // `el` sets textContent, so the label is already safe: escaping
+                // it here would show a literal "&amp;" for a prompt containing "&".
+                historySelect.appendChild(el('option', { value: g.key },
+                    `${g.label || g.key} · ${g.count}`));
             });
+            if (autoOpen && groups.length && !chat.isRunning()) {
+                openSession(groups[0].key);
+                resumeIfLive(groups[0]);
+            } else if (sessionsByKey[sessionKey]) {
+                // Keep the picker on the session the thread is showing.
+                historySelect.value = sessionKey;
+            }
         } catch (e) {
-            setRunning(false);
-            asst.innerHTML = `<span class="err">${esc(e.message)}</span>`;
+            console.warn('orchestrator history unavailable', e);
+        }
+    }
+
+    /**
+     * Re-attach to a run that is still live when the page loads.
+     *
+     * Without this a reload mid-run showed the stored rows, never streamed the
+     * rest, left the chip saying "running" with no Stop, and re-enabled Send -
+     * so the operator could admit a second turn into the same session while the
+     * first was still going.
+     */
+    function resumeIfLive(group) {
+        const live = (group.runs || []).find(
+            (r) => r.status === 'running' || r.status === 'queued');
+        if (!live) return;
+        attachStream(live.run_uid);
+    }
+
+    historySelect.addEventListener('change', () => {
+        if (historySelect.value) openSession(historySelect.value);
+    });
+    v.querySelector('#orch-new').addEventListener('click', newSession);
+
+    function attachStream(uid) {
+        runningUid = uid;
+        chat.setRunning(true);
+        streamOrchestrator(uid, (ev) => {
+            if (ev.type === 'session' && (ev.session_id || ev.session)) {
+                session.ocSid = ev.session_id || ev.session;
+            }
+            chat.applyEvent(ev);
+        }, () => finishRun(uid), () => streamLost(uid));
+    }
+
+    async function finishRun(uid) {
+        chat.setRunning(false);
+        runningUid = null;
+        try {
+            const r = await api(`/api/runs/${uid}`);
+            const run = r.run || {};
+            session.sessionPk = run.session_pk || session.sessionPk;
+            session.ocSid = run.opencode_session_id || session.ocSid;
+            if (!sessionKey) {
+                sessionKey = session.sessionPk
+                    ? `sess:${session.sessionPk}` : `run:${uid}`;
+            }
+        } catch (_) { /* keep the previous session */ }
+        loadProjects();
+        refreshPresence();
+        loadHistory(false);
+    }
+
+    /**
+     * The SSE retry budget ran out. That says nothing about the run: it may be
+     * finished, or still working. Ask the row before unlocking the composer,
+     * so a lost stream can never invite a second turn into a live session.
+     */
+    async function streamLost(uid) {
+        let run = {};
+        try { run = (await api(`/api/runs/${uid}`)).run || {}; } catch (_) {}
+        const view = PerunOrchestratorChat.statusView(run.status, {});
+        if (run.status && view.terminal) {
+            // Derive the end frame from the row, not by hand: it carries the
+            // same honesty flags the streamed `end` would have (a cancel whose
+            // interrupt failed must not read as a clean stop).
+            chat.applyEvent(PerunOrchestratorChat.endFromRow(run));
+            finishRun(uid);
+            return;
+        }
+        chat.applyEvent({ type: 'error', run: uid,
+            text: 'live updates stopped; the run is still going — Stop remains available' });
+        toast('Live updates stopped; the run is still going', 'err');
+    }
+
+    async function sendPrompt(text) {
+        const prompt = (text || '').trim();
+        if (!prompt || chat.isRunning()) return;
+        chat.clearInput();
+        const pending = `pending:${++pendingSeq}`;
+        chat.addUser(pending, prompt, { sessionPk: session.sessionPk, ocSid: session.ocSid });
+        chat.setRunning(true);
+        perunFx.flash($('#perun-sigil'));
+        try {
+            const res = await api('/api/runs', {
+                method: 'POST',
+                body: {
+                    project: controlSlug,
+                    prompt,
+                    model: msModel.getValue(),
+                    agent: msAgent.getValue(),
+                    session_pk: session.sessionPk,
+                    opencode_session_id: session.ocSid,
+                },
+            });
+            const uid = res.run.run_uid;
+            // The turn was rendered under a local key before the server named it;
+            // carry the nodes over so the prompt does not flicker out.
+            chat.retarget(pending, uid);
+            refreshPresence();
+            attachStream(uid);
+        } catch (e) {
+            chat.applyEvent({ type: 'end', run: pending, status: 'failed', error: e.message });
             toast(e.message, 'err');
         }
-    };
+    }
 
-    sendBtn.addEventListener('click', sendPrompt);
-    ta.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendPrompt(); }
-    });
-    ta.focus();
+    async function stopRun() {
+        if (!runningUid) return;
+        const uid = runningUid;
+        try {
+            await api(`/api/runs/${uid}/cancel`, { method: 'POST' });
+        } catch (e) {
+            toast(e.message, 'err');
+            return;
+        }
+        // If the stream is already gone the `end` event will never arrive, so
+        // finalize from the row instead of leaving the card spinning. The row
+        // carries the cancel reason, so the label stays honest on this path too.
+        let run = {};
+        try { run = (await api(`/api/runs/${uid}`)).run || {}; } catch (_) {}
+        if (run.status && PerunOrchestratorChat.statusView(run.status, {}).terminal) {
+            chat.applyEvent(PerunOrchestratorChat.endFromRow(run));
+            finishRun(uid);
+        }
+    }
+
+    await loadHistory(true);
+    chat.focus();
 }
 
 async function persistOrchModel(id) {
@@ -4448,7 +4564,7 @@ async function persistOrchAgent(id) {
     } catch (e) { toast(e.message, 'err'); }
 }
 
-function streamOrchestrator(uid, onEvent, onEnd, attempt = 0) {
+function streamOrchestrator(uid, onEvent, onEnd, onDrop, attempt = 0) {
     if (state.runSource) state.runSource.close();
     const src = new EventSource(`/api/runs/${uid}/stream`);
     state.runSource = src;
@@ -4468,7 +4584,12 @@ function streamOrchestrator(uid, onEvent, onEnd, attempt = 0) {
         src.close();
         const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
         if (attempt < 10) {
-            setTimeout(() => streamOrchestrator(uid, onEvent, onEnd, attempt + 1), delay);
+            setTimeout(() => streamOrchestrator(uid, onEvent, onEnd, onDrop, attempt + 1), delay);
+        } else if (onDrop) {
+            // Retries are exhausted. Callers that own a visible turn must decide
+            // whether the run is over; silence here used to leave the composer
+            // disabled forever with no explanation.
+            onDrop();
         }
     };
 }
@@ -9427,7 +9548,18 @@ function coroutineCurrentCycle(job, refresh) {
         `Iteration ${esc(String(run.coroutine_iteration || 1))} · started ${esc(timeAgo(run.started_at))} · ${esc(corDuration(run))}`);
     card.appendChild(meta);
     const log = el('pre', { class: 'cor-log' }, '');
-    log.textContent = run.output || '';
+    // Two sources: what the run row already stored, and what the stream
+    // delivers. The stream wins once it has said anything, and a reconnecting
+    // stream resets it and replays from the start — so a reconnect rebuilds the
+    // text instead of doubling it, and a finished run whose history has expired
+    // still shows its stored output.
+    const seed = run.output || '';
+    let live = '';
+    const paint = () => {
+        log.textContent = live || seed;
+        log.scrollTop = log.scrollHeight;
+    };
+    paint();
     card.appendChild(log);
     const stop = el('button', { class: 'btn danger ghost sm', onclick: () => coroutineCall(job.uid, 'stop', refresh) }, '■ Stop run');
     card.appendChild(stop);
@@ -9437,12 +9569,20 @@ function coroutineCurrentCycle(job, refresh) {
         if (started) return;
         started = true;
         streamOrchestrator(run.run_uid, (ev) => {
+            if (ev.type === 'open') {
+                // A new connection replays the run's history from the beginning.
+                live = '';
+                return;
+            }
             if (ev.type === 'text') {
-                log.textContent += ev.text || '';
-                log.scrollTop = log.scrollHeight;
+                live += ev.text || '';
+                paint();
             } else if (ev.type === 'error') {
-                log.textContent += `\n[error] ${ev.text || ''}`;
-                log.scrollTop = log.scrollHeight;
+                live += `\n[error] ${ev.text || ''}`;
+                paint();
+            } else if (ev.type === 'end') {
+                if (!live && ev.reply) { live = ev.reply; }
+                paint();
             }
         }, () => {
             stopCoroutinePoll();

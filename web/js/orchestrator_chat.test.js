@@ -1,0 +1,350 @@
+// Run with: node --test web/js/orchestrator_chat.test.js
+//
+// The pure-model half of the orchestrator chat. No dependencies: the module is
+// a plain script with a `module.exports` guard, so node requires it directly.
+// The DOM half needs a browser and is checked by hand.
+const test = require('node:test');
+const assert = require('node:assert');
+const chat = require('./orchestrator_chat.js');
+
+test('a replayed text part is a no-op, not a duplicated paragraph', () => {
+    const thread = chat.emptyThread();
+    const ev = { type: 'text', run: 'r1', id: 'prt_a', text: 'first paragraph' };
+    chat.applyEvent(thread, ev);
+    chat.applyEvent(thread, ev);      // the stream replays history on reconnect
+    chat.applyEvent(thread, ev);
+
+    const turn = thread.turns.r1;
+    assert.equal(turn.parts.length, 1);
+    assert.equal(turn.parts[0].text, 'first paragraph');
+});
+
+test('distinct parts keep their order', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'text', run: 'r1', id: 'prt_a', text: 'one' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', id: 'prt_b', text: 'two' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', id: 'prt_a', text: 'one' });
+
+    assert.deepEqual(thread.turns.r1.parts.map((p) => p.text), ['one', 'two']);
+});
+
+test('a delta stream appends to one card per message, not one card per token', () => {
+    // The session runner (the default path) sends deltas with the assistant
+    // message id and no part id. Keying those by part id minted a card per
+    // token; keying by message keeps one card and appends.
+    const thread = chat.emptyThread();
+    ['The ', 'fix ', 'is ', 'in.'].forEach((delta) => {
+        chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'msg_a', text: delta });
+    });
+
+    const turn = thread.turns.r1;
+    assert.equal(turn.parts.length, 1);
+    assert.equal(turn.parts[0].text, 'The fix is in.');
+});
+
+test('the completed text replaces the delta card, repairing a lost delta', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'msg_a', text: 'Hel' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'msg_a', text: 'lo' });
+    // `session.text.ended` arrives as a complete part for the same message.
+    chat.applyEvent(thread, {
+        type: 'text', run: 'r1', message: 'msg_a', id: 'msg:msg_a', text: 'Hello world',
+    });
+
+    const turn = thread.turns.r1;
+    assert.equal(turn.parts.length, 1);
+    assert.equal(turn.parts[0].text, 'Hello world');
+});
+
+test('two replies around a tool call stay separate cards', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'msg_a', text: 'before' });
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'call_1', tool: 'shell', status: 'completed',
+    });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'msg_b', text: 'after' });
+
+    const parts = thread.turns.r1.parts;
+    assert.deepEqual(parts.map((p) => p.kind), ['text', 'tool', 'text']);
+    assert.deepEqual(parts.map((p) => p.text), ['before', undefined, 'after']);
+});
+
+test('tool phases update one card keyed by the service call id', () => {
+    const thread = chat.emptyThread();
+    // Shapes captured from OpenCode 2.2.5: `input.started` -> `called` ->
+    // `success`. Only the first carries the tool name; only the last carries
+    // the result, as `content[]`.
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'call_9', tool: 'shell', status: 'streaming',
+    });
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'call_9', tool: 'shell', status: 'running',
+        input: '{"command":"ls"}',
+    });
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'call_9', tool: 'shell', status: 'completed',
+        output: 'a.py',
+    });
+
+    const turn = thread.turns.r1;
+    assert.equal(turn.parts.length, 1);
+    assert.equal(turn.parts[0].tool, 'shell');
+    assert.equal(turn.parts[0].status, 'completed');
+    assert.equal(turn.parts[0].input, '{"command":"ls"}');
+    assert.equal(turn.parts[0].output, 'a.py');
+});
+
+test('a session event publishes `session`, not `session_id`', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'session', run: 'r1', session: 'ses_live' });
+    assert.equal(thread.turns.r1.ocSid, 'ses_live');
+    chat.applyEvent(thread, { type: 'session', run: 'r1', session_id: 'ses_cli' });
+    assert.equal(thread.turns.r1.ocSid, 'ses_cli');
+});
+
+test('a text event with no id and no message still appends to one card', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'text', run: 'r1', text: 'no id ' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', text: 'at all' });
+    assert.equal(thread.turns.r1.parts.length, 1);
+    assert.equal(thread.turns.r1.parts[0].text, 'no id at all');
+});
+
+test('a tool output arriving after its input is never blanked by a later status', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'prt_t', tool: 'read', status: 'running',
+        input: '{"file":"a.py"}',
+    });
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'prt_t', tool: 'read', status: 'completed',
+        input: '{"file":"a.py"}', output: 'print(1)',
+    });
+    chat.applyEvent(thread, {
+        type: 'tool', run: 'r1', id: 'prt_t', tool: 'read', status: 'completed',
+        input: '{"file":"a.py"}',
+    });
+
+    const card = thread.turns.r1.parts[0];
+    assert.equal(card.status, 'completed');
+    assert.equal(card.output, 'print(1)');
+});
+
+test('a user prompt sent before the run exists can be retargeted', () => {
+    const thread = chat.emptyThread();
+    chat.addUser(thread, 'local:pending', 'hello');
+    chat.retarget(thread, 'local:pending', 'run_123');
+
+    assert.equal(thread.turns['local:pending'], undefined);
+    assert.equal(thread.order[0], 'run_123');
+    assert.equal(thread.turns.run_123.prompt, 'hello');
+});
+
+test('end only fabricates a reply card when no text arrived', () => {
+    const withText = chat.emptyThread();
+    chat.applyEvent(withText, { type: 'text', run: 'r1', id: 'prt_a', text: 'hello' });
+    chat.applyEvent(withText, { type: 'end', run: 'r1', status: 'done', reply: 'hello' });
+    assert.equal(withText.turns.r1.parts.length, 1);
+
+    const noText = chat.emptyThread();
+    chat.applyEvent(noText, { type: 'end', run: 'r1', status: 'done', reply: 'from the reply field' });
+    assert.equal(noText.turns.r1.parts.length, 1);
+    assert.equal(noText.turns.r1.parts[0].text, 'from the reply field');
+});
+
+test('errors accumulate as notes instead of being dropped', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'error', run: 'r1', text: 'boom' });
+    chat.applyEvent(thread, { type: 'error', run: 'r1', text: 'again' });
+    assert.deepEqual(thread.turns.r1.notes, ['boom', 'again']);
+});
+
+test('status mapping never calls a stopped or interrupted run "done"', () => {
+    assert.equal(chat.statusView('done').label, 'done');
+    assert.equal(chat.statusView('cancelled').label, 'stopped by you');
+    assert.equal(chat.statusView('interrupted').label, 'outcome unknown');
+    assert.equal(chat.statusView('timeout').label, 'stopped (timeout)');
+    assert.equal(chat.statusView('failed').tone, 'err');
+    assert.equal(chat.statusView('provider_error').tone, 'err');
+    assert.equal(chat.statusView('running').terminal, false);
+    assert.equal(chat.statusView('queued').terminal, false);
+});
+
+test('a cancel whose interrupt failed says the turn may still be running', () => {
+    const view = chat.statusView('cancelled', { turnStopped: false });
+    assert.match(view.label, /may still be running/);
+    assert.equal(view.tone, 'warn');
+});
+
+test('history is rebuilt oldest-first with outputs attached', () => {
+    const thread = chat.fromRuns([
+        { id: 2, run_uid: 'r2', prompt: 'second', output: 'B', status: 'done', session_pk: 7 },
+        { id: 1, run_uid: 'r1', prompt: 'first', output: 'A', status: 'cancelled', session_pk: 7 },
+    ]);
+
+    assert.deepEqual(thread.order, ['r1', 'r2']);
+    assert.equal(thread.turns.r1.parts[0].text, 'A');
+    assert.equal(thread.turns.r1.status, 'cancelled');
+    assert.equal(thread.turns.r2.prompt, 'second');
+});
+
+test('a reloaded run is not called done while it is still running', () => {
+    const thread = chat.fromRuns([
+        { id: 3, run_uid: 'r3', prompt: 'live', status: 'running' },
+        { id: 2, run_uid: 'r2', prompt: 'queued', status: 'queued' },
+    ]);
+    assert.equal(thread.turns.r3.done, false);
+    assert.equal(thread.turns.r2.done, false);
+});
+
+test('a live run never gets a stored-output card that the stream would duplicate', () => {
+    // The row can be read while the run is live and finalize before the stream
+    // attaches; a text part then arrives for the same answer.
+    const thread = chat.fromRuns([
+        { id: 6, run_uid: 'r6', prompt: 'live', status: 'running', output: 'half' },
+    ]);
+    assert.equal(thread.turns.r6.parts.length, 0);
+
+    chat.applyEvent(thread, {
+        type: 'text', run: 'r6', message: 'msg_z', id: 'msg:msg_z', text: 'the whole answer',
+    });
+    assert.equal(thread.turns.r6.parts.length, 1);
+});
+
+test('a cancel whose interrupt failed says so once, after a reload', () => {
+    const thread = chat.fromRuns([{
+        id: 4, run_uid: 'r4', prompt: 'stop me', status: 'cancelled',
+        error: 'cancelled by user (the session could not be interrupted; it may still be running)',
+    }]);
+    const turn = thread.turns.r4;
+    // The label already says "stop requested"; the raw error must not repeat it.
+    assert.equal(turn.error, '');
+    assert.equal(turn.turnStopped, false);
+    assert.match(chat.statusView(turn.status, turn).label, /may still be running/);
+});
+
+test('an ordinary cancel reads as stopped, with no leftover error', () => {
+    const thread = chat.fromRuns([{
+        id: 5, run_uid: 'r5', prompt: 'stop me', status: 'cancelled',
+        error: 'cancelled by user',
+    }]);
+    assert.equal(thread.turns.r5.error, '');
+    assert.equal(chat.statusView('cancelled', thread.turns.r5).label, 'stopped by you');
+});
+
+test('a reconnecting stream applies each counted delta once', () => {
+    // The bus re-sends a run's whole history to a reconnecting subscriber.
+    // Deltas carry no part id, so the runner numbers them; a delta already on
+    // the card is ignored, and a reconnect doubles nothing.
+    const thread = chat.emptyThread();
+    const history = [
+        { type: 'open', run: 'r1' },
+        { type: 'text', run: 'r1', message: 'm1', n: 1, text: 'Hello ' },
+        { type: 'text', run: 'r1', message: 'm1', n: 2, text: 'world' },
+    ];
+    history.forEach((ev) => chat.applyEvent(thread, ev));
+    history.forEach((ev) => chat.applyEvent(thread, ev));   // the reconnect
+
+    const turn = thread.turns.r1;
+    assert.equal(turn.parts.length, 1);
+    assert.equal(turn.parts[0].text, 'Hello world');
+});
+
+test('a pruned replay starts at a higher count and loses no text', () => {
+    // HISTORY_LIMIT can drop a long run's earliest deltas. Replaying from n=3
+    // must not replace the beginning that the card already holds.
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'open', run: 'r1' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 1, text: 'one ' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 2, text: 'two ' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 3, text: 'three' });
+
+    chat.applyEvent(thread, { type: 'open', run: 'r1' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 3, text: 'three' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 4, text: ' four' });
+
+    assert.equal(thread.turns.r1.parts[0].text, 'one two three four');
+});
+
+test('a delta without a count falls back to the connection boundary', () => {
+    // A producer that does not number its deltas is still replayed by `open`.
+    const thread = chat.emptyThread();
+    const history = [
+        { type: 'open', run: 'r1' },
+        { type: 'text', run: 'r1', message: 'm1', text: 'Hello ' },
+        { type: 'text', run: 'r1', message: 'm1', text: 'world' },
+    ];
+    history.forEach((ev) => chat.applyEvent(thread, ev));
+    history.forEach((ev) => chat.applyEvent(thread, ev));   // the reconnect
+
+    const turn = thread.turns.r1;
+    assert.equal(turn.parts.length, 1);
+    assert.equal(turn.parts[0].text, 'Hello world');
+});
+
+test('a complete part records the deltas it supersedes', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 1, text: 'Hel' });
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 2, text: 'lo' });
+    chat.applyEvent(thread, {
+        type: 'text', run: 'r1', message: 'm1', id: 'msg:m1', n: 2, text: 'Hello world',
+    });
+    // A replayed delta from the same connection must not re-append.
+    chat.applyEvent(thread, { type: 'text', run: 'r1', message: 'm1', n: 2, text: 'lo' });
+
+    assert.equal(thread.turns.r1.parts[0].text, 'Hello world');
+});
+
+test('frames for a run that is not in the thread create no phantom turn', () => {
+    // The stream keeps running while the operator reads an older conversation.
+    const thread = chat.fromRuns([
+        { id: 1, run_uid: 'old', prompt: 'older turn', status: 'done' },
+    ]);
+    chat.applyEvent(thread, { type: 'open', run: 'live_run' });
+    chat.applyEvent(thread, { type: 'ping', run: 'live_run' });
+
+    assert.deepEqual(thread.order, ['old']);
+    assert.equal(thread.turns.live_run, undefined);
+});
+
+test('an end derived from a run row keeps the honesty flags', () => {
+    const stopped = chat.endFromRow({
+        run_uid: 'r9', status: 'cancelled',
+        error: 'cancelled by user (the session could not be interrupted; it may still be running)',
+    });
+    assert.equal(stopped.status, 'cancelled');
+    assert.equal(stopped.turn_stopped, false);
+    assert.equal(stopped.error, '');
+
+    const failed = chat.endFromRow({
+        run_uid: 'r10', status: 'failed', error: 'provider returned 500',
+    });
+    assert.equal(failed.error, 'provider returned 500');
+    assert.equal(failed.turn_stopped, true);
+
+    const clean = chat.endFromRow({ run_uid: 'r11', status: 'cancelled', error: 'cancelled by user' });
+    assert.equal(clean.error, '');
+    assert.equal(clean.turn_stopped, true);
+});
+
+test('sessions group by session_pk, newest first, ungrouped runs stay selectable', () => {
+    const groups = chat.groupSessions([
+        { id: 10, run_uid: 'r10', prompt: 'newest', session_pk: 2 },
+        { id: 9, run_uid: 'r9', prompt: 'older', session_pk: 2 },
+        { id: 8, run_uid: 'r8', prompt: 'loose', session_pk: null },
+    ]);
+
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].key, 'sess:2');
+    assert.equal(groups[0].count, 2);
+    assert.equal(groups[0].label, 'newest');
+    assert.equal(groups[1].key, 'run:r8');
+    assert.equal(groups[1].label, 'loose');
+});
+
+test('an interrupted run is marked terminal so the UI can stop waiting', () => {
+    const thread = chat.emptyThread();
+    chat.applyEvent(thread, { type: 'end', run: 'r1', status: 'interrupted' });
+    assert.equal(thread.turns.r1.done, true);
+    assert.equal(chat.statusView(thread.turns.r1.status, thread.turns.r1).terminal, true);
+});

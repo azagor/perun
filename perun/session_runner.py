@@ -17,6 +17,7 @@ soon as ``run_lease_owned()`` says the epoch moved.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
@@ -25,11 +26,19 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from . import opencode_api, registry
-from .orchestrator import compose_prompt
+from .orchestrator import (
+    TOOL_INPUT_STREAM_LIMIT,
+    TOOL_OUTPUT_STREAM_LIMIT,
+    compose_prompt,
+)
 
 LOG = logging.getLogger("perun.session_runner")
 
-#: Event types worth subscribing to (everything else is noise for a run).
+#: Event types this observer understands. The hub subscribes to the whole
+#: service stream (it is already demultiplexed by session id), so this is a
+#: reference list, not a filter.
+#: ``session.tool.input.started`` is here for the tool *name*: ``tool.called``
+#: and ``tool.success`` carry the call id and payload but no name at all.
 EVENT_TYPES = [
     "session.execution.started",
     "session.execution.succeeded",
@@ -37,12 +46,59 @@ EVENT_TYPES = [
     "session.execution.interrupted",
     "session.text.delta",
     "session.text.ended",
+    "session.tool.input.started",
     "session.tool.called",
     "session.tool.success",
+    "session.tool.failed",
     "session.idle",
 ]
 
 MAX_TEXT_PARTS = 4000
+
+#: How much of a tool's arguments the *stream* carries; the run log keeps the
+#: full text. Same bound as the CLI parser (``orchestrator.parse_event``), which
+#: owns the constant so the two producers cannot drift apart.
+
+
+def tool_input_text(data: Dict[str, Any]) -> str:
+    """A tool call's arguments as one line, from whichever event carried them.
+
+    ``session.tool.called`` carries the parsed object; a raw JSON string is
+    accepted too, so subscribing to ``tool.input.ended`` later needs no change
+    here.
+    """
+    parsed = data.get("input")
+    if isinstance(parsed, dict) and parsed:
+        try:
+            return json.dumps(parsed)[:TOOL_INPUT_STREAM_LIMIT]
+        except (TypeError, ValueError):
+            return ""
+    raw = data.get("text")
+    return str(raw)[:TOOL_INPUT_STREAM_LIMIT] if isinstance(raw, str) else ""
+
+
+def tool_result_text(data: Dict[str, Any]) -> str:
+    """A tool's result, rendered from the service's ``content[]`` array.
+
+    The service has no ``output`` string: a result is a list of text or file
+    parts (``Tool.Content``). The CLI runner's normalized ``state.output`` does
+    not exist here, so reading it would leave every card empty.
+    """
+    out: List[str] = []
+    for item in data.get("content") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "text":
+            out.append(str(item.get("text") or ""))
+        elif item.get("type") == "file":
+            out.append(f"[file] {item.get('name') or item.get('uri') or ''}")
+    if not out:
+        err = data.get("error")
+        if isinstance(err, dict):
+            out.append(str(err.get("message") or err.get("name") or ""))
+        elif err:
+            out.append(str(err))
+    return "\n".join(out).strip()[:TOOL_OUTPUT_STREAM_LIMIT]
 
 
 class SessionRunner:
@@ -222,6 +278,16 @@ class SessionRunner:
         api = self._client()
         parts: Dict[str, List[str]] = {}
         order: List[str] = []
+        # Deltas seen so far per message. Published as `n` so a reconnecting
+        # dashboard can drop what it already applied (the bus replays a run's
+        # history, and deltas carry no part id to dedupe them by).
+        delta_seq: Dict[str, int] = {}
+        # Call id -> tool name. Only `tool.input.started` carries the name, so
+        # it is remembered here and reused for the later phases of that call.
+        tool_names: Dict[str, str] = {}
+        # A call the service did not give an id for: the phases must still land
+        # on one card instead of one card per phase.
+        anon_call = ""
         if seed:
             parts["seed"] = [seed]
             order.append("seed")
@@ -236,7 +302,12 @@ class SessionRunner:
                 return "interrupted", "observation handed to another process", ""
             if self.orch.is_cancelled(run_uid):
                 self._interrupt(api, sid)
-                return "cancelled", "", self._reply_from(parts, order)
+                # Keep the reason `cancel()` recorded: it knows whether the
+                # service accepted the interrupt, and this observer does not.
+                # Returning "" would let `_finalize` erase it, so a reload
+                # reported a clean "stopped by you" for a turn that may still be
+                # running.
+                return "cancelled", self._cancel_reason(run_uid), self._reply_from(parts, order)
             now = time.time()
             if now >= deadline:
                 self._interrupt(api, sid)
@@ -280,19 +351,52 @@ class SessionRunner:
                     order.append(mid)
                 parts[mid].append(delta)
                 if delta:
-                    self.orch._publish_text(run_uid, delta)
+                    n = delta_seq.get(mid, 0) + 1
+                    delta_seq[mid] = n
+                    # A delta carries its message id and no part id, so `n` is
+                    # what makes a replayed stream idempotent: the dashboard
+                    # ignores a delta it already applied instead of appending it
+                    # a second time. `text.ended` then replaces the card with the
+                    # whole text, repairing a delta lost to a socket blip.
+                    self.orch.bus.publish(run_uid, {
+                        "type": "text", "run": run_uid, "text": delta,
+                        "message": mid, "n": n,
+                    })
             elif etype == "session.text.ended":
                 mid = str(data.get("assistantMessageID") or "m")
                 text = str(data.get("text") or "")
                 if mid not in parts:
                     order.append(mid)
-                parts[mid] = [text]
-            elif etype in ("session.tool.called", "session.tool.success"):
-                tool = str(data.get("tool") or data.get("name") or "tool")
-                self.orch.bus.publish(run_uid, {
-                    "type": "tool", "run": run_uid, "tool": tool,
-                    "status": "success" if etype.endswith("success") else "running",
-                })
+                if text:
+                    # Only replace the accumulated deltas with real text: an
+                    # empty `ended` must not wipe the reply the deltas built.
+                    parts[mid] = [text]
+                    self.orch.bus.publish(run_uid, {
+                        "type": "text", "run": run_uid, "text": text,
+                        "message": mid, "id": f"msg:{mid}",
+                        "n": delta_seq.get(mid, 0),
+                    })
+            elif etype == "session.tool.input.started":
+                call_id = str(data.get("id") or "")
+                name = str(data.get("name") or "tool")
+                if not call_id:
+                    anon_call = f"anon:{len(tool_names) + 1}"
+                    call_id = anon_call
+                tool_names[call_id] = name
+                self._publish_tool(run_uid, call_id, name, "streaming")
+            elif etype in ("session.tool.called", "session.tool.success",
+                           "session.tool.failed"):
+                call_id = str(data.get("id") or "") or anon_call
+                status = {
+                    "session.tool.called": "running",
+                    "session.tool.success": "completed",
+                    "session.tool.failed": "error",
+                }[etype]
+                self._publish_tool(
+                    run_uid, call_id, tool_names.get(call_id, "tool"), status,
+                    input_text=tool_input_text(data),
+                    output_text=tool_result_text(data),
+                )
             elif etype == "session.execution.succeeded":
                 status, error = "done", ""
                 break
@@ -317,6 +421,38 @@ class SessionRunner:
                 break
 
         return status, error, self._reply_from(parts, order)
+
+    def _publish_tool(self, run_uid: str, call_id: str, tool: str, status: str,
+                      *, input_text: str = "", output_text: str = "") -> None:
+        """Publish one tool-card update, keyed by the service's call id.
+
+        The id is stable across the call's phases (``streaming`` -> ``running``
+        -> ``completed``), which is what lets the dashboard update one card
+        instead of stacking a new one per event.
+        """
+        event: Dict[str, Any] = {"type": "tool", "run": run_uid, "tool": tool,
+                                 "status": status}
+        if call_id:
+            event["id"] = call_id
+        if input_text:
+            event["input"] = input_text
+        if output_text:
+            event["output"] = output_text
+        self.orch.bus.publish(run_uid, event)
+
+    @staticmethod
+    def _cancel_reason(run_uid: str) -> str:
+        """The cancel reason already recorded on the run row, or ``""``.
+
+        ``Orchestrator.cancel()`` is the only writer that knows whether the
+        service accepted the interrupt; when it did not, it records that the
+        turn may still be running. ``_finalize`` writes whatever this observer
+        returns, so returning ``""`` here overwrote that record with nothing —
+        the live dashboard was honest, and the durable row was not.
+        """
+        row = registry.get_run(run_uid) or {}
+        err = str(row.get("error") or "")
+        return err if err.startswith("cancelled by user (") else ""
 
     @staticmethod
     def _interrupt(api: "opencode_api.OpenCodeAPI", sid: str) -> None:

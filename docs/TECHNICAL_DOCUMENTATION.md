@@ -88,11 +88,16 @@ once, retrying per-user when the system location is not writable; skip with
 `PERUN_SKIP_DEP_CHECK=1`), resolves the port from `~/.perun/config.json`
 (`PERUN_PORT` overrides it), then:
 
-* if something is already listening on the port, opens the dashboard and exits —
-  so repeated double-clicks never spawn a second server;
-* otherwise prints a banner, opens the browser, and runs
-  `python -m perun serve --port <N>` in the foreground (close the window or
-  Ctrl+C to stop).
+* if something is already listening on the port, waits for it to answer
+  `GET /api/health` and opens the dashboard when it does — a bound socket is not
+  the same as a served request, so a server that is still starting is waited
+  for rather than reported as ready;
+* otherwise prints a banner and runs `python -m perun serve --port <N>` in the
+  foreground (close the window or Ctrl+C to stop). A background
+  `python -m perun open --wait 120` opens the browser only once the dashboard
+  actually answers, and gives up without opening a dead tab; `PERUN_NO_BROWSER`
+  suppresses it. `perun serve --open` (and `perun restart --open`) do the same
+  from the CLI.
 
 The dependency check is what keeps a partly installed machine usable: setup can
 legitimately skip `pip install`, and a machine-wide install lives under
@@ -2948,6 +2953,53 @@ a few seconds and lists all 37 tools.
   with tabs Overview/Console/Sessions/Memory/Activity/Git/Manifest/Instructions/
   Config), Agent Console (live SSE), Memory Explorer, Activity (live
   `/api/stream`), MCP Servers (`#/mcp`), **Providers**, Telegram, Settings.
+* **Orchestrator chat (`#/orchestrator`).** A client of the run stream, not a
+  bubble: `web/js/orchestrator_chat.js` owns the thread model and renderer, and
+  `viewOrchestrator` only mounts it. Four rules make it correct:
+  * **Know which producer you are listening to.** Perun has two, and they shape
+    an event differently:
+    | Producer | Selected when | Text event | Tool event |
+    |---|---|---|---|
+    | `session_runner` (default) | the OpenCode service answers, `session_runner_enabled` | **deltas** with `assistantMessageID`, no part id | call `id`, name only on `tool.input.started`, result as `content[]` |
+    | CLI runner (fallback) | service unreachable, `PERUN_SESSION_RUNNER=0` | **complete part** with `part.id` | `partID`, `state.input`, `state.output` |
+
+    A renderer that assumes one of them is wrong for the other: keying a delta by
+    part id mints a card per token, and keying a complete part by message merges
+    two replies. So `applyEvent` **replaces** an id-bearing event by part id, and
+    applies an id-less delta exactly once by its per-message counter `n` — the bus
+    re-sends a run's whole history to a reconnecting subscriber, and a pruned
+    history merely starts at a higher `n`, so nothing on the card is repeated. A
+    delta with no counter falls back to the connection boundary: every SSE
+    connection starts with an `open` frame, and the first such delta of a message
+    after it replaces that card. `session.text.ended` arrives as a complete part
+    for the same message and lands on that same card, which also repairs a delta
+    lost to a socket blip. Events and frames for a run that is not in the thread
+    on screen (`open`, `ping`) are ignored instead of creating an empty turn.
+  * **History is a query.** The newest session of the control project is reopened
+    on entry, and earlier ones stay selectable, rebuilt from `GET
+    /api/runs?project=…` grouped by `session_pk`. No thread table: `runs.output` is
+    already the reply, and the per-run `<uid>.log` holds the full transcript. A run
+    still live at page load is **re-attached**, so its stream resumes, Stop stays
+    available and Send stays blocked; switching conversation while it runs is
+    refused, because the stream writes into whatever thread the chat holds.
+  * **Stop is honest.** `POST /api/runs/{uid}/cancel` maps to *stopped by you*
+    (`cancelled`), *outcome unknown* (`interrupted` — Perun was down, work may have
+    happened), *stopped (timeout)*, or *failed* with the reason — never "done".
+    When a session run's `interrupt` call fails, `cancel()` marks
+    `turn_stopped: false` and the UI says *stop requested — the turn may still be
+    running*; the observer keeps that reason when it finalizes, so it survives a
+    reload rather than only the live event. Stop also finalizes from the run row
+    (`endFromRow()`) when the stream is already closed, with the same flags.
+  * **A dead stream is reported.** `streamOrchestrator` retries with capped
+    backoff, and after its budget it asks `/api/runs/{uid}`: a finished run is
+    finalized, a live one keeps Stop and says live updates stopped. Silence there
+    used to leave the composer disabled forever.
+  The scroll follows only while pinned to the bottom (otherwise a "jump to latest"
+  control), and the chat's decisions are pure functions covered by `node --test
+  web/js/orchestrator_chat.test.js` (run from `tests/test_js_orchestrator_chat.py`).
+  The event shapes themselves are pinned by `tests/test_session_runner.py` against
+  payloads captured from a live OpenCode 2.2.5 service — the lane whose absence let
+  a delta-shaped stream reach a part-shaped renderer.
 * **Providers view (`#/providers`).** Shows active LLM providers merged from
   `opencode auth list` and providers configured in `opencode.json[c]`. API-key
   and local providers can be added/edited directly: the dashboard writes the

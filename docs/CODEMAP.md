@@ -81,8 +81,17 @@ Filesystem layout + persisted settings.
 Server lifecycle helpers: PID file, running-check, graceful stop, restart.
 * `PID_PATH`, `RUN_RECORD_PATH`, `write_pid()`, `read_pid()`, `clear_pid()`,
   `record_run()`, `read_recorded_run()`, `read_recorded_argv()`, `is_running()`,
-  `is_another_perun_running()`, `stop()`, `kill()`, `start_detached()`,
+  `is_another_perun_running()`, `check_health()`, `wait_until_ready()`,
+  `dashboard_url()`, `health_url()`, `stop()`, `kill()`, `start_detached()`,
   `write_pid_for()` (entry point for detached starters).
+* `check_health()` / `wait_until_ready()` are the readiness probe: `GET
+  /api/health` (a safe method, so no token is needed). A listening socket is not
+  readiness — uvicorn binds before the lifespan startup finishes — so the
+  launcher, `perun open` and the updater all wait for a *served* request instead
+  of sleeping and hoping. The probe is strict: a 200 that is not
+  `{"ok": true}` is some other app on the port, never a ready Perun, and a
+  wildcard bind (`0.0.0.0`/`::`) is probed on loopback while an IPv6 literal is
+  bracketed (`dashboard_url()`).
 * `psutil` is optional (`HAS_PSUTIL`). Without it, liveness falls back to
   `tasklist` (Windows) or `/proc`/`ps` and `os.kill(pid, 0)` (POSIX), the
   listening-port owner to `netstat -ano`, and `stop()`/`kill()` to
@@ -760,6 +769,9 @@ Start / stream / cancel headless `opencode run`.
 * `EventBus` (`subscribe`, `unsubscribe`, `publish`, `subscribe_all`,
   `unsubscribe_all`, `drop_history`, `close`).
 * Process helpers: `resolve_opencode()`, `terminate_tree()`, `parse_event()`,
+  `part_identity(part)` (the `(part_id, message_id)` a renderer dedupes a
+  replayed stream by — OpenCode puts the part id in `part.id` for text/reasoning
+  and in `part.partID` for tool parts, where `part.id` is the tool call's uuid),
   `compose_prompt(project, prompt, settings=…)` (prepends global + project
   instructions to a new session), `_prefetch_blocks()` (the **task-driven
   context pre-fetch** — injects the reference material the request actually
@@ -791,7 +803,14 @@ Start / stream / cancel headless `opencode run`.
   `_execute()` (with wall-clock watchdog thread and no-loss stdout
   parsing: `_harvest()` parses each line *before* honouring a cancel/timeout
   break, and a bounded `_drain()` thread harvests buffered final lines after the
-  process exits), `_emit_end()`, `_finalize()`, `stream()`. Agent precedence:
+  process exits), `_emit_end()`, `_finalize()`, `stream()`. `_harvest()`
+  publishes each part's `id`/`message` with the event, publishes `reasoning`
+  blocks (never as reply output), and carries a tool's `input`, `title` and a
+  bounded `output` (`TOOL_OUTPUT_STREAM_LIMIT`) so a card can show the result;
+  `TOOL_INPUT_STREAM_LIMIT` / `TOOL_OUTPUT_STREAM_LIMIT` bound what the *stream*
+  carries for both producers, while the full text stays in the run log.
+  `cancel()` records `turn_stopped: false` when a session run's `interrupt` call
+  failed, because the turn may still be running. Agent precedence:
   explicit arg → `project.agent` → (control only) `orchestrator_agent`, else the
   installed `perun-orchestrator`, with `default_agent` only when that file cannot
   be written. Model precedence: explicit arg →
@@ -963,7 +982,21 @@ through the event stream.
 * `_observe()` — maps `session.text.*` to bus `text` events, `session.tool.*` to
   `tool`, and `session.execution.succeeded/failed/interrupted` (or `session.idle`)
   to the run's status; checks the lease, cancellation and `run_timeout` each
-  second; interrupts the session on cancel/timeout.
+  second; interrupts the session on cancel/timeout. `_cancel_reason()` returns the
+  reason `cancel()` recorded (when the interrupt call failed) instead of `""`, so
+  `_finalize()` cannot erase it.
+* **The event shapes here are not the CLI runner's**, and the dashboard renders
+  both: a text *delta* carries `assistantMessageID`, a per-message counter `n` and
+  no part id (the chat applies each `n` once, so a replayed history is not
+  doubled and a pruned one starts at a higher `n`), `session.text.ended` is
+  published as the complete part `id: "msg:<mid>"` carrying the counter it
+  supersedes (which lands on that same card and repairs a lost delta), and a tool
+  card is keyed by the service's call `id` — with a synthetic `anon:<n>` key when
+  the service omits one, so the phases still share a card. `tool.input.started` is
+  the only event carrying the tool's *name*, and `tool.success` carries the result
+  as a `content[]` array, not the CLI's `state.output`. `_publish_tool()`,
+  `tool_input_text()` and `tool_result_text()` do that mapping. An empty
+  `text.ended` never replaces the accumulated deltas.
 * Falls back to the CLI runner (raises `opencode_api.OpenCodeUnavailable` before admission) and
   never double-admits.
 
@@ -1754,7 +1787,10 @@ FastAPI app + SSE + static dashboard.
   (uvicorn launcher).
 
 ### `perun/__main__.py`
-CLI. `cmd_serve`, `cmd_stop`, `cmd_restart`, `cmd_bridge`, `cmd_discover`,
+CLI. `cmd_serve`, `cmd_open` (`open [--port] [--wait] [--no-browser]` — wait for
+`/api/health`, then open the dashboard; exit 1 and open nothing when it never
+answers, exit 2 when readiness cannot be checked at all because `httpx` is
+missing, which the launcher must not read as "nothing is there"), `cmd_stop`, `cmd_restart`, `cmd_bridge`, `cmd_discover`,
 `cmd_projects`, `cmd_add`,
 `cmd_project_roots` (`project-roots --list/--add/--remove` — cross-project
 root registry, see `project_roots.py`),
@@ -2003,6 +2039,25 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * The Shared tab (`sharedProjectCard` in `perun.js`) exposes a **Pause work**
   control (`POST /api/projects/{slug}/work`) and a `paused` badge on the project
   card; the state is the durable `projects.work_paused` flag.
+* `web/js/orchestrator_chat.js` — the orchestrator chat's thread model and
+  renderer, kept out of `perun.js` so `node --test` can cover the decisions:
+  `emptyThread()`, `addUser()`, `retarget()` (a prompt rendered before the server
+  named its run), `applyEvent(thread, ev)` (a counted delta is applied exactly
+  once by its per-message `n`, so a replayed stream — the bus re-sends history to a
+  reconnecting subscriber — never doubles the text and a pruned history starts at
+  a higher `n`; an uncounted delta falls back to the `open` connection boundary; a
+  complete part replaces by `part.id` — the session runner sends deltas, the CLI
+  fallback sends complete parts, and a renderer that assumes one is wrong for the
+  other), `streamKey()`
+  (that keying rule), `fromRuns()` (history rebuilt from `GET /api/runs` rows),
+  `rowNote()` / `endFromRow()` (the honest mapping from a run row, used both when
+  rebuilding history and when the stream is gone and the row is the only
+  evidence), `groupSessions()` (runs → selectable sessions by `session_pk`, newest
+  first), `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
+  by you*, `interrupted` → *outcome unknown*, `timeout` → *stopped (timeout)*,
+  `failed`/`provider_error` → *failed*; never "done"), and `mount(host, opts)`
+  (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
+  frame). Exposed as `window.PerunOrchestratorChat` and as a CommonJS module.
 * `web/js/chat_core.js` — pure dashboard-chat decisions, moved out of
   `perun.js` so `node --test` can cover them: `shouldRender(existing, msg,
   joinedRoom)` (room filter, id dedupe, identity dedupe of replayed frames),
@@ -2057,8 +2112,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `buildCommand()`, `launchInTerminal()`, the `perunFx` canvas engine (`flash()`),
   presence (`presence`, `computePresence()`, `pipState()`, `applyCardStates()`,
   `refreshPresence()`, `updateStormMeter()`), and the view renderers (`viewDashboard`,
-  `viewOrchestrator` (chat plus model/agent pickers that PATCH the machine-wide
-  orchestrator settings — the same fields as Settings → Orchestrator),
+  `viewOrchestrator` (mounts `web/js/orchestrator_chat.js`; model/agent pickers
+  PATCH the machine-wide orchestrator settings — the same fields as Settings →
+  Orchestrator; history is the newest control-project session reopened on entry,
+  switchable from `#orch-history`),
   `viewCoroutines`, `viewCoroutineDetail`, `openCoroutineWizard`,
   `openCoroutineQuickCreate`, `coroutineCard`, `coroutineCurrentCycle`,
   `viewProjects`, `projectWizard`, `browseFolder`, `viewProject`,
@@ -2203,6 +2260,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   context-budget problem: the *Perun Context* layer (keyed, vector-backed
   context docs), the generated AGENTS.md *kernel*, the `perun_context`
   retrieval primitive, and the anchor↔memory binding.
+* `docs/EXECUTOR_INDEPENDENCE_PRD.md` — plan for an executor-neutral control
+  plane: the four transports, floor/extras contract, admission and termination
+  semantics, profile format, Tier A/B policy with a feature×capability matrix,
+  the 2+1 harness portfolio, and the B0–B6 roadmap with fitness functions.
 * `tools/migrate_global_facts.py` — one-off helper that moves Perun-related
   global facts onto the `perun` control-plane project.
 * `perun.md` — this repository's own project manifest (identity, docs map,
@@ -2271,6 +2332,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   stdout-error capture.
 * `test_session_runner.py` — session-centric runs: admission (`msg_<run_uid>`),
   observation, recovery after a restart, lease ownership, and reply delivery.
+  Also pins the **bus event shapes the dashboard renders**, from payloads captured
+  on a live 2.2.5 service: a delta carries its `assistantMessageID` and no part id,
+  `text.ended` is published as the complete `msg:<mid>` part, and a tool card is
+  keyed by the call `id` with the name from `tool.input.started` and the result
+  parsed out of `content[]`.
 * `test_process_tracker.py` - `ProcessTracker` registration, lifecycle, marker
   resolution, watcher auto-finalization, run-record cleanup, and kill attribution
   (marker or Perun's own handle, never the launch-time heuristic), plus that Stop
@@ -2456,6 +2522,15 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   when `node` is unavailable.
 * `test_js_session_pick.py` - runs `node web/js/session_pick.test.js` and asserts
   `session_pick.js` loads before `perun.js`; skips when `node` is unavailable.
+* `test_js_orchestrator_chat.py` - runs `node --test web/js/orchestrator_chat.test.js`,
+  asserts the chat module loads before `perun.js`, that `viewOrchestrator` mounts
+  it (and keeps no `acc += ev.text` / `log.scrollTop = log.scrollHeight` of its
+  own), that Stop posts to `/api/runs/{uid}/cancel`, and that history comes from
+  `/api/runs`; skips when `node` is unavailable.
+* `web/js/orchestrator_chat.test.js` - the `node --test` suite for the chat model:
+  replayed parts are no-ops, tool output survives a later status, retargeting a
+  pending turn, the honest status mapping (a stopped/interrupted run is never
+  "done"), and history/grouping.
 * `web/js/session_pick.test.js` - the node suite for `session_pick.js`: unknown
   and TUI sessions are resumable, a headless-only session is not, the newest
   candidate wins, and origin labels are stable.

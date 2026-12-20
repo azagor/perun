@@ -4,7 +4,97 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Added
+
+* **The orchestrator chat keeps its thread, survives a reconnect, and can be
+  stopped.** The dashboard chat was a bubble that wiped itself on entry, appended
+  every streamed chunk, and had no cancel control. It is now a small client of the
+  run stream:
+  * `web/js/orchestrator_chat.js` owns the thread model and the renderer, mounted
+    by `viewOrchestrator`.
+  * **Two producers, two event shapes — and the chat handles both.** The default
+    session runner publishes *deltas* carrying the assistant message id and a
+    per-message counter `n`; the CLI fallback publishes *complete parts* carrying
+    a part id. Complete parts replace a card by id (and record the counter of the
+    deltas they supersede); a delta is applied only when its `n` is new, and a
+    delta without one falls back to the per-connection rule — every SSE connection
+    begins with an `open` frame, so the first such delta of a message *replaces*
+    that card instead of appending. A reconnect — the bus re-sends a run's whole
+    history to a reconnecting subscriber — therefore applies each delta once, and
+    a `session.text.ended` part lands on the same card and repairs a delta lost to
+    a socket blip. (`parse_event()` now keeps the part id and message id it used
+    to discard.)
+  * **A cancelled turn stays honest after a reload.** The reason `cancel()`
+    records — *the session could not be interrupted; it may still be running* — is
+    now kept by the observer when it finalizes, instead of being overwritten with
+    an empty error, so `runs.error` still carries it once the in-memory stream
+    history has been dropped. The dashboard derives its `end` frame from the row
+    on every path where the stream is already gone, so both routes agree.
+  * **Tool cards are live and complete.** `session_runner` publishes a card per
+    call, keyed by the service's call id (with a stable fallback when the service
+    omits one), across `streaming → running → completed/error`, with the tool's
+    name (which only `tool.input.started` carries) and its result rendered from
+    the service's `content[]` array — the CLI runner's `state.output` does not
+    exist on that path. Earlier cards were titled "tool" with no body because the
+    name and result were read from fields the event does not have.
+  * **History is a query, not a new table.** The newest session of the control
+    project is reopened on entry and every earlier one stays selectable, rebuilt
+    from `GET /api/runs` (grouped by `session_pk`). Switching conversation while a
+    turn is still streaming is refused: the stream keeps writing into whatever
+    thread the chat holds, so it would otherwise paint the live turn into the
+    conversation now on screen.
+  * **A reload reattaches to a live run** instead of showing a stale row: the
+    stream resumes, Stop stays available, and Send stays blocked, so a second turn
+    can no longer be admitted into a session whose first turn is still going.
+  * **Stop works from the surface** (`POST /api/runs/{uid}/cancel`), finalizes from
+    the row when the stream is already gone, and the status is shown honestly:
+    `stopped by you`, `outcome unknown` for a run reconciled after a restart,
+    `stopped (timeout)`, or `failed` with the reason — never "done" for a run that
+    may still have done work. When the interrupt call itself fails, that survives
+    finalization and a reload, not only the live `end` event. A stream that
+    exhausts its retries says so instead of leaving the composer disabled with no
+    explanation.
+  * Scroll no longer yanks: the log follows only while pinned to the bottom, with
+    a "jump to latest" control otherwise.
+  * The chat's decisions are pure functions with a `node --test` suite
+    (`web/js/orchestrator_chat.test.js`, run from `tests/test_js_orchestrator_chat.py`),
+    and the event shapes are pinned by tests that replay payloads captured from a
+    live OpenCode 2.2.5 service (`tests/test_session_runner.py`).
+* `orchestrator.cancel()` records why a cancel may be incomplete: when a
+  session-based run's `interrupt` call fails, the run's error says the turn may
+  still be running, and the `end` event carries `turn_stopped: false`, so the UI
+  can say *stop requested* instead of claiming the work stopped. `SessionRunner`
+  keeps that reason when it finalizes — it used to write an empty error over it,
+  which made a failed interrupt look like a clean stop after a reload.
+
+### Fixed
+
+* **The dashboard no longer opens before the server can answer.** `Perun.cmd`
+  opened the browser after a fixed three-second sleep, so on a slower start the
+  operator landed on a connection-refused page and had to refresh by hand. The
+  launcher now runs `python -m perun open --wait 120`, which polls
+  `GET /api/health` and opens only once a request is actually served — and gives
+  up with a message instead of opening a dead tab. The "already listening"
+  branch uses the same probe, because a bound socket is not readiness: uvicorn
+  binds before the lifespan startup finishes, so `netstat` alone could report a
+  starting server as up. The probe itself lives in `daemon.check_health()` /
+  `daemon.wait_until_ready()`, which the updater now shares instead of keeping
+  its own copy, and it is strict: a 200 that is not Perun's `{"ok": true}`
+  payload is treated as some other app on the port, never as a ready dashboard.
+  A wildcard bind (`0.0.0.0`/`::`) is probed on loopback and an IPv6 literal is
+  bracketed, so the URL that gets opened matches the address that is polled.
+  `perun serve --open` and `perun restart --open` offer the same behaviour from
+  the CLI.
+
+### Docs
+
+* **The harness-independence plan is recorded** in
+  `docs/EXECUTOR_INDEPENDENCE_PRD.md`: the executor contract (four transports,
+  floor/extras, admission and termination semantics), the profile format, the
+  Tier A/B policy model with a feature×capability matrix, the 2+1 harness
+  portfolio (OpenCode reference, Claude verified, one experimental CLI), and the
+  B0–B6 roadmap with the fitness functions that keep independence from drifting
+  back. No behaviour change.
 
 ## v0.21.0
 

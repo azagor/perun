@@ -32,6 +32,41 @@ def test_parse_event_tool():
     assert ev["status"] == "completed"
 
 
+def test_parse_event_keeps_part_identity():
+    """Replay is deduped by these ids, so they must survive parsing."""
+    text = orch.parse_event(json.dumps({
+        "type": "text",
+        "part": {"id": "prt_abc", "messageID": "msg_1", "type": "text", "text": "hi"},
+    }))
+    assert text["id"] == "prt_abc"
+    assert text["message"] == "msg_1"
+
+
+def test_parse_event_tool_uses_partID_not_the_call_uuid():
+    """A tool part carries both ``partID`` (the part) and ``id`` (the call)."""
+    ev = orch.parse_event(json.dumps({
+        "type": "tool_use",
+        "part": {"partID": "prt_part", "id": "edfb-uuid", "messageID": "msg_2",
+                 "type": "tool", "tool": "read",
+                 "state": {"status": "completed", "input": {"file": "a.py"},
+                           "output": "contents"}},
+    }))
+    assert ev["id"] == "prt_part"
+    assert ev["message"] == "msg_2"
+    assert ev["output"] == "contents"
+    assert ev["text"] == '{"file": "a.py"}'
+
+
+def test_parse_event_truncates_a_huge_tool_output():
+    ev = orch.parse_event(json.dumps({
+        "type": "tool_use",
+        "part": {"type": "tool", "partID": "prt_big", "tool": "read",
+                 "state": {"status": "completed", "input": {"f": "x"},
+                           "output": "y" * (orch.TOOL_OUTPUT_STREAM_LIMIT + 50)}},
+    }))
+    assert len(ev["output"]) == orch.TOOL_OUTPUT_STREAM_LIMIT
+
+
 def test_parse_event_ignores_non_json():
     assert orch.parse_event("not json") is None
     assert orch.parse_event("") is None
