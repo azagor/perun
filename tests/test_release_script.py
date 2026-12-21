@@ -136,7 +136,8 @@ def test_docs_gate_checks_traceability_and_anchors(tmp_path, monkeypatch):
     """A tag is immutable, so CODEMAP drift must fail the release first."""
     monkeypatch.setattr(release, "PUBLIC", tmp_path)
     calls = []
-    monkeypatch.setattr(release, "run", lambda cmd, cwd=None, check=True: calls.append(cmd))
+    monkeypatch.setattr(release, "run",
+                        lambda cmd, cwd=None, check=True, **kw: calls.append(cmd))
 
     release.docs_gate()
 
@@ -145,16 +146,67 @@ def test_docs_gate_checks_traceability_and_anchors(tmp_path, monkeypatch):
     assert all(c[:3] == [sys.executable, "-m", "perun"] for c in calls)
 
 
+def test_docs_gate_shows_what_the_audit_found(tmp_path, monkeypatch):
+    """A silent "[OK]" beside a captured report tells the operator nothing."""
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    echoed = []
+    monkeypatch.setattr(release, "run",
+                        lambda cmd, cwd=None, check=True, echo=False: echoed.append(echo))
+
+    release.docs_gate()
+
+    assert echoed == [True, True]
+
+
 def test_docs_gate_aborts_the_release_when_an_issue_is_found(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "PUBLIC", tmp_path)
 
-    def failing(cmd, cwd=None, check=True):
+    def failing(cmd, cwd=None, check=True, **kw):
         raise SystemExit(1)
 
     monkeypatch.setattr(release, "run", failing)
 
     with pytest.raises(SystemExit):
         release.docs_gate()
+
+
+def test_the_test_step_echoes_the_suite_and_passes_no_quiet_flag(monkeypatch):
+    """v0.22.1's log said "Running test suite..." and then nothing.
+
+    ``run()`` captured stdout and only printed it on failure, so the summary pytest
+    had just produced was discarded. The step now asks for ``echo`` and runs
+    ``TEST_COMMAND`` unchanged — no extra ``-q`` (pytest.ini sets one already, and
+    ``-qq`` suppresses the summary line).
+    """
+    calls = []
+    monkeypatch.setattr(release, "run",
+                        lambda cmd, cwd=None, check=True, **kw: calls.append((cmd, kw)))
+
+    release.run_tests()
+
+    assert len(calls) == 1
+    cmd, kw = calls[0]
+    assert cmd == release.TEST_COMMAND
+    assert kw.get("echo") is True
+    assert "-q" not in cmd and "--quiet" not in cmd
+
+
+def test_run_echo_forwards_the_commands_own_output(capfd):
+    """The real helper, not a stub: a child's stdout must reach the caller's.
+
+    ``capfd``, not ``capsys``: the child writes to the process's stdout file
+    descriptor, bypassing Python's ``sys.stdout`` — which is precisely why echoing
+    has to be done by not capturing, and why the release log shows the summary.
+    """
+    release.run([sys.executable, "-c", "print('2451 passed, 10 skipped')"], echo=True)
+
+    assert "2451 passed, 10 skipped" in capfd.readouterr().out
+
+
+def test_run_echo_still_aborts_on_a_failing_command():
+    """Echoing must not turn a failed suite into a green-looking release."""
+    with pytest.raises(SystemExit):
+        release.run([sys.executable, "-c", "import sys; sys.exit(3)"], echo=True)
 
 
 def test_the_release_does_not_silence_the_test_summary():

@@ -83,19 +83,41 @@ def verify_internal_marker() -> bool:
     return False
 
 
-def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> str:
-    """Run a command and return stdout."""
-    result = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+def run(cmd: list[str], cwd: Path | None = None, check: bool = True,
+        echo: bool = False) -> str:
+    """Run a command and return stdout.
+
+    *echo* streams the command's own output into the release log instead of
+    capturing it. Most steps are silent helpers whose stdout the caller reads, so
+    this is off by default — but a step whose *result* the operator has to be able
+    to see (the test suite's summary, the docs audit's findings) needs it. Without
+    it the output was captured and thrown away: v0.22.1's log printed
+    "Running test suite..." and then nothing, because a successful command only
+    ever had its ``stderr`` shown.
+    """
+    if echo:
+        # The parent's own prints are buffered while the child writes straight to
+        # the descriptor, so "[OK] Checking ..." would land after the output it
+        # introduces. Flush before handing over.
+        sys.stdout.flush()
+        result = subprocess.run(
+            cmd, cwd=str(cwd) if cwd else None, text=True, check=False)
+        stdout = ""
+    else:
+        result = subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        stdout = result.stdout
     if check and result.returncode != 0:
-        print(f"[ERR] {' '.join(cmd)}\n{result.stderr}", file=sys.stderr)
+        detail = (result.stderr or "").strip()
+        print(f"[ERR] {' '.join(cmd)} exited {result.returncode}"
+              + (f"\n{detail}" if detail else ""), file=sys.stderr)
         raise SystemExit(1)
-    return result.stdout.strip()
+    return stdout.strip()
 
 
 def repo_is_clean(repo: Path) -> bool:
@@ -279,14 +301,29 @@ def docs_gate() -> None:
     immutable: a stale CODEMAP entry cannot be repaired afterwards without a new
     release. Audited per project rather than with ``--all``: the control project is
     what a release changes, and an unrelated project's stale docs must not block a
-    Perun tag.
+    Perun tag. Both commands are echoed, because what an audit *found* is the
+    result — a quiet "[OK]" next to a silently captured report tells the operator
+    nothing.
     """
     for argv, label in (
         (["docs", "audit", "perun"], "CODEMAP traceability"),
         (["validate-docs", "perun"], "doc anchors"),
     ):
         print(f"[OK] Checking {label}...")
-        run([sys.executable, "-m", "perun", *argv], cwd=PUBLIC)
+        run([sys.executable, "-m", "perun", *argv], cwd=PUBLIC, echo=True)
+
+
+def run_tests() -> None:
+    """Run the suite and let its own summary reach the release log.
+
+    ``pytest.ini`` already sets ``addopts = "-q"``, so no second ``-q`` is passed
+    (that made it ``-qq`` and suppressed the summary). More importantly the output
+    is *echoed*: ``run()`` captures stdout and only shows it on failure, so v0.22.1
+    logged "Running test suite..." and then nothing at all — the counts existed and
+    were discarded.
+    """
+    print("[OK] Running test suite...")
+    run(TEST_COMMAND, cwd=PUBLIC, echo=True)
 
 
 def sync_to_internal() -> None:
@@ -372,11 +409,7 @@ def main() -> int:
                 return 1
 
     if not args.skip_tests and not args.dry_run:
-        print("[OK] Running test suite...")
-        # No ``-q``: pytest.ini already sets ``addopts = "-q"``, and a second one
-        # makes it ``-qq``, which suppresses the pass/fail summary line — leaving a
-        # release log that says the suite ran without saying what it found.
-        run(TEST_COMMAND, cwd=PUBLIC)
+        run_tests()
         docs_gate()
 
     if args.dry_run:

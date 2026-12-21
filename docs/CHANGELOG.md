@@ -18,6 +18,16 @@ All notable changes are recorded here. Single source of truth for release notes.
   `historyLabel(prompt)` — whitespace collapsed, trimmed to 44 characters on a
   word boundary with a real `…` — because the label has to fit to be read whole.
 
+* **A release log shows what the suite and the docs audit found, not just a tick.**
+  v0.22.1's log printed `Running test suite...` and then nothing. The v0.22.1 note
+  blamed `-qq` alone, which was only half of it: dropping the second `-q` made
+  pytest *produce* the summary, but `run()` captures stdout and prints it only when
+  a command fails, so the counts were still thrown away — and the docs gate's
+  `perun: ok (135 file link(s)…)` with them. `run(echo=True)` now streams a step's
+  own output into the log (flushing the parent first, so a heading sits above the
+  report it introduces), and the test step and both audit commands use it. A
+  failing step still aborts the release.
+
 ## v0.22.1
 
 *Released 2026-12-21.*
