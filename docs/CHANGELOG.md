@@ -85,6 +85,18 @@ All notable changes are recorded here. Single source of truth for release notes.
   bracketed, so the URL that gets opened matches the address that is polled.
   `perun serve --open` and `perun restart --open` offer the same behaviour from
   the CLI.
+* **The internal sync overlays instead of mirroring.** `tools/sync-internal.py`
+  copied each directory with `rmtree` + `copytree`, so every run deleted
+  anything that existed only in the destination — one `--reverse --force` (which
+  `tools/release.py` runs on every release) would have removed a document
+  written straight into `perun_internal`, because the public workspace never had
+  a copy of it to copy back. The copy is now an overlay: source files are
+  written, identical files are left untouched, and a destination file the
+  source does not have is **kept** and reported. `--prune` restores the mirror
+  behaviour deliberately and lists every removal, `--dry-run` reports the
+  changes without writing, `--public`/`--internal` make the tool testable, and
+  a missing repo or an identical source/destination pair is refused instead of
+  silently doing nothing. Covered by `tests/test_sync_internal.py`.
 
 ### Docs
 
