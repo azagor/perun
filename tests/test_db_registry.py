@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
 from perun import db, registry
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_init_db_creates_tables():
@@ -286,6 +289,74 @@ def test_run_lifecycle():
     assert got["status"] == "done" and got["output"] == "ok"
     assert len(registry.list_runs(p["id"])) == 1
     assert len(registry.list_runs()) == 1
+
+
+def test_conversations_only_drops_the_runs_that_are_not_a_chat():
+    """A project's run table is not a chat log, and the picker needs it to be.
+
+    The PerunChat bridge starts one run per room reply as the room persona, so on
+    the machine this was measured on 964 of 1,112 control-project runs were room
+    turns whose title was the persona instruction. Filtering in SQL is what lets
+    ``limit`` count conversations: a client-side filter over the newest 200 rows
+    would have returned nothing at all.
+    """
+    p = registry.add_project("P", r"C:\p")
+    registry.create_run("chat1", p["id"], "what hidden projects we have?")
+    registry.create_run("room1", p["id"], "You are Perun, an AI agent chatting in a room",
+                        agent="perunchat")
+    registry.create_run("docs1", p["id"], "You are Perun's documentation writer",
+                        agent="perun-docs")
+    registry.create_run("coro1", p["id"], "a scheduled job", coroutine_id=7)
+    registry.create_run("tui1", p["id"], "Started a working session for this project.")
+    registry.create_run("tui2", p["id"], "Started a working session for this project.",
+                        standalone=True)
+
+    every = registry.list_runs(p["id"])
+    chat = registry.list_runs(p["id"], conversations_only=True,
+                              foreign_agents=("perunchat", "perun-docs"))
+
+    assert len(every) == 6
+    assert [r["run_uid"] for r in chat] == ["chat1"]
+
+
+def test_conversations_only_counts_conversations_against_the_limit():
+    """The limit has to apply after the filter, or 200 room turns hide every chat."""
+    p = registry.add_project("P", r"C:\p")
+    registry.create_run("older", p["id"], "a real question")
+    for i in range(30):
+        registry.create_run(f"room{i}", p["id"], "You are Perun, an AI agent chatting",
+                            agent="perunchat")
+
+    chat = registry.list_runs(p["id"], limit=5, conversations_only=True,
+                              foreign_agents=("perunchat",))
+
+    assert [r["run_uid"] for r in chat] == ["older"]
+    assert len(registry.list_runs(p["id"], limit=5)) == 5
+
+
+def test_conversations_only_respects_a_configured_room_persona():
+    """The persona id is a setting, so the filter cannot hardcode `perunchat`."""
+    p = registry.add_project("P", r"C:\p")
+    registry.create_run("mine", p["id"], "real question")
+    registry.create_run("room", p["id"], "room instruction", agent="perun-room")
+
+    both = registry.list_runs(p["id"], conversations_only=True,
+                              foreign_agents=("perunchat", "perun-room"))
+    unconfigured = registry.list_runs(p["id"], conversations_only=True,
+                                      foreign_agents=("perunchat",))
+
+    assert [r["run_uid"] for r in both] == ["mine"]
+    assert [r["run_uid"] for r in unconfigured] == ["room", "mine"]
+
+
+def test_the_tui_placeholder_is_the_servers_own_string():
+    """Legacy TUI rows predate `standalone`; only this prompt identifies them.
+
+    Pinned because it is duplicated by nature: `registry` matches the string the
+    endpoint writes.
+    """
+    server = (REPO_ROOT / "perun" / "server.py").read_text(encoding="utf-8")
+    assert f'"{registry.TUI_PLACEHOLDER_PROMPT}"' in server
 
 
 def test_activity_feed():

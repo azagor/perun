@@ -77,6 +77,9 @@ def test_history_is_a_query_not_a_new_table():
     """v0 history reuses `/api/runs`; no thread table is introduced."""
     view = _orchestrator_view()
     assert "/api/runs?project=" in view
+    # The picker is not the project's raw run log: filtering happens in the query so
+    # `limit` counts conversations, not the room turns that outnumber them.
+    assert "conversations=1" in view
     assert "groupSessions" in view
 
 

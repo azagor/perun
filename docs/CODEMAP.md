@@ -214,7 +214,14 @@ Registry CRUD (projects, sessions, runs, tasks, activity, bridge links) and the
 * Runs: `create_run()`, `update_run()` (including `terminal_id` /
   `terminal_owner` for a VS Code-hosted TUI), `get_run()`, `list_runs()`,
   `list_active_runs()` (queued/running runs joined with their project — the data
-  behind the dashboard storm layer).
+  behind the dashboard storm layer). `list_runs(conversations_only=True,
+  foreign_agents=…)` keeps only the runs an operator started by talking to the
+  orchestrator: no `standalone` TUI terminal, no `coroutine_id` fire, no run by a
+  `foreign_agents` identity (the configured room persona, `perun-docs`), and none
+  carrying `TUI_PLACEHOLDER_PROMPT` (a legacy TUI row predates `standalone`). The
+  filter is in SQL so `limit` counts conversations — the same rows without it are
+  mostly PerunChat room turns (964 of 1,112 on the machine it was written for),
+  which pushed every real conversation out of the newest-200 window.
 * Tasks: `create_task()`, `update_task()`, `get_task()`, `list_tasks()`,
   `delete_task()` (reusable project tasks queued into the TUI prompt chain).
 * `activity_exists(kind, message)` — idempotency marker (e.g. the once-per-room
@@ -2134,7 +2141,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   Orchestrator; history is the newest control-project session reopened on entry,
   switchable from `#orch-history`, and the header row is `flex: 0 0 auto` so it
   wraps rather than shrinking the model, agent and history controls below their
-  content),
+  content; the picker queries `/api/runs?conversations=1`, so room turns, coroutine
+  fires, TUI terminals and docs sessions are filtered out in SQL and `limit` counts
+  conversations),
   `viewCoroutines`, `viewCoroutineDetail`, `openCoroutineWizard`,
   `openCoroutineQuickCreate`, `coroutineCard`, `coroutineCurrentCycle`,
   `viewProjects`, `projectWizard`, `browseFolder`, `viewProject`,
@@ -2315,7 +2324,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `test_release_notes.py` — the Updates page notes: `## vX.Y.Z` parsing, bundled
   notes winning over a checkout changelog, `unavailable` for an unknown version,
   and the fresh-bundle guard for the running version.
-* `test_db_registry.py` — schema, projects/sessions/runs/activity CRUD.
+* `test_db_registry.py` — schema, projects/sessions/runs/activity CRUD, and
+  `list_runs(conversations_only=…)`: room turns, docs runs, coroutine fires and TUI
+  placeholders (including the legacy rows that predate `standalone`) are excluded,
+  the limit applies after the filter, and the configured persona id is honoured.
 * `test_discovery.py` — detection, classify, register, scan, manifest merge.
 * `test_memory.py` — remember/sensitive/dedupe, CODEMAP-aware chunking,
   index, search, unified_search, prefetch_rules, usage stats, re-embedding,

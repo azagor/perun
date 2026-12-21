@@ -4397,7 +4397,11 @@ async function viewOrchestrator() {
     // one stays selectable. A failed fetch costs the list, never the chat.
     async function loadHistory(autoOpen) {
         try {
-            const res = await api(`/api/runs?project=${encodeURIComponent(controlSlug)}&limit=200`);
+            // `conversations=1` keeps room turns, coroutine fires, TUI terminals and
+            // docs sessions out of the picker and — the point of filtering in SQL —
+            // applies `limit` to conversations instead of to raw runs.
+            const res = await api(
+                `/api/runs?project=${encodeURIComponent(controlSlug)}&limit=200&conversations=1`);
             const groups = PerunOrchestratorChat.groupSessions(res.runs || []);
             sessionsByKey = {};
             historySelect.innerHTML = '';

@@ -6,6 +6,22 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The orchestrator's History lists conversations, not the project's whole run
+  log.** The picker is a query over `GET /api/runs` for the control project, and
+  that table holds every run of that project: the PerunChat bridge starts one per
+  room reply as the room persona, coroutines fire their own, and each TUI terminal
+  and docs session adds another. All of them carry an *instruction* prompt as their
+  text, so they appeared as conversations titled *You are Perun, an AI agent
+  chatting in a PerunChat room…* — 964 of the 1,112 control-project runs on the
+  machine this was measured on, which pushed every real conversation out of the
+  newest-200 window entirely. `/api/runs?conversations=1` now filters in SQL
+  (`registry.list_runs(conversations_only=True)`): no `standalone` TUI terminal, no
+  `coroutine_id` fire, no run by the configured room persona or `perun-docs`, and
+  none carrying the TUI placeholder prompt that legacy rows use instead of the
+  `standalone` flag. Filtering in the query is what makes `limit` count
+  conversations — a client-side filter would still have fetched 200 room turns and
+  shown nothing. Measured effect on that database: 10 readable conversations in the
+  newest 200 became 113.
 * **The History field shows a whole session name instead of a mid-word slice.**
   `#orch-history` is a native `<select>`, which clips at its own width and adds no
   ellipsis, and the tools row shares one line with the title block — so

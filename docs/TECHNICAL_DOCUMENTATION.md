@@ -1087,7 +1087,7 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 | DELETE | `/api/projects/{slug}/tasks/{task_id}` | delete a task |
 | POST | `/api/discover` | scan roots & register |
 | GET | `/api/discover/scan` | dry-run scan |
-| GET | `/api/runs` | recent runs (`?project=`) |
+| GET | `/api/runs` | recent runs (`?project=`, `?conversations=1` to keep only orchestrator chat conversations — no PerunChat room turn, coroutine fire, TUI terminal or docs session) |
 | GET | `/api/runs/active` | queued/running runs joined with their project (the live storm layer) |
 | POST | `/api/runs` | start a headless run `{project,prompt?,model?,agent?,session_pk?}`; `project` is optional and defaults to the orchestrator; an omitted `prompt` uses a default starter prompt; a `session_pk` from another project is refused with 400 |
 | POST | `/api/runs/tui` | create a lightweight `running` run record for an externally-launched TUI session `{project,prompt?,model?,agent?,opencode_session_id?,session_pk?}`; a `session_pk` from another project is refused with 400 |

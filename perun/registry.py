@@ -12,7 +12,7 @@ import sqlite3
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterable
 
 from . import config, db
 
@@ -1374,16 +1374,52 @@ def get_run(run_uid: str) -> dict[str, Any] | None:
         return dict(row) if row else None
 
 
-def list_runs(project_id: int | None = None, limit: int = 50) -> list[dict[str, Any]]:
+#: The prompt ``POST /api/runs/tui`` stores for a terminal the operator opened
+#: instead of a message. Rows created before ``runs.standalone`` was recorded carry
+#: it and no other marker, so it is also how a legacy TUI run is recognised.
+TUI_PLACEHOLDER_PROMPT = "Started a working session for this project."
+
+
+def list_runs(project_id: int | None = None, limit: int = 50, *,
+              conversations_only: bool = False,
+              foreign_agents: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """Recent runs, newest first.
+
+    ``conversations_only`` returns only the runs an operator started by talking to
+    the orchestrator. A project's run table is not a chat log: it also holds
+    PerunChat bridge replies, coroutine fires, TUI terminals and docs sessions, and
+    each of those carries an *instruction* prompt as its text. The orchestrator
+    History picker read them as conversations and titled them with the room
+    persona — 964 identical entries on the machine this was measured on, enough to
+    push every real conversation out of the newest-200 window. Filtering here, in
+    SQL, is what makes ``limit`` apply to conversations instead of to raw runs.
+
+    ``foreign_agents`` are the agent identities that write runs into a project
+    without being its chat (the configured room persona, the docs agent).
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+    if project_id:
+        clauses.append("project_id=?")
+        params.append(project_id)
+    if conversations_only:
+        clauses.append("standalone=0")
+        clauses.append("coroutine_id IS NULL")
+        agents = [str(a).strip() for a in foreign_agents if str(a or "").strip()]
+        if agents:
+            clauses.append(
+                f"TRIM(COALESCE(agent,'')) NOT IN ({','.join('?' * len(agents))})")
+            params.extend(agents)
+        # A legacy TUI row predates the ``standalone`` flag; only its prompt marks it.
+        clauses.append("TRIM(prompt) <> ?")
+        params.append(TUI_PLACEHOLDER_PROMPT)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     with db.db() as conn:
-        if project_id:
-            rows = db.rows(
-                conn,
-                "SELECT * FROM runs WHERE project_id=? ORDER BY id DESC LIMIT ?",
-                (project_id, limit),
-            )
-        else:
-            rows = db.rows(conn, "SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))
+        rows = db.rows(
+            conn,
+            f"SELECT * FROM runs{where} ORDER BY id DESC LIMIT ?",
+            (*params, limit),
+        )
         return [dict(r) for r in rows]
 
 
