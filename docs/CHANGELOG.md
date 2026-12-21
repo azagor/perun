@@ -24,6 +24,15 @@ All notable changes are recorded here. Single source of truth for release notes.
   "modified" with an empty diff, and exact-string edits against those files failed
   until `tools/normalize_line_endings.py` was run. The release now writes `\n`
   explicitly, and `tests/test_release_script.py` checks the bytes.
+* **The line-ending rules now say what the tools already assumed.** `.gitattributes`
+  declared `* text=auto`, so with Git for Windows' machine-wide
+  `core.autocrlf=true` git wanted CRLF in the working tree for every file no rule
+  named (`.gitignore`, `LICENSE`, `.vscodeignore`) while
+  `tools/normalize_line_endings.py` forced LF — leaving those files "modified" with
+  an empty diff after any normalisation. The rule is now `* text eol=lf`, the
+  Windows scripts keep their CRLF overrides, and `perun_internal` gained the same
+  attributes (its CRLF working tree made the overlay sync report identical files as
+  "updated", which hid two real drifts in `.perun/`).
 
 ## v0.22.0
 

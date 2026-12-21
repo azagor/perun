@@ -1,8 +1,15 @@
 # Normalize line endings for all text files to LF in the repository and working
 # tree. This keeps exact-string edits reliable across Windows, macOS, and Linux.
 # Windows-specific scripts keep CRLF so they work correctly when executed.
+#
+# ``eol=lf`` is explicit, not just ``text=auto``: a machine-wide
+# ``core.autocrlf=true`` (Git for Windows' own default) would otherwise check out
+# CRLF for every file no rule here names — .gitignore, LICENSE, .vscodeignore —
+# so git's idea of the working tree and tools/normalize_line_endings.py's
+# disagreed, and a normalised file showed up as "modified" with an empty diff.
+# The specific rules below still win, because git applies the last match.
 
-* text=auto
+* text eol=lf
 
 *.py       text eol=lf
 *.pyi      text eol=lf
