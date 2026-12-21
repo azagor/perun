@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.22.1 (see §15). Saves retry a locked file, line endings agree with git, and a release refuses to tag over docs drift
+**Latest release:** v0.22.2 (see §15). The History picker lists orchestrator conversations, a stopped run keeps its reason, and a release log shows what its checks found
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3225,6 +3225,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-21 — v0.22.2: The History picker lists orchestrator conversations, a stopped run keeps its reason, and a release log shows what its checks found
+
 ### 2026-12-21 — v0.22.1: Saves retry a locked file, line endings agree with git, and a release refuses to tag over docs drift
 
 ### 2026-12-21 — v0.22.0: An orchestrator chat that keeps its thread, survives a reconnect and can be stopped, plus a launcher that waits for the server

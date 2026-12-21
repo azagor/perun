@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.2
+
+*Released 2026-12-21.*
+
 ### Fixed
 
 * **A stopped run keeps the reason it was stopped, even when the observer finalizes
