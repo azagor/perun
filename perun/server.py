@@ -2729,16 +2729,11 @@ def api_discover_scan(roots: str = "", max_depth: int = 1) -> dict[str, Any]:
 def _foreign_run_agents() -> tuple[str, ...]:
     """Agent identities that write runs into a project without being its chat.
 
-    The PerunChat bridge starts a run per room reply as the room persona, and the
-    docs session starts one as ``perun-docs``; both carry an instruction prompt as
-    the run's text, so neither is a conversation the operator had in the
-    orchestrator. The persona id is configurable, hence reading settings instead of
-    hardcoding ``perunchat``.
+    Delegates to :func:`orchestrator.foreign_run_agents`, which the Telegram bridge's
+    ``/resume`` uses too: the answer has to be the same in both places or the two
+    lists of "your conversations" disagree.
     """
-    from . import docs_agent
-
-    persona = (getattr(ORCH.settings, "perunchat_chat_agent", "") or "perunchat").strip()
-    return tuple(dict.fromkeys(a for a in (persona, docs_agent.DOCS_AGENT_ID) if a))
+    return orchestrator.foreign_run_agents(ORCH.settings)
 
 
 @app.get("/api/runs")

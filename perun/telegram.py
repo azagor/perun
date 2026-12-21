@@ -46,6 +46,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from . import config, control, memory, registry, routing
+from . import orchestrator
 from .orchestrator import Orchestrator
 from .telegram_format import (
     MAX_CHARS as TELEGRAM_MAX,
@@ -880,9 +881,15 @@ class PerunTelegramBridge:
             if not proj:
                 self.send(chat_id, "Pick a project first with `/project`.", reply_to=message_id)
                 return True
-            runs = registry.list_runs(project_id=proj["id"], limit=6)
+            runs = registry.list_runs(
+                project_id=proj["id"], limit=6,
+                conversations_only=True,
+                foreign_agents=orchestrator.foreign_run_agents(
+                    getattr(self.orch, "settings", None)))
             if not runs:
-                self.send(chat_id, f"No runs yet in `{proj['slug']}`.", reply_to=message_id)
+                self.send(chat_id,
+                          f"No conversations yet in `{proj['slug']}` — send a message to"
+                          " start one.", reply_to=message_id)
                 return True
             selector = parts[1].lstrip("#") if len(parts) > 1 else ""
             if not selector:
@@ -978,7 +985,16 @@ class PerunTelegramBridge:
                 except Exception:  # pragma: no cover - a stop must never fail the reply
                     logging.getLogger("perun.telegram").exception(
                         "could not close the terminal for run %s", uid)
-                self.send(chat_id, "🛑 Cancelling…", reply_to=message_id)
+                # `cancel()` records whether the service actually stopped the turn.
+                # Telling the operator "cancelling" when the interrupt was refused
+                # left them believing work had ended that may still be running.
+                reason = str((registry.get_run(uid) or {}).get("error") or "")
+                if reason == orchestrator.CANCEL_REASON_UNSTOPPED:
+                    self.send(chat_id,
+                              "🛑 Cancelled — but the session could not be interrupted,"
+                              " so it may still be running.", reply_to=message_id)
+                else:
+                    self.send(chat_id, "🛑 Cancelling…", reply_to=message_id)
             else:
                 self.send(chat_id, "Nothing is running.", reply_to=message_id)
             return True

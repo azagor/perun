@@ -815,6 +815,31 @@ def _start_prompt_file_sweeper() -> None:
 
         threading.Thread(target=_loop, daemon=True).start()
 
+#: What ``cancel()`` records as ``runs.error``. The second form is the honest one: the
+#: service refused the interrupt, so the turn may still be doing work. The dashboard
+#: and the Telegram bridge both report the row, so the wording lives in one place.
+CANCEL_REASON = "cancelled by user"
+CANCEL_REASON_UNSTOPPED = ("cancelled by user (the session could not be interrupted;"
+                           " it may still be running)")
+
+
+def foreign_run_agents(settings: Any = None) -> tuple[str, ...]:
+    """Agent identities that run in a project without being its chat.
+
+    The PerunChat bridge starts a run per room reply as the room persona, and the docs
+    sync starts one as ``perun-docs``; both carry an instruction prompt as the run's
+    text, so neither is a conversation the operator had with the project's agent. The
+    persona is a setting (``perunchat_chat_agent``), not a constant, which is why this
+    reads settings instead of hardcoding ``perunchat``. Shared by the HTTP API, which
+    filters the orchestrator's History picker, and by the Telegram bridge, whose
+    ``/resume`` offers the same list.
+    """
+    from . import docs_agent
+
+    persona = (getattr(settings, "perunchat_chat_agent", "") or "perunchat").strip()
+    return tuple(dict.fromkeys(a for a in (persona, docs_agent.DOCS_AGENT_ID) if a))
+
+
 class Orchestrator:
     def __init__(self, settings: config.Settings | None = None) -> None:
         self.settings = settings or config.Settings.load()
@@ -1033,9 +1058,7 @@ class Orchestrator:
         # single-shot per run.
         registry.update_run(
             run_uid, status="cancelled", ended_at=registry.now_iso(),
-            error="cancelled by user" if turn_stopped else
-                  "cancelled by user (the session could not be interrupted;"
-                  " it may still be running)")
+            error=CANCEL_REASON if turn_stopped else CANCEL_REASON_UNSTOPPED)
         self._publish_run_event(registry.get_run(run_uid) or run, "cancelled")
         self._emit_end(run_uid, {"type": "end", "run": run_uid, "status": "cancelled",
                                  "turn_stopped": turn_stopped})

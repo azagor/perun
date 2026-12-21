@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from perun import control, registry
+from perun import control, orchestrator, registry
 from perun.telegram import PerunTelegramBridge
 
 
@@ -249,6 +249,78 @@ def test_new_command_clears_session(bridge):
     assert registry.get_bridge_link("1")["session_pk"] is None
 
 
+def test_resume_offers_conversations_not_room_turns(bridge):
+    """`/resume` continues a conversation; a room reply is not one.
+
+    The bridge starts a run per PerunChat reply as the room persona, and every one of
+    those carries the persona instruction as its prompt. Listing them offered a
+    wall of identical instructions to continue, and pushed the operator's own
+    conversations out of the six this command shows.
+    """
+    proj = _add("A", r"C:\a")
+    registry.create_run("mine", proj["id"], "what does this project do?")
+    for i in range(8):
+        registry.create_run(f"room{i}", proj["id"], "You are Perun, an AI agent chatting",
+                            agent="perunchat")
+
+    bridge.handle_command("1", f"/project 1", 1)
+    bridge.handle_command("1", "/resume", 1)
+
+    listing = bridge.sent[-1]
+    assert "what does this project do?" in listing
+    assert "You are Perun" not in listing
+
+
+def test_resume_says_so_when_there_is_no_conversation_yet(bridge):
+    proj = _add("A", r"C:\a")
+    registry.create_run("room1", proj["id"], "You are Perun, an AI agent chatting",
+                        agent="perunchat")
+
+    bridge.handle_command("1", "/project 1", 1)
+    bridge.handle_command("1", "/resume", 1)
+
+    assert "No conversations yet" in bridge.sent[-1]
+
+
+def test_stop_says_when_the_turn_may_still_be_running(bridge):
+    """`cancel()` knows whether the service accepted the interrupt; say it.
+
+    The row records "the session could not be interrupted; it may still be running"
+    when it refused. Reporting a plain "Cancelling…" told the operator the work had
+    ended while it may have kept going — the same dishonesty the dashboard had.
+    """
+    proj = _add("A", r"C:\a")
+    registry.create_run("run1", proj["id"], "do a thing")
+    bridge._runs["1"] = "run1"
+
+    def cancel(uid):
+        registry.update_run(uid, status="cancelled", ended_at=registry.now_iso(),
+                            error=orchestrator.CANCEL_REASON_UNSTOPPED)
+        return True
+
+    bridge.orch.cancel = cancel
+    bridge.handle_command("1", "/stop", 1)
+
+    assert "may still be running" in bridge.sent[-1]
+
+
+def test_stop_reports_a_clean_cancel_when_the_turn_was_stopped(bridge):
+    proj = _add("A", r"C:\a")
+    registry.create_run("run1", proj["id"], "do a thing")
+    bridge._runs["1"] = "run1"
+
+    def cancel(uid):
+        registry.update_run(uid, status="cancelled", ended_at=registry.now_iso(),
+                            error=orchestrator.CANCEL_REASON)
+        return True
+
+    bridge.orch.cancel = cancel
+    bridge.handle_command("1", "/stop", 1)
+
+    assert "Cancelling" in bridge.sent[-1]
+    assert "may still be running" not in bridge.sent[-1]
+
+
 # ---- deterministic command guards ----------------------------------------- #
 
 def test_help_lists_commands(bridge):
@@ -450,7 +522,8 @@ def test_resume_without_runs_says_so(bridge) -> None:
 
     registry.add_project("resume-empty", r"C:\resume-empty")
     bridge.handle_command("1", "/resume", 1)
-    assert "No runs yet" in bridge.sent[-1]
+    # "/resume" continues a conversation, so that is what it reports on being empty.
+    assert "No conversations yet" in bridge.sent[-1]
 
 
 def test_routing_reports_coverage_per_source(bridge) -> None:

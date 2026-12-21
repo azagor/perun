@@ -1238,7 +1238,10 @@ Shared Telegram ⇄ Perun bridge.
   `always`, an immediate `answerCallbackQuery`, and in-place `editMessageText`
   results via `_clear_buttons()` / `_edit_card()` / `_finish_card()`), and `_handle_attention_command()` (`/pending`, `/answer`, `/cancel`,
   `/mute`, `/unmute`).
-  Per-chat in-flight runs live in `_runs` so `/stop` only cancels the caller's.
+  Per-chat in-flight runs live in `_runs` so `/stop` only cancels the caller's. After
+  a cancel the reply is read from `runs.error`: when it equals
+  `orchestrator.CANCEL_REASON_UNSTOPPED` the service refused the interrupt, so the
+  bridge says the turn may still be running instead of claiming a clean stop.
   With the routing setting enabled, `run_message()` first calls `_route_message()`
   (`_command_argument()`, `_log_routing_decision()`): `status`/`stop`/`remember`/
   `recall` are answered without a run, `pending`/`projects`/`help`/`runs` are
@@ -1253,9 +1256,11 @@ Shared Telegram ⇄ Perun bridge.
   `routing_stats` so the panel can show coverage per source.
   Commands include `/orchestrator` (`/perun`, `/overseer`), `/runs`, `/now`,
   `/health` (`_health_report()`: opencode/ollama/bridge probes with short timeouts),
-  `/usage` (24 h tokens/cost), `/resume <n>` (rebind the chat to a past run's
-  session), `/diff` (working tree of the bound project), `/routing` (7-day
-  per-source coverage from `routing_stats`) and `/pair`.
+  `/usage` (24 h tokens/cost), `/resume <n>` (rebind the chat to a past conversation's
+  session — the list is `list_runs(conversations_only=True)`, so room replies,
+  coroutine fires and TUI terminals are not offered as conversations; `/runs` stays
+  the raw run log on purpose), `/diff` (working tree of the bound project),
+  `/routing` (7-day per-source coverage from `routing_stats`) and `/pair`.
 * Entry: `run_bridge()` (generates/persists a one-time pairing code when no chats
   are configured; cancels all active runs on shutdown), `_setup_logging()`.
 

@@ -6,6 +6,19 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **Telegram's `/stop` says when the turn may still be running, and `/resume` offers
+  conversations rather than room replies.** Both inherit the same two defects the
+  dashboard had. `/stop` always answered *Cancelling…*, even when `cancel()` had
+  recorded that the service refused the interrupt and the turn might have kept
+  working; it now reports `runs.error`, using the wording
+  `orchestrator.CANCEL_REASON_UNSTOPPED` so the message and the row cannot drift
+  apart. `/resume` listed the project's six newest *runs*, which for any project with
+  an active PerunChat room are the bridge's own room replies — each carrying the
+  persona instruction as its prompt — so the list offered no conversation of the
+  operator's to continue. It now asks `list_runs(conversations_only=True)` with the
+  same `foreign_run_agents()` the HTTP API uses (one definition, both surfaces;
+  `/runs` deliberately stays the raw run log). An empty list says *no conversations
+  yet* rather than *no runs yet*, which was untrue.
 * **The History picker is no longer clipped, vertically or horizontally.** The
   field carried `height: 34px` on top of the shared `select` rule's `padding: 9px
   12px` and `box-sizing: border-box`, leaving a 14px content box for a ~20px line:
