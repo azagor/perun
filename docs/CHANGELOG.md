@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.0
+
+*Released 2026-12-21.*
+
 ### Added
 
 * **The orchestrator chat keeps its thread, survives a reconnect, and can be
