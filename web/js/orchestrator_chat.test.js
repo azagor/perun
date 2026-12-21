@@ -376,6 +376,60 @@ test('a missing prompt yields an empty label rather than the word undefined', ()
     assert.equal(chat.historyLabel(undefined), '');
 });
 
+test('a label is fitted to a measured width, not to a character count', () => {
+    // Every character is 10px wide in this measurer, so the budget is exact.
+    const measure = (s) => s.length * 10;
+
+    assert.equal(chat.historyLabel('short', { maxWidth: 100, measure }), 'short');
+
+    const fitted = chat.historyLabel('a'.repeat(30), { maxWidth: 100, measure });
+    assert.ok(measure(fitted) <= 100, fitted);
+    assert.ok(fitted.endsWith('\u2026'));
+    // 9 characters plus the ellipsis is what fits in 100px.
+    assert.equal(fitted, 'a'.repeat(9) + '\u2026');
+});
+
+test('a measured label keeps the last word that fits', () => {
+    const measure = (s) => s.length * 10;
+    // 120px holds 11 glyphs plus the ellipsis; "alpha beta gamma" breaks at "beta".
+    const fitted = chat.historyLabel('alpha beta gamma delta', { maxWidth: 120, measure });
+
+    assert.ok(measure(fitted) <= 120, fitted);
+    assert.equal(fitted, 'alpha beta\u2026');
+});
+
+test('a measured label that is one long token is still cut, not left overflowing', () => {
+    const measure = (s) => s.length * 10;
+    const fitted = chat.historyLabel('x'.repeat(40), { maxWidth: 50, measure });
+
+    assert.ok(measure(fitted) <= 50, fitted);
+    assert.equal(fitted, 'xxxx\u2026');
+});
+
+test('the option text budgets for the run count, so the " · 12" cannot be clipped', () => {
+    const measure = (s) => s.length * 10;
+    const text = chat.historyOptionText(
+        { title: 'a'.repeat(40), count: 12 }, { maxWidth: 100, measure });
+
+    assert.ok(measure(text) <= 100, text);
+    assert.ok(text.endsWith(' \u00b7 12'), text);
+});
+
+test('without a measurer the picker still yields a readable option', () => {
+    const text = chat.historyOptionText({ title: 'a'.repeat(80), count: 3 });
+
+    assert.ok(text.length <= 50, text);
+    assert.ok(text.endsWith(' \u00b7 3'), text);
+});
+
+test('a group keeps its whole first prompt, so the picker can re-fit it', () => {
+    const prompt = 'Please review the whole release pipeline and tell me what is missing today';
+    const groups = chat.groupSessions([{ id: 1, run_uid: 'r1', session_pk: 7, prompt }]);
+
+    assert.equal(groups[0].title, prompt);
+    assert.ok(groups[0].label.length <= 45, groups[0].label);
+});
+
 test('the grouped label is trimmed too, not only the standalone helper', () => {
     const groups = chat.groupSessions([
         { id: 1, run_uid: 'r1', session_pk: 7,

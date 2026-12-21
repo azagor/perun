@@ -4311,12 +4311,12 @@ async function viewOrchestrator() {
         `<div><div class="eyebrow">Control plane</div><h1>Perun Orchestrator</h1>
           <div class="sub">Talk to Perun directly — no project needed. It can list, describe, create, launch, and remove projects for you.</div></div>
          <div class="row wrap orch-head-tools">
-            <span class="mselect-label">Model</span>
-            <span id="orch-model-host"></span>
-            <span class="mselect-label">Agent</span>
-            <span id="orch-agent-host"></span>
-            <span class="mselect-label">History</span>
-            <select id="orch-history" class="orch-history" aria-label="Conversation history"></select>
+            <span class="orch-tool"><span class="mselect-label">Model</span>
+              <span id="orch-model-host"></span></span>
+            <span class="orch-tool"><span class="mselect-label">Agent</span>
+              <span id="orch-agent-host"></span></span>
+            <span class="orch-tool"><span class="mselect-label">History</span>
+              <select id="orch-history" class="orch-history" aria-label="Conversation history"></select></span>
             <button class="btn ghost sm" id="orch-new">＋ New session</button>
          </div>`));
 
@@ -4340,6 +4340,7 @@ async function viewOrchestrator() {
     let session = { sessionPk: null, ocSid: '' };
     let sessionKey = '';
     let sessionsByKey = {};
+    let sessionKeys = [];
     let runningUid = null;
     let pendingSeq = 0;
 
@@ -4357,6 +4358,32 @@ async function viewOrchestrator() {
     }
 
     const historySelect = $('#orch-history');
+
+    /**
+     * Ask the browser how wide a string is in the History control's own font.
+     *
+     * A native `<select>` clips its text with no ellipsis, so the only way to know a
+     * label fits is to measure it: a character count is a guess, and a prompt of 44
+     * capital W's is twice the width of 44 i's. The canvas carries the font the
+     * control renders with; the drop-down indicator is painted inside the control but
+     * is not part of its content box, so it comes out of the budget with a few pixels
+     * of slack for the ellipsis. No canvas (or a control that is not laid out yet)
+     * means no measurement, and the module's character cap takes over.
+     */
+    function historyFitOptions(select) {
+        if (!select) return {};
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext ? canvas.getContext('2d') : null;
+        if (!ctx) return {};
+        const cs = getComputedStyle(select);
+        ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const padding = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        const room = (select.clientWidth || 0) - padding - 30;
+        return {
+            maxWidth: room,
+            measure: (text) => ctx.measureText(String(text)).width,
+        };
+    }
 
     /**
      * Switching the conversation while a turn is streaming.
@@ -4395,6 +4422,32 @@ async function viewOrchestrator() {
     // History is the thread list. It is the reason a reload keeps the
     // conversation: the newest session is reopened on entry, and every earlier
     // one stays selectable. A failed fetch costs the list, never the chat.
+    /**
+     * Paint the picker from `sessionsByKey`, newest first.
+     *
+     * Split out because it runs twice: once when the rows arrive — the view is still
+     * detached then, so the control has no inherited font and no width to measure
+     * against — and again once the browser has laid it out, which is when the label
+     * can be fitted to the real width instead of falling back to a character count.
+     */
+    function renderHistoryOptions() {
+        const fitOptions = historyFitOptions(historySelect);
+        const selected = historySelect.value;
+        historySelect.innerHTML = '';
+        historySelect.appendChild(el('option', { value: '' }, 'New session'));
+        sessionKeys.forEach((key) => {
+            const g = sessionsByKey[key];
+            // `el` sets textContent, so the label is already safe: escaping it here
+            // would show a literal "&amp;" for a prompt containing "&".
+            historySelect.appendChild(el('option', { value: g.key },
+                PerunOrchestratorChat.historyOptionText(
+                    // A row with no prompt at all still needs something to show.
+                    { title: g.title || g.label || g.key, count: g.count },
+                    fitOptions)));
+        });
+        historySelect.value = selected;
+    }
+
     async function loadHistory(autoOpen) {
         try {
             // `conversations=1` keeps room turns, coroutine fires, TUI terminals and
@@ -4404,15 +4457,12 @@ async function viewOrchestrator() {
                 `/api/runs?project=${encodeURIComponent(controlSlug)}&limit=200&conversations=1`);
             const groups = PerunOrchestratorChat.groupSessions(res.runs || []);
             sessionsByKey = {};
-            historySelect.innerHTML = '';
-            historySelect.appendChild(el('option', { value: '' }, 'New session'));
+            sessionKeys = [];
             groups.forEach((g) => {
                 sessionsByKey[g.key] = g;
-                // `el` sets textContent, so the label is already safe: escaping
-                // it here would show a literal "&amp;" for a prompt containing "&".
-                historySelect.appendChild(el('option', { value: g.key },
-                    `${g.label || g.key} · ${g.count}`));
+                sessionKeys.push(g.key);
             });
+            renderHistoryOptions();
             if (autoOpen && groups.length && !chat.isRunning()) {
                 openSession(groups[0].key);
                 resumeIfLive(groups[0]);
@@ -4549,6 +4599,11 @@ async function viewOrchestrator() {
     }
 
     await loadHistory(true);
+    // Now that the control is laid out, its width and inherited font are real: fit
+    // the option labels to what the browser will actually paint. Before this the
+    // labels were only character-capped, and a cap cannot know whether the string
+    // fits. Harmless if it runs again on the same data.
+    renderHistoryOptions();
     chat.focus();
 }
 

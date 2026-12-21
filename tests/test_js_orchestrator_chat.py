@@ -135,7 +135,8 @@ def test_finalizing_from_a_run_row_keeps_the_cancel_reason():
 def test_the_module_exports_its_pure_surface():
     src = (JS_DIR / "orchestrator_chat.js").read_text(encoding="utf-8")
     for name in ("emptyThread", "applyEvent", "fromRuns", "groupSessions",
-                 "historyLabel", "statusView", "retarget", "mount"):
+                 "historyLabel", "historyOptionText", "fitToWidth", "statusView",
+                 "retarget", "mount"):
         assert f"{name}: {name}" in src or f"{name}: function" in src, name
 
 
@@ -145,7 +146,10 @@ def test_the_history_field_is_wide_enough_to_read_a_session_name():
     The tools row shares one line with the title block and used to shrink its own
     controls below their content, which is why the selected session name — and
     the model and agent values beside it — were cut inside their boxes with no
-    ellipsis and no indication that anything was missing.
+    ellipsis and no indication that anything was missing. The row also has to be
+    able to wrap: sizing it to max-content pushed "New session" off the right edge
+    instead, and a label has to travel with its control rather than end a line
+    alone.
     """
     css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
     rule = re.search(r"\.orch-history \{([^}]*)\}", css)
@@ -155,3 +159,39 @@ def test_the_history_field_is_wide_enough_to_read_a_session_name():
     assert re.search(r"width: \d{3}px", body), body
     # The row has to wrap instead of squeezing its children.
     assert ".orch-head-tools > * { flex: 0 0 auto; }" in css
+    # ... and each label has to stay on its control's line.
+    assert re.search(r"\.orch-tool \{[^}]*display: inline-flex", css), css[-2000:]
+
+
+def test_the_history_field_is_tall_enough_for_its_own_text():
+    """A fixed height fought the shared select padding and clipped the glyphs.
+
+    `select` pads 9px top and bottom inside `box-sizing: border-box`, so the old
+    `height: 34px` left a 14px content box for a ~20px line: the browser cut the
+    bottom off the selected name — the text sat low with its descenders missing.
+    Height has to come from the padding and line box, not from a number that
+    happens to look right for `.82rem`.
+    """
+    css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.orch-history \{([^}]*)\}", css)
+    assert rule, "the .orch-history rule is gone"
+    body = rule.group(1)
+    assert "height:" not in body, body
+    # Nor may it shrink the type to make a stale width fit.
+    assert "font-size:" not in body, body
+
+
+def test_the_history_label_is_fitted_to_a_measured_width():
+    """The picker measures the string; a character count is only the fallback.
+
+    A native control cannot ellipsize, so the label has to be cut to what actually
+    fits — 44 capital W's are not 44 i's. The view hands the module the control's own
+    font through a canvas and the option text is built from the measured budget,
+    including the " · N" suffix the browser paints with it.
+    """
+    view = _orchestrator_view()
+    assert "historyFitOptions(historySelect)" in view
+    assert "PerunOrchestratorChat.historyOptionText(" in view
+    src = (JS_DIR / "orchestrator_chat.js").read_text(encoding="utf-8")
+    assert "function historyOptionText(" in src
+    assert "function fitToWidth(" in src

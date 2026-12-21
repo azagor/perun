@@ -314,20 +314,71 @@
      * anything was missing. The label is therefore trimmed here — on a word
      * boundary, with an ellipsis — so the closed control and the open list show
      * the same, complete string.
+     *
+     * The budget is in *pixels* when the caller can measure (`maxWidth` + the
+     * browser's own `measure`): a character count is a guess, and 44 wide glyphs are
+     * not 44 narrow ones. Without a measurer — node, or a context-less browser — it
+     * falls back to `HISTORY_LABEL_CHARS`, which still reads cleanly at the width
+     * the control asks for.
      */
     var HISTORY_LABEL_CHARS = 44;
 
-    function historyLabel(prompt) {
-        var text = String(prompt === null || prompt === undefined ? '' : prompt)
+    function collapseSpace(prompt) {
+        return String(prompt === null || prompt === undefined ? '' : prompt)
             .replace(/\s+/g, ' ').trim();
+    }
+
+    /** The longest prefix of *text* whose ellipsized form fits *maxWidth* pixels. */
+    function fitToWidth(text, maxWidth, measure) {
+        if (!(maxWidth > 0) || typeof measure !== 'function') { return null; }
+        if (measure(text) <= maxWidth) { return text; }
+        var ellipsis = '\u2026';
+        var lo = 0;
+        var hi = text.length;
+        while (lo < hi) {
+            var mid = Math.ceil((lo + hi) / 2);
+            if (measure(text.slice(0, mid) + ellipsis) <= maxWidth) { lo = mid; }
+            else { hi = mid - 1; }
+        }
+        if (lo <= 0) { return ellipsis; }
+        var cut = text.slice(0, lo);
+        var space = cut.lastIndexOf(' ');
+        // Break on a word only when that keeps most of what already fits: a prompt
+        // that is one long token (a URL, a stack trace) has no space to use.
+        if (space >= lo / 2) { cut = cut.slice(0, space); }
+        return cut.replace(/[\s,;:.\-\u2013\u2014]+$/, '') + ellipsis;
+    }
+
+    function historyLabel(prompt, opts) {
+        var text = collapseSpace(prompt);
+        var options = opts || {};
+        var fitted = fitToWidth(text, options.maxWidth, options.measure);
+        if (fitted !== null) { return fitted; }
         if (text.length <= HISTORY_LABEL_CHARS) { return text; }
         var cut = text.slice(0, HISTORY_LABEL_CHARS);
         var space = cut.lastIndexOf(' ');
-        // Break on a word only when that does not throw most of the label away:
-        // a prompt that is one long token (a URL, a stack trace) has no space to
-        // use and is capped instead.
         if (space >= HISTORY_LABEL_CHARS / 2) { cut = cut.slice(0, space); }
         return cut.replace(/[\s,;:.\-\u2013\u2014]+$/, '') + '\u2026';
+    }
+
+    /**
+     * The text of one `<option>`: the session's title and how many runs it holds.
+     *
+     * The count is part of the string the browser paints, so it is part of what has
+     * to fit — budgeting for the title alone clipped the " · 12" instead.
+     */
+    function historyOptionText(group, opts) {
+        var options = opts || {};
+        var count = Number(group && group.count) || 1;
+        var suffix = ' \u00b7 ' + count;
+        var title = (group && (group.title || group.label)) || '';
+        if (options.maxWidth > 0 && typeof options.measure === 'function') {
+            return historyLabel(title, {
+                maxWidth: options.maxWidth - options.measure(suffix),
+                measure: options.measure,
+            }) + suffix;
+        }
+        return historyLabel(title) + suffix;
     }
 
     /** Group run rows into selectable sessions, newest first. */
@@ -344,6 +395,7 @@
                     sessionPk: run.session_pk === undefined ? null : run.session_pk,
                     ocSid: run.opencode_session_id || '',
                     label: '',
+                    title: '',
                     count: 0,
                     updatedAt: 0,
                     newestId: 0,
@@ -360,6 +412,10 @@
                 group.updatedAt = run.created_at || group.updatedAt;
             }
             if (!group.label && run.prompt) {
+                // `title` is the whole first prompt: the picker re-fits it to the
+                // control's measured width, and a label cut to a fixed character
+                // count here could not be widened back.
+                group.title = collapseSpace(run.prompt);
                 group.label = historyLabel(run.prompt);
             }
             if (!group.ocSid && run.opencode_session_id) {
@@ -688,6 +744,8 @@
         endFromRow: endFromRow,
         groupSessions: groupSessions,
         historyLabel: historyLabel,
+        historyOptionText: historyOptionText,
+        fitToWidth: fitToWidth,
         statusView: statusView,
         mount: mount,
     };

@@ -2078,10 +2078,16 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `rowNote()` / `endFromRow()` (the honest mapping from a run row, used both when
   rebuilding history and when the stream is gone and the row is the only
   evidence), `groupSessions()` (runs → selectable sessions by `session_pk`, newest
-  first) with `historyLabel(prompt)` (the picker's title: whitespace collapsed and
-  trimmed to 44 characters on a word boundary with a real ellipsis — a native
-  `<select>` clips at its own width with no ellipsis, so an untrimmed 72-character
-  prompt read as a mid-word slice), `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
+  first; each keeps `title`, the whole first prompt, because the picker re-fits it to
+  the control's real width) with `historyLabel(prompt, {maxWidth, measure})` and
+  `fitToWidth()` (the picker's title: whitespace collapsed, then trimmed to the width
+  the browser reports for the control's own font — via `canvas.measureText` — on a word
+  boundary with a real ellipsis; 44 capital W's are not 44 i's, and without a measurer
+  it falls back to a 44-character cap. A native `<select>` clips at its own width with
+  no ellipsis, so an untrimmed prompt read as a mid-word slice),
+  `historyOptionText(group, opts)` (title plus " · N", with the suffix inside the
+  measured budget because the browser paints it in the same box),
+  `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
   by you*, `interrupted` → *outcome unknown*, `timeout` → *stopped (timeout)*,
   `failed`/`provider_error` → *failed*; never "done"), and `mount(host, opts)`
   (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
@@ -2143,9 +2149,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `viewOrchestrator` (mounts `web/js/orchestrator_chat.js`; model/agent pickers
   PATCH the machine-wide orchestrator settings — the same fields as Settings →
   Orchestrator; history is the newest control-project session reopened on entry,
-  switchable from `#orch-history`, and the header row is `flex: 0 0 auto` so it
-  wraps rather than shrinking the model, agent and history controls below their
-  content; the picker queries `/api/runs?conversations=1`, so room turns, coroutine
+  switchable from `#orch-history`, whose options are `historyOptionText()` — re-fit
+  after the view is in the document, when the control has a real width and inherited
+  font to measure against; the header row shrinks and wraps, each label inside an
+  `.orch-tool` with its control so a wrap never separates them; the picker queries
+  `/api/runs?conversations=1`, so room turns, coroutine
   fires, TUI terminals and docs sessions are filtered out in SQL and `limit` counts
   conversations),
   `viewCoroutines`, `viewCoroutineDetail`, `openCoroutineWizard`,
@@ -2570,14 +2578,18 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   asserts the chat module loads before `perun.js`, that `viewOrchestrator` mounts
   it (and keeps no `acc += ev.text` / `log.scrollTop = log.scrollHeight` of its
   own), that Stop posts to `/api/runs/{uid}/cancel`, that history comes from
-  `/api/runs`, and that `.orch-history` keeps the width and `flex: 0 0 auto` a
-  native `<select>` needs to show a session name whole; skips when `node` is
-  unavailable.
+  `/api/runs`, that `.orch-history` keeps the width and `flex: 0 0 auto` a
+  native `<select>` needs and carries no fixed `height` or `font-size` (a 34px box
+  over the shared 9px padding clipped the glyphs), that each label sits in its own
+  `.orch-tool` with its control, and that the option text is fitted to a measured
+  width; skips when `node` is unavailable.
 * `web/js/orchestrator_chat.test.js` - the `node --test` suite for the chat model:
   replayed parts are no-ops, tool output survives a later status, retargeting a
   pending turn, the honest status mapping (a stopped/interrupted run is never
-  "done"), history/grouping, and `historyLabel()` (a long first prompt becomes a
-  word-boundary title with an ellipsis; a single long token is capped).
+  "done"), history/grouping, and `historyLabel()` / `fitToWidth()` /
+  `historyOptionText()` (a measured budget trims to the pixels that fit and keeps
+  the " · N" suffix; without a measurer the same prompt is capped on a word boundary
+  with an ellipsis; a single long token is capped either way).
 * `web/js/session_pick.test.js` - the node suite for `session_pick.js`: unknown
   and TUI sessions are resumable, a headless-only session is not, the newest
   candidate wins, and origin labels are stable.

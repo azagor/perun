@@ -4,7 +4,21 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **The History picker is no longer clipped, vertically or horizontally.** The
+  field carried `height: 34px` on top of the shared `select` rule's `padding: 9px
+  12px` and `box-sizing: border-box`, leaving a 14px content box for a ~20px line:
+  the browser painted the selected name low and cut the bottom off the glyphs.
+  Height now comes from the padding and line box, so the picker matches the model
+  and agent controls exactly. The label is also *measured* rather than counted:
+  `historyLabel()` takes the control's own font through a canvas and trims to the
+  width that actually fits, with the character cap as the fallback when there is
+  nothing to measure — 44 capital W's are not 44 i's, and the " · 12" suffix is
+  budgeted for because the browser paints it inside the same box. The tools row
+  could not wrap (it was sized to max-content), which pushed *New session* off the
+  right edge at ordinary window widths; it shrinks and wraps now, each label
+  travelling with its control instead of ending a line alone.
 
 ## v0.22.2
 
