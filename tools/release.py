@@ -44,6 +44,9 @@ INTERNAL_ITEMS = [
     ".github/workflows/release.yml",
 ]
 
+#: The test command a release runs before it touches a single file.
+TEST_COMMAND = [sys.executable, "-m", "pytest", "tests/"]
+
 #: The private overlay's owner-workspace marker. The hidden control project is
 #: listed only where this file exists, so a release must never drop it. It is
 #: shipped by ``perun_internal``, gitignored in the public repo, and excluded
@@ -269,6 +272,23 @@ def sync_script() -> Path:
         + "\n".join(f"      {path}" for path in candidates))
 
 
+def docs_gate() -> None:
+    """CODEMAP traceability and manifest anchors must pass before a tag exists.
+
+    ``AGENTS.md`` asks for ``perun docs audit`` before tagging, and a tag is
+    immutable: a stale CODEMAP entry cannot be repaired afterwards without a new
+    release. Audited per project rather than with ``--all``: the control project is
+    what a release changes, and an unrelated project's stale docs must not block a
+    Perun tag.
+    """
+    for argv, label in (
+        (["docs", "audit", "perun"], "CODEMAP traceability"),
+        (["validate-docs", "perun"], "doc anchors"),
+    ):
+        print(f"[OK] Checking {label}...")
+        run([sys.executable, "-m", "perun", *argv], cwd=PUBLIC)
+
+
 def sync_to_internal() -> None:
     script = sync_script()
     print("[OK] Syncing public -> perun_internal...")
@@ -353,10 +373,15 @@ def main() -> int:
 
     if not args.skip_tests and not args.dry_run:
         print("[OK] Running test suite...")
-        run([sys.executable, "-m", "pytest", "tests/", "-q"], cwd=PUBLIC)
+        # No ``-q``: pytest.ini already sets ``addopts = "-q"``, and a second one
+        # makes it ``-qq``, which suppresses the pass/fail summary line — leaving a
+        # release log that says the suite ran without saying what it found.
+        run(TEST_COMMAND, cwd=PUBLIC)
+        docs_gate()
 
     if args.dry_run:
         print(f"[DRY-RUN] Would release v{version}: {summary}")
+        print(f"[DRY-RUN] Would run the test suite and the docs audit gate")
         print(f"[DRY-RUN] Would bump perun/__init__.py")
         print(f"[DRY-RUN] Would update docs/CHANGELOG.md and docs/TECHNICAL_DOCUMENTATION.md")
         print(f"[DRY-RUN] Would bundle perun/release_notes.json")

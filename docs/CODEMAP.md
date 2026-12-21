@@ -2252,7 +2252,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `tools/release.py` - release pipeline: validates both repos, **refuses to run
   without the private `.perun/owner-workspace` marker and re-verifies it after
   the reverse sync** (it keeps the hidden control project listed on the owner's
-  dashboard), bumps every
+  dashboard), runs the test suite and the docs gate (`docs audit perun` +
+  `validate-docs perun`) before it touches a file — a tag is immutable, so
+  traceability drift cannot be repaired afterwards — bumps every
   shipped version source (`perun/__init__.py`, `pyproject.toml`,
   `installer/PerunSetup.iss`, CODEMAP `__version__`), promotes `## Unreleased`
   entries into the new `## vX.Y.Z` section, updates the technical-doc

@@ -33,6 +33,13 @@ All notable changes are recorded here. Single source of truth for release notes.
   Windows scripts keep their CRLF overrides, and `perun_internal` gained the same
   attributes (its CRLF working tree made the overlay sync report identical files as
   "updated", which hid two real drifts in `.perun/`).
+* **A release refuses to tag over docs drift.** `tools/release.py` now runs
+  `perun docs audit perun` and `perun validate-docs perun` alongside the test suite,
+  before it touches a file, as `AGENTS.md` asks — a tag is immutable, so a stale
+  CODEMAP entry cannot be fixed afterwards. The suite is also invoked without a
+  second `-q`: `pytest.ini` already sets `addopts = "-q"`, and the extra one made it
+  `-qq`, which suppressed the pass/fail summary and left the v0.22.0 release log
+  reporting that tests ran but not what they found.
 
 ## v0.22.0
 

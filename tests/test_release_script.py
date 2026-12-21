@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import sys
 
 import pytest
 
@@ -129,6 +130,42 @@ _No unreleased changes yet._
     path = _write_changelog(tmp_path, original)
     release.changelog_unreleased_to_version("0.9.0")
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_docs_gate_checks_traceability_and_anchors(tmp_path, monkeypatch):
+    """A tag is immutable, so CODEMAP drift must fail the release first."""
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    calls = []
+    monkeypatch.setattr(release, "run", lambda cmd, cwd=None, check=True: calls.append(cmd))
+
+    release.docs_gate()
+
+    assert [c[3:] for c in calls] == [["docs", "audit", "perun"],
+                                      ["validate-docs", "perun"]]
+    assert all(c[:3] == [sys.executable, "-m", "perun"] for c in calls)
+
+
+def test_docs_gate_aborts_the_release_when_an_issue_is_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+
+    def failing(cmd, cwd=None, check=True):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(release, "run", failing)
+
+    with pytest.raises(SystemExit):
+        release.docs_gate()
+
+
+def test_the_release_does_not_silence_the_test_summary():
+    """pytest.ini already sets ``-q``; a second one is ``-qq`` and hides the counts.
+
+    v0.22.0's release log said "Running test suite..." and then nothing, which is
+    exactly the report a release should not produce.
+    """
+    assert "-q" not in release.TEST_COMMAND
+    assert "--quiet" not in release.TEST_COMMAND
+    assert "tests/" in release.TEST_COMMAND
 
 
 def test_sync_script_prefers_the_private_repo_and_falls_back_to_the_workspace(
