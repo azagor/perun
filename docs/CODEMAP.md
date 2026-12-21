@@ -172,7 +172,7 @@ one-shot) and `telegram_jobs` (the durable update
 queue: dedupe key, state, attempts, backoff), `runs.standalone` / `runs.pid` (an external TUI terminal: never killed on
 shutdown, kept while its pid lives, swept when it is gone; the age window is only
 a fallback — "lives" is `pid_alive()`, which on Windows asks the process object
-whether it is signalled rather than trusting `OpenProcess`, because a terminated
+whether it is signalled rather than trusting a successful handle open, because a terminated
 process keeps its kernel object alive while a handle to it remains open and would
 otherwise report a closed terminal as running forever) and
 `run_leases` (run ownership with
@@ -2421,8 +2421,8 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   targets the shell that owns the terminal rather than the agent inside it — live
   and after a restart.
 * `test_pid_liveness.py` - `registry.pid_alive()` against a process that has exited
-  while its handle is still open (the state a closed TUI terminal leaves, where
-  `OpenProcess` still succeeds), a running child, and pids that never existed — the
+  while its handle is still open (the state a closed TUI terminal leaves, where opening
+  the handle still succeeds), a running child, and pids that never existed - the
   case that kept a phantom "WORKING" project on the dashboard.
 * `test_agents.py` - OpenCode agent discovery (`perun/agents.py`).
 * `test_agent_catalog.py` - roster custody: index lookup,
