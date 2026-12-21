@@ -1885,9 +1885,13 @@ class Orchestrator:
                 f"Run {run_uid} {status}", {"status": status, "exit_code": exit_code})
 
         self._publish_run_event(run or {}, status)
+        # The row is the authority on *why*: ``update_run`` refuses to clear an error,
+        # so a finalizer that read the row before ``cancel()`` wrote its reason still
+        # emits the honest one instead of an empty string.
         self._emit_end(run_uid, {"type": "end", "run": run_uid, "status": status,
                                  "exit_code": exit_code, "reply": reply,
-                                 "error": "" if not fatal else error[:1000]})
+                                 "error": "" if not fatal else
+                                          str((run or {}).get("error") or error)[:1000]})
         done = self._done.get(run_uid)
         if done:
             done.set()

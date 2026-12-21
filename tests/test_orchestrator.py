@@ -186,6 +186,35 @@ def test_a_late_finalize_never_overwrites_a_cancel(monkeypatch):
     assert registry.get_run("fin_race")["status"] == "cancelled"
 
 
+def test_a_late_finalize_cannot_erase_the_cancel_reason(monkeypatch):
+    """The reason survives an observer that read the row before `cancel()` wrote it.
+
+    `SessionRunner._observe` sees the cancellation and finalizes with whatever
+    `_cancel_reason()` could read at that instant — often nothing, because it read the
+    row first. That empty write used to erase *the session could not be interrupted;
+    it may still be running*, so a reload claimed a clean stop for a turn that might
+    have kept working. The status was already protected here; the reason was not.
+    """
+    from perun import registry
+
+    project = registry.add_project("fin-reason", r"C:\fin-reason")
+    registry.create_run("fin_reason", project["id"], "hi")
+    reason = ("cancelled by user (the session could not be interrupted;"
+              " it may still be running)")
+    registry.update_run("fin_reason", status="cancelled",
+                        ended_at=registry.now_iso(), error=reason)
+
+    ended = []
+    o = orch.Orchestrator()
+    monkeypatch.setattr(o, "_worker", lambda *a, **k: None)
+    monkeypatch.setattr(o, "_emit_end", lambda uid, ev: ended.append(ev))
+    o._finalize("fin_reason", "cancelled", None, "", cancelled=True, reply="")
+
+    assert registry.get_run("fin_reason")["error"] == reason
+    # The live frame has to agree with the durable row, or the two routes disagree.
+    assert "may still be running" in ended[-1]["error"]
+
+
 def test_orchestrator_global_agent_not_forced_on_projects(monkeypatch):
     from perun import orchestrator, registry, config
 

@@ -291,6 +291,28 @@ def test_run_lifecycle():
     assert len(registry.list_runs()) == 1
 
 
+def test_an_empty_error_never_clears_what_was_recorded():
+    """Two writers race to finalize one run; the one with nothing to say is silent.
+
+    ``cancel()`` records the reason and whether the turn was actually interrupted;
+    the observer that notices the cancellation writes whatever it managed to read,
+    which can be nothing. Letting that empty write through erased the reason from the
+    row — the dashboard's live view was honest and a reload was not.
+    """
+    p = registry.add_project("P", r"C:\p")
+    registry.create_run("errempty", p["id"], "hi")
+
+    registry.update_run("errempty", status="cancelled", error="cancelled by user (x)")
+    registry.update_run("errempty", error="")
+    assert registry.get_run("errempty")["error"] == "cancelled by user (x)"
+
+    # The same through the column being absent, and a real reason still lands.
+    registry.update_run("errempty", error=None)
+    assert registry.get_run("errempty")["error"] == "cancelled by user (x)"
+    registry.update_run("errempty", error="a later, better reason")
+    assert registry.get_run("errempty")["error"] == "a later, better reason"
+
+
 def test_conversations_only_drops_the_runs_that_are_not_a_chat():
     """A project's run table is not a chat log, and the picker needs it to be.
 

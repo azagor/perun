@@ -1355,12 +1355,25 @@ def create_run(run_uid: str, project_id: int, prompt: str, *,
 
 
 def update_run(run_uid: str, **fields: Any) -> None:
+    """Update one run row; an empty ``error`` never clears what is recorded.
+
+    Two writers can finalize the same run: ``Orchestrator.cancel()`` records why it
+    stopped and whether the turn was actually interrupted, and an observer that
+    notices the cancellation finalizes with whatever ``_cancel_reason()`` could read
+    at that instant — often nothing, because it read the row before ``cancel()`` wrote
+    it. The write that lands empty used to erase the reason, so a durable row said
+    *stopped by you* about a session that may still have been running; the live
+    dashboard was honest and a reload was not. A run row is single-shot, so no caller
+    legitimately needs to empty the column, and dropping the write is what makes the
+    race harmless instead of narrowing it.
+    """
     allowed = {"session_pk", "opencode_session_id", "status", "exit_code",
                "started_at", "ended_at", "output", "error",
                "admitted_at", "reply_sent_at", "lease_epoch", "pid",
                "coroutine_outcome", "coroutine_accounted_at",
                "terminal_id", "terminal_owner"}
-    sets = {k: v for k, v in fields.items() if k in allowed}
+    sets = {k: v for k, v in fields.items()
+            if k in allowed and not (k == "error" and not str(v or "").strip())}
     if not sets:
         return
     cols = ", ".join(f"{k}=?" for k in sets)

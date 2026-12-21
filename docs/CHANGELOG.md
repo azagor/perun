@@ -6,6 +6,16 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **A stopped run keeps the reason it was stopped, even when the observer finalizes
+  first.** `cancel()` records *the session could not be interrupted; it may still be
+  running* when the service refuses the interrupt. The observer that notices the
+  cancellation finalizes with `_cancel_reason()`, which re-reads the row — and it can
+  read before `cancel()` writes. That empty write erased the reason, so the live
+  dashboard was honest and a reload claimed a clean *stopped by you* for a turn that
+  may have kept working. `registry.update_run()` now drops an empty `error` instead of
+  writing it (a run row is single-shot, so nothing needs to clear the column), the
+  end frame emits the reason the row holds, and the race stops mattering instead of
+  being narrowed. Found by the release gate, which failed on this in the v0.22.2 run.
 * **The orchestrator's History lists conversations, not the project's whole run
   log.** The picker is a query over `GET /api/runs` for the control project, and
   that table holds every run of that project: the PerunChat bridge starts one per

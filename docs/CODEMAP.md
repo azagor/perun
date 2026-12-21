@@ -212,7 +212,9 @@ Registry CRUD (projects, sessions, runs, tasks, activity, bridge links) and the
   whether its first linked run was a TUI/standalone run; absent means no run
   evidence), `delete_session()`.
 * Runs: `create_run()`, `update_run()` (including `terminal_id` /
-  `terminal_owner` for a VS Code-hosted TUI), `get_run()`, `list_runs()`,
+  `terminal_owner` for a VS Code-hosted TUI; an empty `error` is dropped instead of
+  written, because `cancel()` and a finalizing observer race to describe the same
+  stop and the observer often has nothing to say), `get_run()`, `list_runs()`,
   `list_active_runs()` (queued/running runs joined with their project — the data
   behind the dashboard storm layer). `list_runs(conversations_only=True,
   foreign_agents=…)` keeps only the runs an operator started by talking to the
@@ -1004,8 +1006,10 @@ through the event stream.
   `tool`, and `session.execution.succeeded/failed/interrupted` (or `session.idle`)
   to the run's status; checks the lease, cancellation and `run_timeout` each
   second; interrupts the session on cancel/timeout. `_cancel_reason()` returns the
-  reason `cancel()` recorded (when the interrupt call failed) instead of `""`, so
-  `_finalize()` cannot erase it.
+  reason `cancel()` recorded (when the interrupt call failed) instead of `""`. That
+  read races `cancel()`'s own write — the observer can look before the reason lands —
+  so the durable guarantee is in `registry.update_run()`: an empty `error` is dropped
+  rather than written, and `_finalize()` emits the reason the row ended up holding.
 * **The event shapes here are not the CLI runner's**, and the dashboard renders
   both: a text *delta* carries `assistantMessageID`, a per-message counter `n` and
   no part id (the chat applies each `n` once, so a replayed history is not
