@@ -325,8 +325,13 @@ owner.
 `managed_agent.py` is the shared policy for every agent file Perun installs:
 `agent_path(agent_id)` (`OPENCODE_CONFIG` -> `XDG`/`~`), `ensure(id, template,
 version)` (write-once with a recorded sha256; refresh only while untouched; never
-raises), `reset()`, `status()`, `available()`. One JSON state file under
-`PERUN_HOME`, keyed by agent id, so one corrupt entry cannot break the others.
+raises), `reset()`, `status(id, version, template)`, `available()`. One JSON state
+file under `PERUN_HOME`, keyed by agent id, so one corrupt entry cannot break the
+others. A file with **no recorded digest** is adopted when it is byte-identical to the
+shipped template (`is_customized(id, template)` then reports it unedited and `ensure`
+records the hash): builds before hash tracking wrote the file, and treating that as a
+hand edit both mislabelled a pristine install and froze it against every later fix.
+Anything that differs from the template is still the user's and is never overwritten.
 
 `docs_agent.py` installs `perun-docs`, the identity of the post-execution docs
 session: read anything, write only `docs/**`, `AGENTS.md`, `perun.md` (blanket deny

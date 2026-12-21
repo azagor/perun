@@ -6,6 +6,15 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **An unedited managed agent is no longer reported as hand-written, and can be
+  updated again.** `managed_agent.is_customized()` treated a file with no recorded
+  sha256 as the user's whatever its content — so `perun-docs` on this machine, which is
+  byte-identical to the shipped template, was shown as *customized* and `ensure()`
+  refused to touch it forever, freezing it against every later template fix. A file
+  that equals the shipped template is Perun's own output: `is_customized(id,
+  template)` now says so and `ensure()` records its hash (an adoption, not an
+  overwrite). A file that differs in any byte is still the user's and is still never
+  overwritten — that rule is what the change has to preserve, and its test does.
 * **Telegram's `/stop` says when the turn may still be running, and `/resume` offers
   conversations rather than room replies.** Both inherit the same two defects the
   dashboard had. `/stop` always answered *Cancelling…*, even when `cancel()` had

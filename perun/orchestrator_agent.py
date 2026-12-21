@@ -84,7 +84,7 @@ def agent_path() -> Path:
 
 def is_customized() -> bool:
     """True when the file on disk is not the template Perun last wrote."""
-    return managed_agent.is_customized(ORCHESTRATOR_AGENT_ID)
+    return managed_agent.is_customized(ORCHESTRATOR_AGENT_ID, ORCHESTRATOR_AGENT_MD)
 
 
 def ensure(*, force: bool = False) -> str:
@@ -108,7 +108,8 @@ def reset() -> Dict[str, Any]:
 
 def status() -> Dict[str, Any]:
     """What the dashboard shows next to the orchestrator agent setting."""
-    return managed_agent.status(ORCHESTRATOR_AGENT_ID, AGENT_TEMPLATE_VERSION)
+    return managed_agent.status(ORCHESTRATOR_AGENT_ID, AGENT_TEMPLATE_VERSION,
+                                 ORCHESTRATOR_AGENT_MD)
 
 
 def available(agent_id: Optional[str] = None) -> bool:

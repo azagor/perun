@@ -102,8 +102,16 @@ def recorded_version(entry: Dict[str, Any]) -> int:
         return 0
 
 
-def is_customized(agent_id: str) -> bool:
-    """True when the file on disk is not the template Perun last wrote."""
+def is_customized(agent_id: str, template: str = "") -> bool:
+    """True when the file on disk is not the template Perun last wrote.
+
+    A file with **no recorded digest** used to count as the user's whatever its
+    content, which labelled a pristine install *customized* and stopped ``ensure()``
+    from ever refreshing it. On this machine that was the docs agent: byte-identical to
+    the shipped template, reported as hand-edited, permanently frozen. When the caller
+    passes the shipped *template*, a file equal to it is Perun's own output — nothing
+    was edited — so say so.
+    """
     target = agent_path(agent_id)
     if not target.is_file():
         return False
@@ -113,8 +121,9 @@ def is_customized(agent_id: str) -> bool:
     except OSError:  # pragma: no cover - unreadable file
         return False
     if not recorded:
-        # A file Perun did not write: treat it as the user's.
-        return True
+        # A file Perun recorded nothing for: the user's, unless it is exactly what
+        # Perun would have written.
+        return not (template and current == _digest(template))
     return current != recorded
 
 
@@ -137,6 +146,14 @@ def ensure(agent_id: str, template: str, version: int, *,
         except OSError:  # pragma: no cover - unreadable file
             return "failed"
         if exists and not force:
+            if not recorded and current == wanted:
+                # Byte-identical to the shipped template but never recorded (an
+                # install from a build that predates hash tracking). Nothing here is
+                # the user's, so record it as Perun's own — otherwise it can never be
+                # refreshed, and `is_customized` calls a pristine file hand-edited.
+                state[agent_id] = {"version": version, "sha256": wanted}
+                _write_state(state)
+                return "unchanged"
             if current != wanted and not recorded:
                 LOG.info("agent %s exists and was not written by Perun; leaving it",
                          agent_id)
@@ -168,14 +185,14 @@ def reset(agent_id: str, template: str, version: int) -> Dict[str, Any]:
             "path": str(agent_path(agent_id))}
 
 
-def status(agent_id: str, version: int) -> Dict[str, Any]:
+def status(agent_id: str, version: int, template: str = "") -> Dict[str, Any]:
     target = agent_path(agent_id)
     entry = _entry(_read_state(), agent_id)
     return {
         "agent_id": agent_id,
         "path": str(target),
         "installed": target.is_file(),
-        "customized": is_customized(agent_id),
+        "customized": is_customized(agent_id, template),
         "template_version": version,
         "installed_version": recorded_version(entry),
     }

@@ -99,11 +99,11 @@ def reset() -> Dict[str, Any]:
 
 
 def status() -> Dict[str, Any]:
-    return managed_agent.status(DOCS_AGENT_ID, AGENT_TEMPLATE_VERSION)
+    return managed_agent.status(DOCS_AGENT_ID, AGENT_TEMPLATE_VERSION, DOCS_AGENT_MD)
 
 
 def is_customized() -> bool:
-    return managed_agent.is_customized(DOCS_AGENT_ID)
+    return managed_agent.is_customized(DOCS_AGENT_ID, DOCS_AGENT_MD)
 
 
 def available(agent_id: Optional[str] = None) -> bool:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from perun import config, control, orchestrator, orchestrator_agent
+from perun import config, control, managed_agent, orchestrator, orchestrator_agent
 
 
 @pytest.fixture()
@@ -50,6 +50,41 @@ def test_a_foreign_file_is_treated_as_the_users(agent_home):
 
     assert orchestrator_agent.ensure() == "customized"
     assert "hand written" in agent_home.read_text(encoding="utf-8")
+
+
+def test_a_pristine_file_with_no_recorded_digest_is_not_customized(agent_home):
+    """A file equal to the shipped template is Perun's own output, not an edit.
+
+    Older builds wrote the agent without recording its sha256. Reporting such a file
+    as ``customized`` claimed the user had edited something they had not — the docs
+    agent on this machine was byte-identical to its template and still labelled
+    hand-written — and it froze the file against every later template fix.
+    """
+    agent_home.parent.mkdir(parents=True, exist_ok=True)
+    agent_home.write_text(orchestrator_agent.ORCHESTRATOR_AGENT_MD, encoding="utf-8")
+
+    assert orchestrator_agent.status()["customized"] is False
+    # Adopted, so the next template bump can reach it.
+    assert orchestrator_agent.ensure() == "unchanged"
+    assert managed_agent.status(
+        orchestrator_agent.ORCHESTRATOR_AGENT_ID,
+        orchestrator_agent.AGENT_TEMPLATE_VERSION,
+        orchestrator_agent.ORCHESTRATOR_AGENT_MD)["installed_version"] == \
+        orchestrator_agent.AGENT_TEMPLATE_VERSION
+
+
+def test_a_pristine_file_is_refreshed_after_adoption(agent_home, monkeypatch):
+    agent_home.parent.mkdir(parents=True, exist_ok=True)
+    agent_home.write_text(orchestrator_agent.ORCHESTRATOR_AGENT_MD, encoding="utf-8")
+    assert orchestrator_agent.ensure() == "unchanged"
+
+    monkeypatch.setattr(orchestrator_agent, "ORCHESTRATOR_AGENT_MD",
+                        orchestrator_agent.ORCHESTRATOR_AGENT_MD + "\n- newer rule\n")
+    monkeypatch.setattr(orchestrator_agent, "AGENT_TEMPLATE_VERSION",
+                        orchestrator_agent.AGENT_TEMPLATE_VERSION + 1)
+
+    assert orchestrator_agent.ensure() == "updated"
+    assert "newer rule" in agent_home.read_text(encoding="utf-8")
 
 
 def test_a_new_template_version_refreshes_an_untouched_file(agent_home, monkeypatch):
