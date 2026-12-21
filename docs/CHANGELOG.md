@@ -4,7 +4,19 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **The History field shows a whole session name instead of a mid-word slice.**
+  `#orch-history` is a native `<select>`, which clips at its own width and adds no
+  ellipsis, and the tools row shares one line with the title block — so
+  `justify-content: space-between` made the row win width by shrinking its own
+  controls. The selected conversation read as *You are Perun an AI agent chatting
+  in a PerunCh*, and the model id and agent name beside it were cut the same way.
+  The row's children are now `flex: 0 0 auto`, so the row wraps (`.wrap` was
+  already on it) instead of squeezing: the history field is 380px, the model and
+  agent pickers are 270px/250px. The title itself is built by
+  `historyLabel(prompt)` — whitespace collapsed, trimmed to 44 characters on a
+  word boundary with a real `…` — because the label has to fit to be read whole.
 
 ## v0.22.1
 

@@ -132,5 +132,23 @@ def test_finalizing_from_a_run_row_keeps_the_cancel_reason():
 def test_the_module_exports_its_pure_surface():
     src = (JS_DIR / "orchestrator_chat.js").read_text(encoding="utf-8")
     for name in ("emptyThread", "applyEvent", "fromRuns", "groupSessions",
-                 "statusView", "retarget", "mount"):
+                 "historyLabel", "statusView", "retarget", "mount"):
         assert f"{name}: {name}" in src or f"{name}: function" in src, name
+
+
+def test_the_history_field_is_wide_enough_to_read_a_session_name():
+    """A native `<select>` clips its text, so the width has to come from the CSS.
+
+    The tools row shares one line with the title block and used to shrink its own
+    controls below their content, which is why the selected session name — and
+    the model and agent values beside it — were cut inside their boxes with no
+    ellipsis and no indication that anything was missing.
+    """
+    css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.orch-history \{([^}]*)\}", css)
+    assert rule, "the .orch-history rule is gone"
+    body = rule.group(1)
+    assert "flex: 0 0 auto" in body, body
+    assert re.search(r"width: \d{3}px", body), body
+    # The row has to wrap instead of squeezing its children.
+    assert ".orch-head-tools > * { flex: 0 0 auto; }" in css

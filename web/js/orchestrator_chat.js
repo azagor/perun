@@ -305,6 +305,31 @@
         return thread;
     }
 
+    /**
+     * How much of a first prompt a history entry shows.
+     *
+     * A native `<select>` clips at its own width with no ellipsis, so a longer
+     * label is not "shortened", it is sliced mid-word: the chat's History field
+     * read "You are Perun an AI agent chatting in a PerunCh" with no hint that
+     * anything was missing. The label is therefore trimmed here — on a word
+     * boundary, with an ellipsis — so the closed control and the open list show
+     * the same, complete string.
+     */
+    var HISTORY_LABEL_CHARS = 44;
+
+    function historyLabel(prompt) {
+        var text = String(prompt === null || prompt === undefined ? '' : prompt)
+            .replace(/\s+/g, ' ').trim();
+        if (text.length <= HISTORY_LABEL_CHARS) { return text; }
+        var cut = text.slice(0, HISTORY_LABEL_CHARS);
+        var space = cut.lastIndexOf(' ');
+        // Break on a word only when that does not throw most of the label away:
+        // a prompt that is one long token (a URL, a stack trace) has no space to
+        // use and is capped instead.
+        if (space >= HISTORY_LABEL_CHARS / 2) { cut = cut.slice(0, space); }
+        return cut.replace(/[\s,;:.\-\u2013\u2014]+$/, '') + '\u2026';
+    }
+
     /** Group run rows into selectable sessions, newest first. */
     function groupSessions(runs) {
         var groups = {};
@@ -335,7 +360,7 @@
                 group.updatedAt = run.created_at || group.updatedAt;
             }
             if (!group.label && run.prompt) {
-                group.label = String(run.prompt).replace(/\s+/g, ' ').slice(0, 72);
+                group.label = historyLabel(run.prompt);
             }
             if (!group.ocSid && run.opencode_session_id) {
                 group.ocSid = run.opencode_session_id;
@@ -662,6 +687,7 @@
         rowNote: rowNote,
         endFromRow: endFromRow,
         groupSessions: groupSessions,
+        historyLabel: historyLabel,
         statusView: statusView,
         mount: mount,
     };

@@ -496,7 +496,16 @@ select { cursor: pointer; }
 .task-queue .drop-marker { width: 2px; background: var(--gold); border-radius: 2px; margin: 0 2px; }
 
 /* ---------- orchestrator chat ---------- */
-.orch-head-tools { align-items: center; }
+/* The tools row shares one line with the title block, and
+   `justify-content: space-between` let it win width by shrinking its own
+   controls: the model id, the agent name and the conversation title were all
+   cut inside their boxes. `flex: 0 0 auto` on the row's children makes the row
+   wrap (`.wrap` is already on it) instead of squeezing, and the two explicit
+   widths are what the longest real values need. */
+.orch-head-tools { align-items: center; flex: 0 0 auto; }
+.orch-head-tools > * { flex: 0 0 auto; }
+.orch-head-tools > #orch-model-host { width: 270px; }
+.orch-head-tools > #orch-agent-host { width: 250px; }
 .chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: calc(100vh - var(--topbar-h) - 200px); min-height: 340px; }
 .chat-log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .chat-msg { display: flex; flex-direction: column; gap: 5px; max-width: 88%; }
@@ -755,7 +764,10 @@ body[data-storm="storm"] .topbar::after { opacity: .9; animation: bar-sweep 2.2s
 .orch-part { min-width: 0; }
 .orch-body .orch-text { background: var(--bg-inset); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; }
 .orch-empty { margin: 4px 2px; }
-.orch-history { max-width: 260px; height: 34px; }
+/* Wide enough for a 44-character label plus " · 12", so the selected session
+   name is never clipped; the label itself is trimmed in `historyLabel()`
+   because a native <select> cannot ellipsize. */
+.orch-history { flex: 0 0 auto; width: 380px; max-width: 100%; font-size: .82rem; height: 34px; }
 .orch-chip { margin-left: 8px; font-size: .64rem; letter-spacing: .8px; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-muted); }
 .orch-chip[data-tone="live"] { color: var(--gold-light); border-color: var(--gold-dark); }
 .orch-chip[data-tone="ok"] { color: var(--green); border-color: rgba(78, 201, 160, .4); }

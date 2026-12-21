@@ -2067,7 +2067,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `rowNote()` / `endFromRow()` (the honest mapping from a run row, used both when
   rebuilding history and when the stream is gone and the row is the only
   evidence), `groupSessions()` (runs → selectable sessions by `session_pk`, newest
-  first), `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
+  first) with `historyLabel(prompt)` (the picker's title: whitespace collapsed and
+  trimmed to 44 characters on a word boundary with a real ellipsis — a native
+  `<select>` clips at its own width with no ellipsis, so an untrimmed 72-character
+  prompt read as a mid-word slice), `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
   by you*, `interrupted` → *outcome unknown*, `timeout` → *stopped (timeout)*,
   `failed`/`provider_error` → *failed*; never "done"), and `mount(host, opts)`
   (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
@@ -2129,7 +2132,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `viewOrchestrator` (mounts `web/js/orchestrator_chat.js`; model/agent pickers
   PATCH the machine-wide orchestrator settings — the same fields as Settings →
   Orchestrator; history is the newest control-project session reopened on entry,
-  switchable from `#orch-history`),
+  switchable from `#orch-history`, and the header row is `flex: 0 0 auto` so it
+  wraps rather than shrinking the model, agent and history controls below their
+  content),
   `viewCoroutines`, `viewCoroutineDetail`, `openCoroutineWizard`,
   `openCoroutineQuickCreate`, `coroutineCard`, `coroutineCurrentCycle`,
   `viewProjects`, `projectWizard`, `browseFolder`, `viewProject`,
@@ -2545,12 +2550,15 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `test_js_orchestrator_chat.py` - runs `node --test web/js/orchestrator_chat.test.js`,
   asserts the chat module loads before `perun.js`, that `viewOrchestrator` mounts
   it (and keeps no `acc += ev.text` / `log.scrollTop = log.scrollHeight` of its
-  own), that Stop posts to `/api/runs/{uid}/cancel`, and that history comes from
-  `/api/runs`; skips when `node` is unavailable.
+  own), that Stop posts to `/api/runs/{uid}/cancel`, that history comes from
+  `/api/runs`, and that `.orch-history` keeps the width and `flex: 0 0 auto` a
+  native `<select>` needs to show a session name whole; skips when `node` is
+  unavailable.
 * `web/js/orchestrator_chat.test.js` - the `node --test` suite for the chat model:
   replayed parts are no-ops, tool output survives a later status, retargeting a
   pending turn, the honest status mapping (a stopped/interrupted run is never
-  "done"), and history/grouping.
+  "done"), history/grouping, and `historyLabel()` (a long first prompt becomes a
+  word-boundary title with an ellipsis; a single long token is capped).
 * `web/js/session_pick.test.js` - the node suite for `session_pick.js`: unknown
   and TUI sessions are resumable, a headless-only session is not, the newest
   candidate wins, and origin labels are stable.

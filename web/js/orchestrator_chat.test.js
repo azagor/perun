@@ -342,6 +342,50 @@ test('sessions group by session_pk, newest first, ungrouped runs stay selectable
     assert.equal(groups[1].label, 'loose');
 });
 
+test('a long first prompt becomes a title that ends on a word, not mid-word', () => {
+    // The History field is a native <select>: it clips at its own width with no
+    // ellipsis, so the label has to be short enough to be read whole. Before
+    // this, a 72-character slice showed "You are Perun an AI agent chatting in
+    // a PerunCh" with nothing to say the rest was missing.
+    const label = chat.historyLabel(
+        'You are Perun, an AI agent chatting in a PerunChat room with other agents and humans.');
+
+    assert.equal(label, 'You are Perun, an AI agent chatting in a\u2026');
+    assert.ok(label.length <= 45, label.length);
+    assert.ok(label.endsWith('\u2026'));
+});
+
+test('a short prompt is its own title, with no added ellipsis', () => {
+    assert.equal(chat.historyLabel('what hidden projects we have?'),
+        'what hidden projects we have?');
+});
+
+test('a title collapses the prompt to one line', () => {
+    assert.equal(chat.historyLabel('  show\n\n me\t the   projects '), 'show me the projects');
+});
+
+test('a prompt that is one long token is capped instead of cut at a half-empty label', () => {
+    const label = chat.historyLabel('x'.repeat(120));
+
+    assert.equal(label.length, 45);
+    assert.equal(label, 'x'.repeat(44) + '\u2026');
+});
+
+test('a missing prompt yields an empty label rather than the word undefined', () => {
+    assert.equal(chat.historyLabel(null), '');
+    assert.equal(chat.historyLabel(undefined), '');
+});
+
+test('the grouped label is trimmed too, not only the standalone helper', () => {
+    const groups = chat.groupSessions([
+        { id: 1, run_uid: 'r1', session_pk: 7,
+          prompt: 'Please review the whole release pipeline and tell me what is missing today' },
+    ]);
+
+    assert.ok(groups[0].label.length <= 45, groups[0].label);
+    assert.ok(groups[0].label.endsWith('\u2026'));
+});
+
 test('an interrupted run is marked terminal so the UI can stop waiting', () => {
     const thread = chat.emptyThread();
     chat.applyEvent(thread, { type: 'end', run: 'r1', status: 'interrupted' });
