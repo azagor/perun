@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,6 +10,32 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _bash_candidates() -> list[str]:
+    """Bash executables that can see the Windows tree, Git Bash first.
+
+    ``shutil.which("bash")`` is not enough on Windows: with the WSL optional
+    component installed it resolves to ``C:\\Windows\\System32\\bash.exe``. That
+    binary launches a real bash, so a ``bash --version`` probe looks healthy, but
+    its filesystem is the Linux VM's, where this checkout does not exist -- the
+    parse then fails with exit 127 and "C:/.../setup.sh: No such file or
+    directory". Git Bash ships its own binary and understands drive-letter paths,
+    so try it before whatever PATH offers.
+    """
+    found: list[str] = []
+    for base in (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles"),
+                 os.environ.get("ProgramFiles(x86)")):
+        if not base:
+            continue
+        for rel in (("Git", "bin", "bash.exe"), ("Git", "usr", "bin", "bash.exe")):
+            candidate = Path(base).joinpath(*rel)
+            if candidate.is_file() and str(candidate) not in found:
+                found.append(str(candidate))
+    on_path = shutil.which("bash")
+    if on_path and on_path not in found:
+        found.append(on_path)
+    return found
 
 
 def test_setup_ps1_exists_and_parses():
@@ -46,23 +73,36 @@ def test_setup_sh_exists_and_parses():
     assert "--install-dir" in content
     assert "azagor/perun" in content
 
-    bash = shutil.which("bash")
-    if not bash:
+    candidates = _bash_candidates()
+    if not candidates:
         pytest.skip("bash not available")
 
-    # Some Windows machines have a WSL stub that cannot launch bash.
-    probe = subprocess.run([bash, "--version"], capture_output=True, text=True, timeout=10, check=False)
-    if probe.returncode != 0 or "bash" not in (probe.stdout + probe.stderr).lower():
-        pytest.skip("usable bash not available")
+    # A POSIX path: Git Bash maps a drive letter, and it survives being handed to
+    # bash as argv (a Windows backslash path is read as an escape sequence by some
+    # of these binaries).
+    script = path.as_posix()
+    blind: list[str] = []
+    errors: list[str] = []
+    for bash in candidates:
+        probe = subprocess.run([bash, "--version"], capture_output=True, text=True,
+                               timeout=10, check=False)
+        if probe.returncode != 0 or "bash" not in (probe.stdout + probe.stderr).lower():
+            blind.append(f"{bash}: does not launch a usable bash")
+            continue
+        res = subprocess.run([bash, "-n", script], capture_output=True, text=True,
+                             timeout=30, check=False)
+        if res.returncode == 0:
+            return
+        detail = (res.stdout + res.stderr).strip()
+        if res.returncode == 127 and "No such file" in detail:
+            # WSL's bash: real, but its root is not this drive.
+            blind.append(f"{bash}: cannot see {script} ({detail})")
+        else:
+            errors.append(f"{bash}: {detail}")
 
-    res = subprocess.run(
-        [bash, "-n", str(path)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert res.returncode == 0, res.stdout + res.stderr
+    if errors:
+        pytest.fail("setup.sh does not parse:\n" + "\n".join(errors))
+    pytest.skip("no bash here can see the Windows tree: " + "; ".join(blind))
 
 
 # --------------------------------------------------------------------------- #
