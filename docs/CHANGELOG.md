@@ -6,6 +6,15 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The orchestrator's Model and Agent pickers open again.** The header row groups
+  each label with its control, and that wrapper was named `orch-tool` — the class of
+  the chat's tool-call card, whose rule carries `overflow: hidden`. The drop-down
+  panels are absolutely positioned children, so they opened inside a one-line box and
+  were clipped away: both pickers looked unresponsive (typing in the field worked,
+  nothing appeared below it) while the native History `<select>` beside them kept
+  working, which is what made it look like a JavaScript failure rather than a layout
+  one. The wrapper is now `.orch-field`, and a test pins that the header never reuses
+  a card class.
 * **An unedited managed agent is no longer reported as hand-written, and can be
   updated again.** `managed_agent.is_customized()` treated a file with no recorded
   sha256 as the user's whatever its content — so `perun-docs` on this machine, which is

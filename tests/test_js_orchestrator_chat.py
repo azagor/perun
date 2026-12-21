@@ -160,7 +160,29 @@ def test_the_history_field_is_wide_enough_to_read_a_session_name():
     # The row has to wrap instead of squeezing its children.
     assert ".orch-head-tools > * { flex: 0 0 auto; }" in css
     # ... and each label has to stay on its control's line.
-    assert re.search(r"\.orch-tool \{[^}]*display: inline-flex", css), css[-2000:]
+    assert re.search(r"\.orch-field \{[^}]*display: inline-flex", css), css[-2000:]
+
+
+def test_the_header_wrappers_do_not_reuse_a_card_class():
+    """`orch-tool` is the chat's tool-call card, and its rule hides overflow.
+
+    The header grouped each label with its picker, and naming that wrapper
+    `orch-tool` gave it the card's `overflow: hidden` as well: the model and agent
+    drop-downs are absolutely positioned children, so they opened *inside* a
+    one-line box and were clipped away — both pickers looked unresponsive while the
+    native History `<select>` beside them kept working. Assert the two never share a
+    selector again, and that the card rule stays the one that clips.
+    """
+    css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    js = (REPO_ROOT / "web" / "js" / "perun.js").read_text(encoding="utf-8")
+    card = re.search(r"\.orch-tool \{([^}]*)\}", css)
+    assert card, "the .orch-tool card rule is gone"
+    assert "overflow: hidden" in card.group(1), card.group(1)
+    # The header markup must not use that class.
+    head = js[js.index("orch-head-tools"):]
+    head = head[:head.index("const msModel")]
+    assert "orch-tool" not in head, head
+    assert head.count('class="orch-field"') == 3, head
 
 
 def test_the_history_field_is_tall_enough_for_its_own_text():

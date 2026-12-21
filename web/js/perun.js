@@ -4311,11 +4311,11 @@ async function viewOrchestrator() {
         `<div><div class="eyebrow">Control plane</div><h1>Perun Orchestrator</h1>
           <div class="sub">Talk to Perun directly — no project needed. It can list, describe, create, launch, and remove projects for you.</div></div>
          <div class="row wrap orch-head-tools">
-            <span class="orch-tool"><span class="mselect-label">Model</span>
+            <span class="orch-field"><span class="mselect-label">Model</span>
               <span id="orch-model-host"></span></span>
-            <span class="orch-tool"><span class="mselect-label">Agent</span>
+            <span class="orch-field"><span class="mselect-label">Agent</span>
               <span id="orch-agent-host"></span></span>
-            <span class="orch-tool"><span class="mselect-label">History</span>
+            <span class="orch-field"><span class="mselect-label">History</span>
               <select id="orch-history" class="orch-history" aria-label="Conversation history"></select></span>
             <button class="btn ghost sm" id="orch-new">＋ New session</button>
          </div>`));

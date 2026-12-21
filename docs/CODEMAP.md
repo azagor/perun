@@ -2162,7 +2162,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   switchable from `#orch-history`, whose options are `historyOptionText()` — re-fit
   after the view is in the document, when the control has a real width and inherited
   font to measure against; the header row shrinks and wraps, each label inside an
-  `.orch-tool` with its control so a wrap never separates them; the picker queries
+  `.orch-field` with its control so a wrap never separates them (not `.orch-tool`,
+  which is the chat's tool-call card and clips its overflow — sharing it hid the
+  model and agent drop-downs); the picker queries
   `/api/runs?conversations=1`, so room turns, coroutine
   fires, TUI terminals and docs sessions are filtered out in SQL and `limit` counts
   conversations),
@@ -2591,8 +2593,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `/api/runs`, that `.orch-history` keeps the width and `flex: 0 0 auto` a
   native `<select>` needs and carries no fixed `height` or `font-size` (a 34px box
   over the shared 9px padding clipped the glyphs), that each label sits in its own
-  `.orch-tool` with its control, and that the option text is fitted to a measured
-  width; skips when `node` is unavailable.
+  `.orch-field` with its control and that the header never reuses the card's
+  `.orch-tool` (its `overflow: hidden` clipped both drop-downs), and that the option
+  text is fitted to a measured width; skips when `node` is unavailable.
 * `web/js/orchestrator_chat.test.js` - the `node --test` suite for the chat model:
   replayed parts are no-ops, tool output survives a later status, retargeting a
   pending turn, the honest status mapping (a stopped/interrupted run is never

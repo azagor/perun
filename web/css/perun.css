@@ -507,11 +507,19 @@ select { cursor: pointer; }
 .orch-head-tools { align-items: center; flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
 .orch-head-tools > * { flex: 0 0 auto; }
 /* A label travels with its control. Wrapping between them left "HISTORY" on one
-   line and the picker on the next, which reads as a stray heading. */
-.orch-tool { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.orch-tool > * { flex: 0 0 auto; }
-.orch-tool > #orch-model-host { width: 270px; }
-.orch-tool > #orch-agent-host { width: 250px; }
+   line and the picker on the next, which reads as a stray heading.
+
+   The name is `orch-field`, not `orch-tool`: the chat's tool-call card is a
+   `<details class="orch-tool">` later in this file, and its rule carries
+   `overflow: hidden`. Sharing the class put that on these wrappers, which clipped
+   the model and agent drop-downs (absolutely positioned inside them) to the height
+   of the field — the pickers opened and were cut off, so they looked dead while the
+   native History `<select>` beside them still worked. Any name here must not
+   collide with a card class. */
+.orch-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.orch-field > * { flex: 0 0 auto; }
+.orch-field > #orch-model-host { width: 270px; }
+.orch-field > #orch-agent-host { width: 250px; }
 .chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: calc(100vh - var(--topbar-h) - 200px); min-height: 340px; }
 .chat-log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .chat-msg { display: flex; flex-direction: column; gap: 5px; max-width: 88%; }
