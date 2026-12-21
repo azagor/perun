@@ -327,11 +327,14 @@ owner.
 version)` (write-once with a recorded sha256; refresh only while untouched; never
 raises), `reset()`, `status(id, version, template)`, `available()`. One JSON state
 file under `PERUN_HOME`, keyed by agent id, so one corrupt entry cannot break the
-others. A file with **no recorded digest** is adopted when it is byte-identical to the
-shipped template (`is_customized(id, template)` then reports it unedited and `ensure`
-records the hash): builds before hash tracking wrote the file, and treating that as a
-hand edit both mislabelled a pristine install and froze it against every later fix.
-Anything that differs from the template is still the user's and is never overwritten.
+others. A file is Perun's own output when it is byte-identical to the shipped
+template — with no recorded digest (a build before hash tracking wrote it) or with a
+stale one (state restored from a backup, `PERUN_HOME` copied between machines): then
+`is_customized(id, template)` reports it unedited and `ensure` records the hash. Both
+halves matter: treating the first as a hand edit mislabelled a pristine install **and**
+froze it against every later fix, while the second is the same bug on the recorded
+branch. A file that matches neither the template nor the recorded digest is the user's
+and is never overwritten.
 
 `docs_agent.py` installs `perun-docs`, the identity of the post-execution docs
 session: read anything, write only `docs/**`, `AGENTS.md`, `perun.md` (blanket deny
@@ -791,6 +794,13 @@ body) with a JSON-formatted fallback manifest.
 
 ### `perun/orchestrator.py`
 Start / stream / cancel headless `opencode run`.
+* `CANCEL_REASON` / `CANCEL_REASON_UNSTOPPED` — what `cancel()` records in
+  `runs.error`, and `foreign_run_agents(settings)` — the agent ids that write runs
+  into a project without being its chat (the configured room persona, `perun-docs`).
+  Both are shared: the HTTP API's History filter, the Telegram bridge's `/resume` and
+  `/stop`, and `session_runner._cancel_reason()` all decide from that one row, so the
+  wording and the "not a conversation" rule live here rather than in each caller
+  (`tests/test_orchestrator.py` pins the readers to the constant).
 * `resolve_control_agent(settings)` — the agent a control-plane run uses
   (`orchestrator_agent` when set, otherwise the installed `perun-orchestrator`,
   otherwise OpenCode's default).
@@ -2164,7 +2174,8 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   font to measure against; the header row shrinks and wraps, each label inside an
   `.orch-field` with its control so a wrap never separates them (not `.orch-tool`,
   which is the chat's tool-call card and clips its overflow — sharing it hid the
-  model and agent drop-downs); the picker queries
+  model and agent drop-downs), and below 640 px each field takes its own line with the
+  control shrinking to fit rather than overflowing a `body` that hides overflow; the picker queries
   `/api/runs?conversations=1`, so room turns, coroutine
   fires, TUI terminals and docs sessions are filtered out in SQL and `limit` counts
   conversations),

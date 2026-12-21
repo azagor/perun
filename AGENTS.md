@@ -177,8 +177,11 @@ with `python -m perun project-roots --add <name> <path>`.
 * **Agent files are user-owned.** `perun-orchestrator`, `perun-docs` (and any
   agent Perun installs) is written once by `perun/managed_agent.py` and refreshed
   only while its bytes still match the sha256 Perun recorded; a hand-edited file
-  is never overwritten. `reset()` is the only way back, and it is always an
-  explicit user action. A new managed agent must go through `managed_agent.ensure()`
+  is never overwritten. A file that is byte-identical to the shipped template is
+  Perun's own output even when no hash was recorded for it (a build that predates
+  hash tracking wrote it), so `ensure()` adopts it — records the hash, does not
+  overwrite — and it stays refreshable. `reset()` is the only way back, and it is
+  always an explicit user action. A new managed agent must go through `managed_agent.ensure()`
   and never write the file directly.
 * **Third-party rosters are custody first, acquisition second.** Upstream's
   Agency Agents script/app may install the roster, and Perun adopts the result

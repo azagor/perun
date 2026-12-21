@@ -987,9 +987,12 @@ class PerunTelegramBridge:
                         "could not close the terminal for run %s", uid)
                 # `cancel()` records whether the service actually stopped the turn.
                 # Telling the operator "cancelling" when the interrupt was refused
-                # left them believing work had ended that may still be running.
+                # left them believing work had ended that may still be running. Match
+                # by prefix, as the dashboard and the session runner do: the reader
+                # must not depend on the reason being byte-identical to one constant,
+                # or an extended reason silently reverts to the optimistic message.
                 reason = str((registry.get_run(uid) or {}).get("error") or "")
-                if reason == orchestrator.CANCEL_REASON_UNSTOPPED:
+                if reason.startswith(orchestrator.CANCEL_REASON_UNSTOPPED):
                     self.send(chat_id,
                               "🛑 Cancelled — but the session could not be interrupted,"
                               " so it may still be running.", reply_to=message_id)

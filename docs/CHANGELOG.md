@@ -6,6 +6,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The orchestrator header fits a narrow window instead of being cut off.** `body`
+  hides overflow, so a control wider than the window was not scrollable — it was gone.
+  Below 640 px the tool row now puts one field per line with the picker taking what is
+  left of it (never wider than on the desktop), and the History picker shrinks with it:
+  measured at 380, 480, 620, 760 and 1000 px, the rightmost control stays inside the
+  viewport at every width.
 * **The orchestrator's Model and Agent pickers open again.** The header row groups
   each label with its control, and that wrapper was named `orch-tool` — the class of
   the chat's tool-call card, whose rule carries `overflow: hidden`. The drop-down

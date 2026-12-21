@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 from perun import orchestrator as orch
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_parse_event_text():
@@ -1230,3 +1233,26 @@ def test_failed_prompt_file_write_leaves_no_file_behind(monkeypatch, tmp_path):
         monkeypatch.setattr(os, "fdopen", real_fdopen)
 
     assert list(runs_dir.glob("perun_prompt_*.txt")) == []
+
+def test_the_cancel_reason_is_one_string_and_every_reader_agrees():
+    """Three surfaces decide from ``runs.error`` whether the turn really stopped.
+
+    ``cancel()`` writes the reason; the dashboard (JS), the session runner and the
+    Telegram bridge read it back and tell the operator. The constant is the writer's
+    single source of truth, so each reader matches it by prefix. This pins both sides
+    against the text: reword it without updating them and the test fails here, instead
+    of one surface quietly claiming a clean stop.
+    """
+    marker = orch.CANCEL_REASON + " ("
+    assert orch.CANCEL_REASON_UNSTOPPED.startswith(marker)
+
+    for rel in ("perun/session_runner.py", "web/js/orchestrator_chat.js"):
+        src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert marker in src, f"{rel} no longer matches the cancel reason text"
+
+    telegram = (REPO_ROOT / "perun" / "telegram.py").read_text(encoding="utf-8")
+    assert "startswith(orchestrator.CANCEL_REASON_UNSTOPPED)" in telegram
+
+    # Only the constant may spell the reason out: a second literal writer drifts.
+    source = (REPO_ROOT / "perun" / "orchestrator.py").read_text(encoding="utf-8")
+    assert source.count(f'"{orch.CANCEL_REASON}"') == 1

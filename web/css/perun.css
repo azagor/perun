@@ -520,6 +520,15 @@ select { cursor: pointer; }
 .orch-field > * { flex: 0 0 auto; }
 .orch-field > #orch-model-host { width: 270px; }
 .orch-field > #orch-agent-host { width: 250px; }
+/* Below this the natural widths (270 + 250 + 400) do not fit one line, and `body`
+   hides overflow — so a wider control is not scrollable, it is gone. One field per
+   line, the control taking what is left, never wider than it is on the desktop. */
+@media (max-width: 640px) {
+  .orch-head-tools > .orch-field { flex: 1 1 100%; }
+  .orch-field > #orch-model-host { width: auto; flex: 1 1 auto; max-width: 270px; min-width: 0; }
+  .orch-field > #orch-agent-host { width: auto; flex: 1 1 auto; max-width: 250px; min-width: 0; }
+  .orch-head-tools > .orch-field > .orch-history { width: auto; flex: 1 1 auto; max-width: 400px; min-width: 0; }
+}
 .chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: calc(100vh - var(--topbar-h) - 200px); min-height: 340px; }
 .chat-log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .chat-msg { display: flex; flex-direction: column; gap: 5px; max-width: 88%; }

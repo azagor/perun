@@ -1124,7 +1124,7 @@ class Orchestrator:
             with self._lock:
                 cancelled = run_uid in self._cancelled
             if cancelled:
-                self._finalize(run_uid, "cancelled", None, "cancelled by user",
+                self._finalize(run_uid, "cancelled", None, CANCEL_REASON,
                                cancelled=True)
                 return
             use_prompt_file = run.get("use_prompt_file", False)

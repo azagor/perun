@@ -105,12 +105,12 @@ def recorded_version(entry: Dict[str, Any]) -> int:
 def is_customized(agent_id: str, template: str = "") -> bool:
     """True when the file on disk is not the template Perun last wrote.
 
-    A file with **no recorded digest** used to count as the user's whatever its
-    content, which labelled a pristine install *customized* and stopped ``ensure()``
-    from ever refreshing it. On this machine that was the docs agent: byte-identical to
-    the shipped template, reported as hand-edited, permanently frozen. When the caller
-    passes the shipped *template*, a file equal to it is Perun's own output — nothing
-    was edited — so say so.
+    A managed file is Perun's own output when it equals the template Perun ships —
+    whether a previous version wrote it and recorded its sha256, or a build that
+    predates hash tracking wrote it and recorded nothing. Reporting either as
+    *customized* claimed the user had edited something they had not, and ``ensure()``
+    then refused to refresh the file ever again. Only a file that matches **neither**
+    the shipped template **nor** the recorded digest is the user's.
     """
     target = agent_path(agent_id)
     if not target.is_file():
@@ -120,10 +120,11 @@ def is_customized(agent_id: str, template: str = "") -> bool:
         current = _digest(target.read_text(encoding="utf-8"))
     except OSError:  # pragma: no cover - unreadable file
         return False
+    if template and current == _digest(template):
+        return False
     if not recorded:
-        # A file Perun recorded nothing for: the user's, unless it is exactly what
-        # Perun would have written.
-        return not (template and current == _digest(template))
+        # Nothing recorded and not the template: nothing says Perun wrote it.
+        return True
     return current != recorded
 
 
@@ -146,26 +147,24 @@ def ensure(agent_id: str, template: str, version: int, *,
         except OSError:  # pragma: no cover - unreadable file
             return "failed"
         if exists and not force:
-            if not recorded and current == wanted:
-                # Byte-identical to the shipped template but never recorded (an
-                # install from a build that predates hash tracking). Nothing here is
-                # the user's, so record it as Perun's own — otherwise it can never be
-                # refreshed, and `is_customized` calls a pristine file hand-edited.
-                state[agent_id] = {"version": version, "sha256": wanted}
-                _write_state(state)
+            if current == wanted:
+                # Byte-identical to the template Perun ships: its own output. A build
+                # that predates hash tracking recorded nothing, and a file adopted at an
+                # older version may not carry the current one; either way nothing here
+                # is the user's, so (re)record it — an adoption, not an overwrite.
+                # Without this the file could never be refreshed again, and
+                # `is_customized` called a pristine install hand-edited.
+                if not recorded or recorded_version(entry) != version:
+                    state[agent_id] = {"version": version, "sha256": wanted}
+                    _write_state(state)
                 return "unchanged"
-            if current != wanted and not recorded:
+            if not recorded:
                 LOG.info("agent %s exists and was not written by Perun; leaving it",
                          agent_id)
                 return "customized"
             if current != recorded:
                 LOG.info("agent %s was edited by the user; leaving it", agent_id)
                 return "customized"
-            if current == wanted:
-                if recorded_version(entry) != version:
-                    state[agent_id] = {"version": version, "sha256": wanted}
-                    _write_state(state)
-                return "unchanged"
         action = "updated" if exists else "created"
         try:
             _write_agent(target, template)

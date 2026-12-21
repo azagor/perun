@@ -627,8 +627,12 @@ The agent file is **user-owned**: written once with its sha256 recorded in
 `PERUN_HOME/agent_templates.json`, refreshed on a template-version bump only while
 it still matches that hash, never overwritten after a hand edit (`status()`
 reports `customized`), and restorable with **Reset agent file** in Settings
-(`POST /api/agents/orchestrator/reset`). `GET /api/agents/orchestrator` backs the
-status line. No `model:` is written: control-plane runs always pass `--model`.
+(`POST /api/agents/orchestrator/reset`). A file that is byte-identical to the
+shipped template is Perun's own output even when nothing was recorded for it (a
+build that predates hash tracking wrote it): it is adopted — hash recorded, not
+overwritten — so it can still be refreshed later. `GET /api/agents/orchestrator`
+backs the status line. No `model:` is written: control-plane runs always pass
+`--model`.
 
 **Managing global instruction files from the CLI.** `python -m perun
 global-instructions` lists the global instruction files (name, scope, enabled,
@@ -1584,7 +1588,10 @@ nothing registered.
 Commands: `/start` `/help`, `/projects` (lists the orchestrator first),
 `/project <name|#>`, `/orchestrator` (`/perun`, `/overseer`) to switch to the
 control plane in place, `/new` `/reset`, `/status`, `/stop` `/cancel`, `/now`,
-`/health`, `/runs`, `/usage`, `/resume`, `/diff`, `/routing`,
+`/health`, `/runs` (the raw run log), `/usage`, `/resume` (continue a past
+*conversation* — room replies, coroutine fires, TUI terminals and docs sessions
+are filtered out, so what it lists is what you actually talked about), `/diff`,
+`/routing`,
 `/remember <fact>`, `/recall <query>`, `/index`, `/pair <code>`, and the inbox
 commands `/pending`, `/answer`, `/cancel`, `/mute`, `/unmute`. The short list is
 also published as Telegram's native command menu (`setMyCommands`) at bridge

@@ -152,7 +152,7 @@ def test_the_history_field_is_wide_enough_to_read_a_session_name():
     alone.
     """
     css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
-    rule = re.search(r"\.orch-history \{([^}]*)\}", css)
+    rule = re.search(r"^\.orch-history \{([^}]*)\}", css, re.M)
     assert rule, "the .orch-history rule is gone"
     body = rule.group(1)
     assert "flex: 0 0 auto" in body, body
@@ -185,6 +185,39 @@ def test_the_header_wrappers_do_not_reuse_a_card_class():
     assert head.count('class="orch-field"') == 3, head
 
 
+def test_the_history_label_is_refitted_once_the_control_is_laid_out():
+    """The first paint has no width to measure, so the rows are fitted twice.
+
+    When `loadHistory` fills the picker the view is still detached: `clientWidth` is 0
+    and the label falls back to the character cap. The re-fit after the view is in the
+    document is what makes it a measured fit. Without a test, deleting that second call
+    leaves every other assertion green while the picker silently goes back to guessing.
+    """
+    view = _orchestrator_view()
+    assert view.count("renderHistoryOptions();") >= 2, view
+    assert view.rindex("renderHistoryOptions();") > view.rindex("await loadHistory(")
+
+
+def test_the_header_stacks_its_fields_on_a_narrow_window():
+    """`body` hides overflow, so a control wider than the window is not scrollable.
+
+    At 380 px the three natural widths (270 + 250 + 400) plus labels cannot fit one
+    line; without a narrow-window rule the History picker and "New session" were
+    clipped away with no way to reach them. One field per line, the control capped at
+    its desktop width (measured: rightmost edge inside the viewport at 380, 480, 620,
+    760 and 1000 px).
+    """
+    css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    block = re.search(r"@media \(max-width: 640px\) \{(.*?)\n\}", css, re.S)
+    assert block, "the narrow-window header rule is gone"
+    body = block.group(1)
+    assert ".orch-head-tools > .orch-field" in body, body
+    assert "max-width: 270px" in body, body
+    assert "max-width: 250px" in body, body
+    # The select is a grandchild, so its rule needs the id-free but longer selector.
+    assert ".orch-history" in body and "max-width: 400px" in body, body
+
+
 def test_the_history_field_is_tall_enough_for_its_own_text():
     """A fixed height fought the shared select padding and clipped the glyphs.
 
@@ -195,7 +228,7 @@ def test_the_history_field_is_tall_enough_for_its_own_text():
     happens to look right for `.82rem`.
     """
     css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
-    rule = re.search(r"\.orch-history \{([^}]*)\}", css)
+    rule = re.search(r"^\.orch-history \{([^}]*)\}", css, re.M)
     assert rule, "the .orch-history rule is gone"
     body = rule.group(1)
     assert "height:" not in body, body
