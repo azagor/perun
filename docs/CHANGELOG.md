@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.4
+
+*Released 2026-12-21.*
+
 ### Fixed
 
 * **A closed TUI terminal no longer leaves a project "WORKING" with no session behind
