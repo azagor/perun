@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.1
+
+*Released 2026-12-21.*
+
 ### Fixed
 
 * **A save that hits a temporarily locked file is retried instead of lost.**

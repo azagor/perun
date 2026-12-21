@@ -1,6 +1,11 @@
 {
-  "generated": "2026-12-21T10:04:52+00:00",
+  "generated": "2026-12-21T11:21:10+00:00",
   "releases": [
+    {
+      "version": "0.22.1",
+      "date": "2026-12-21",
+      "body": "### Fixed\n\n* **A save that hits a temporarily locked file is retried instead of lost.**\n  Every durable write is a temp file plus `os.replace`, and on Windows that\n  rename fails with `ERROR_ACCESS_DENIED`/`ERROR_SHARING_VIOLATION` while another\n  process holds the destination open (a read handle has no `FILE_SHARE_DELETE`)\n  or antivirus is still scanning the temp file. Both are transient, so\n  `perun/atomic.py` now retries the rename a few times before giving up — covering\n  `config.json`, `opencode.json`, the agent roster manifest, materialised agent\n  files and the MCP startup record. A genuinely locked file still raises. Only\n  `PermissionError` is retried, so a missing directory or a cross-device rename\n  fails immediately. (Caught in the test suite: `agent_catalog._save_manifest`\n  raised `WinError 5` under load and the manifest was simply not written.)\n* **A release no longer leaves CRLF files in the working tree.** `tools/release.py`\n  rewrote the changelog, the technical documentation and CODEMAP with\n  `Path.write_text`, which translates every `\\n` to `os.linesep` — CRLF on\n  Windows — while `.gitattributes` commits those files as LF. The tree was then\n  \"modified\" with an empty diff, and exact-string edits against those files failed\n  until `tools/normalize_line_endings.py` was run. The release now writes `\\n`\n  explicitly, and `tests/test_release_script.py` checks the bytes.\n* **The line-ending rules now say what the tools already assumed.** `.gitattributes`\n  declared `* text=auto`, so with Git for Windows' machine-wide\n  `core.autocrlf=true` git wanted CRLF in the working tree for every file no rule\n  named (`.gitignore`, `LICENSE`, `.vscodeignore`) while\n  `tools/normalize_line_endings.py` forced LF — leaving those files \"modified\" with\n  an empty diff after any normalisation. The rule is now `* text eol=lf`, the\n  Windows scripts keep their CRLF overrides, and `perun_internal` gained the same\n  attributes (its CRLF working tree made the overlay sync report identical files as\n  \"updated\", which hid two real drifts in `.perun/`).\n* **A release refuses to tag over docs drift.** `tools/release.py` now runs\n  `perun docs audit perun` and `perun validate-docs perun` alongside the test suite,\n  before it touches a file, as `AGENTS.md` asks — a tag is immutable, so a stale\n  CODEMAP entry cannot be fixed afterwards. The suite is also invoked without a\n  second `-q`: `pytest.ini` already sets `addopts = \"-q\"`, and the extra one made it\n  `-qq`, which suppressed the pass/fail summary and left the v0.22.0 release log\n  reporting that tests ran but not what they found."
+    },
     {
       "version": "0.22.0",
       "date": "2026-12-21",
@@ -45,11 +50,6 @@
       "version": "0.18.0",
       "date": "2026-11-16",
       "body": "### Installs are unassigned until you place them\n\n* The dashboard's **Install selected** now writes to Perun's **library**\n  (`PERUN_HOME/agents/library/`), which OpenCode never reads. A new agent appears\n  in no TUI until you assign it - the opt-in model, finally end to end.\n  Programmatic `install()` keeps its global default, so nothing else changes.\n* Settings -> Installed shows **\"N unassigned\"** with **Assign all globally**, and\n  each row now reads `global`, `project only` or `unassigned`.\n* `assign` sources from the library copy, so a library agent can be placed in a\n  project or globally; the library file stays as the master and is not counted\n  against the registration ceiling (OpenCode never loads it).\n* `installed()` returns the `unassigned` list, and `available()` counts a library\n  agent as installed.\n* Library files are discovered like any other copy (`assignment: \"library\"`), so\n  promote, remove and the assignment fan-out work on them unchanged."
-    },
-    {
-      "version": "0.17.1",
-      "date": "2026-11-16",
-      "body": "### Assignment refuses Perun's own agents\n\n* `assign` now checks the target through the same protection as every other\n  mutation: assigning `perun-orchestrator`, `perun-docs`, `perunchat` or any\n  other agent Perun owns is refused with *\"a Perun agent; the roster never\n  touches it\"* instead of reporting a successful assignment.\n* Found by the release verification, not by a test: the guard existed for\n  remove/promote but not for placement."
     }
   ]
 }
