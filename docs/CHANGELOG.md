@@ -6,6 +6,17 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **A save that hits a temporarily locked file is retried instead of lost.**
+  Every durable write is a temp file plus `os.replace`, and on Windows that
+  rename fails with `ERROR_ACCESS_DENIED`/`ERROR_SHARING_VIOLATION` while another
+  process holds the destination open (a read handle has no `FILE_SHARE_DELETE`)
+  or antivirus is still scanning the temp file. Both are transient, so
+  `perun/atomic.py` now retries the rename a few times before giving up — covering
+  `config.json`, `opencode.json`, the agent roster manifest, materialised agent
+  files and the MCP startup record. A genuinely locked file still raises. Only
+  `PermissionError` is retried, so a missing directory or a cross-device rename
+  fails immediately. (Caught in the test suite: `agent_catalog._save_manifest`
+  raised `WinError 5` under load and the manifest was simply not written.)
 * **A release no longer leaves CRLF files in the working tree.** `tools/release.py`
   rewrote the changelog, the technical documentation and CODEMAP with
   `Path.write_text`, which translates every `\n` to `os.linesep` — CRLF on

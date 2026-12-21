@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import atomic
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PACKAGE_DIR.parent
 
@@ -433,11 +435,11 @@ class Settings:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         except OSError:  # pragma: no cover - unusual filesystem, best effort
             tmp.write_text(payload, encoding="utf-8")
-            os.replace(tmp, CONFIG_PATH)
+            atomic.replace(tmp, CONFIG_PATH)
             return
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
-        os.replace(tmp, CONFIG_PATH)
+        atomic.replace(tmp, CONFIG_PATH)
         # Restrict read access to the owner on POSIX systems.
         if os.name != "nt":
             try:
@@ -675,7 +677,7 @@ def _quarantine_config() -> Path | None:
         import time
         stamp = time.strftime("%Y%m%d-%H%M%S")
         dest = CONFIG_PATH.with_suffix(f".json.corrupt-{stamp}")
-        os.replace(CONFIG_PATH, dest)
+        atomic.replace(CONFIG_PATH, dest)
         return dest
     except OSError:  # pragma: no cover - defensive
         return None

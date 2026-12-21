@@ -14,7 +14,7 @@ import json
 import os
 import time
 
-from perun import mcp_health
+from perun import atomic, mcp_health
 
 
 class FakeAPI:
@@ -725,7 +725,7 @@ def test_await_materialized_reports_a_service_that_dies_mid_wait(monkeypatch):
 def test_startup_record_retries_a_locked_replacement(tmp_path, monkeypatch):
     """Windows refuses ``os.replace`` while another process reads the file."""
     monkeypatch.setattr(mcp_health, "STARTUP_FILE", tmp_path / "mcp-startup.json")
-    monkeypatch.setattr(mcp_health, "REPLACE_RETRY_SECONDS", 0)
+    monkeypatch.setattr(atomic, "DELAY_SECONDS", 0)
     real_replace = os.replace
     attempts = []
 
@@ -747,7 +747,7 @@ def test_startup_record_retries_a_locked_replacement(tmp_path, monkeypatch):
 def test_startup_record_leaves_no_temp_file_when_every_replace_fails(
         tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_health, "STARTUP_FILE", tmp_path / "mcp-startup.json")
-    monkeypatch.setattr(mcp_health, "REPLACE_RETRY_SECONDS", 0)
+    monkeypatch.setattr(atomic, "DELAY_SECONDS", 0)
     monkeypatch.setattr(mcp_health.os, "replace",
                         lambda src, dst: (_ for _ in ()).throw(
                             PermissionError(13, "locked", str(dst))))

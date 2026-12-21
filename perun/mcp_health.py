@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import config, opencode_api
+from . import atomic, config, opencode_api
 
 #: Written by the MCP server on every start, read by ``perun mcp-health``.
 STARTUP_FILE: Path = config.HOME / "mcp-startup.json"
@@ -64,13 +64,6 @@ MATERIALIZE_POLL_SECONDS = 1.0
 #: Poll interval while waiting for ``pending`` to settle.
 SETTLE_POLL_SECONDS = 2.0
 
-#: ``os.replace`` fails on Windows while another process holds the destination
-#: open for reading (a read handle has no ``FILE_SHARE_DELETE``), and a
-#: diagnostics file is read by exactly such processes. A short retry keeps a
-#: record that is otherwise fine instead of silently dropping it.
-REPLACE_ATTEMPTS = 5
-REPLACE_RETRY_SECONDS = 0.05
-
 #: Two writers merge into one file from different threads of the same process
 #: (the import record, then the schema record), so the read-merge-write is
 #: serialised. It does **not** cover other processes: every OpenCode location
@@ -99,17 +92,8 @@ def record_startup(payload: dict[str, Any]) -> None:
             STARTUP_FILE.parent.mkdir(parents=True, exist_ok=True)
             tmp = STARTUP_FILE.with_suffix(f".{os.getpid()}.tmp")
             tmp.write_text(json.dumps(record, indent=2), encoding="utf-8")
-            for attempt in range(1, REPLACE_ATTEMPTS + 1):
-                try:
-                    os.replace(tmp, STARTUP_FILE)
-                except OSError:
-                    # Another process is reading it right now; retry briefly.
-                    if attempt == REPLACE_ATTEMPTS:
-                        raise
-                    time.sleep(REPLACE_RETRY_SECONDS)
-                else:
-                    tmp = None
-                    break
+            atomic.replace(tmp, STARTUP_FILE)
+            tmp = None
     except Exception:  # diagnostics must never break a start
         pass
     finally:

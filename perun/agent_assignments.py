@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from . import backups, config
+from . import atomic, backups, config
 
 
 def _catalog():
@@ -129,7 +129,7 @@ def copy_to(cat, source: Path, target: Path, manifest: Dict[str, Any], *,
     tmp = target.with_suffix(f".{os.urandom(4).hex()}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        atomic.replace(tmp, target)
     except OSError as exc:
         try:
             tmp.unlink(missing_ok=True)

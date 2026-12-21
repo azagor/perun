@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from . import config
+from . import atomic, config
 
 LOG = logging.getLogger("perun.agents")
 
@@ -68,7 +68,7 @@ def _write_state(state: Dict[str, Any]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=2, sort_keys=True)
             fh.write("\n")
-        os.replace(tmp, path)
+        atomic.replace(tmp, path)
     except OSError:  # pragma: no cover - best effort, the file is informational
         LOG.debug("could not write %s", path, exc_info=True)
 
@@ -80,7 +80,7 @@ def _write_agent(target: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-        os.replace(tmp, target)
+        atomic.replace(tmp, target)
     except OSError:
         try:
             os.unlink(tmp)

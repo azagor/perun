@@ -536,7 +536,8 @@ own `opencode.json[c]`. The generic override is stored under `model` and
 OpenCode **TUI** can honor a different default for the **plan** and **build**
 agents. Existing keys (`mcp`, `instructions`, user-added agent blocks, …) are
 preserved; clearing a value removes only the key Perun owns. Writes are atomic
-(temp file + `os.replace`) and commented `.jsonc` files are left untouched so
+(temp file + `atomic.replace`, which retries a transient `PermissionError` — see
+`perun/atomic.py`) and commented `.jsonc` files are left untouched so
 user comments are not destroyed. `projects.sync_opencode_config()` returns an
 `{action, path, warning}` status that the dashboard surfaces in a toast.
 

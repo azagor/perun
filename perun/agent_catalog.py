@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from . import agent_assignments, backups, config
+from . import agent_assignments, atomic, backups, config
 
 LOG = logging.getLogger("perun.agent_catalog")
 
@@ -304,7 +304,7 @@ def _save_manifest(payload: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.urandom(4).hex()}.tmp")
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic.replace(tmp, path)
 
 
 @contextlib.contextmanager
@@ -760,7 +760,7 @@ def promote(path: str | Path, mode: str = "all") -> Dict[str, Any]:
         tmp = target.with_suffix(f".{os.urandom(4).hex()}.tmp")
         try:
             tmp.write_text(_rewrite_mode(text, mode), encoding="utf-8", newline="\n")
-            os.replace(tmp, target)
+            atomic.replace(tmp, target)
         except OSError as exc:
             try:
                 tmp.unlink(missing_ok=True)
@@ -966,7 +966,7 @@ def roster_archive(ref: str, *, force: bool = False) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.urandom(4).hex()}.tmp")
     tmp.write_bytes(b"".join(chunks))
-    os.replace(tmp, path)
+    atomic.replace(tmp, path)
     return path
 
 
@@ -1098,7 +1098,7 @@ def install(divisions: Optional[Iterable[str]] = None,
             tmp = target.with_suffix(f".{os.urandom(4).hex()}.tmp")
             try:
                 tmp.write_text(text, encoding="utf-8", newline="\n")
-                os.replace(tmp, target)
+                atomic.replace(tmp, target)
             except OSError as exc:
                 # A locked file (an open editor) is a skip, not a failed install.
                 try:

@@ -324,6 +324,20 @@ session: read anything, write only `docs/**`, `AGENTS.md`, `perun.md` (blanket d
 first, so shell and every other tool are refused). `docs_sync` selects it when it
 opens the `/update-docs` session.
 
+### `perun/atomic.py`
+The wrapper every durable write goes through: `replace(src, dst)` is
+`os.replace` with a bounded retry on PermissionError. On Windows a destination
+held open by a reader (a read handle has no `FILE_SHARE_DELETE`) or a temp file
+still being scanned by antivirus makes the rename fail with
+`ERROR_ACCESS_DENIED`/`ERROR_SHARING_VIOLATION` — both surfaced as
+PermissionError. Transient, but without a retry the caller's save is lost.
+`ATTEMPTS`/`DELAY_SECONDS` are read at call time (a test can zero the delay), and
+only a permission failure is retried: a missing directory or a cross-device rename
+fails immediately instead of stalling. Used by `config.save()`,
+`opencode_config._write_json()`, `managed_agent` (state and agent files),
+`agent_catalog` (manifest, roster snapshot, rendered agents, mode rewrite),
+`agent_assignments`, and `mcp_health.record_startup()`.
+
 ### `perun/backups.py`
 Pre-change copies of the configs Perun rewrites (project and global
 `opencode.json`). They live under `PERUN_HOME/backups/<label>/` — `<label>` is the
