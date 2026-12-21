@@ -32,7 +32,6 @@ from pathlib import Path
 
 PUBLIC = Path(__file__).resolve().parent.parent
 INTERNAL = PUBLIC.parent / "perun_internal"
-SYNC_SCRIPT = PUBLIC / "tools" / "sync-internal.py"
 
 # Files that must stay in sync between the two repos.
 INTERNAL_ITEMS = [
@@ -67,7 +66,7 @@ def check_owner_marker() -> bool:
     print("      This private marker keeps the hidden Perun control project on "
           "the owner's dashboard.", file=sys.stderr)
     print("      Restore it from perun_internal first: "
-          "python tools/sync-internal.py --force", file=sys.stderr)
+          "python ../perun_internal/tools/sync-internal.py --force", file=sys.stderr)
     return False
 
 
@@ -245,11 +244,27 @@ def add_techdoc_revision_entry(version: str, summary: str) -> None:
     print(f"[OK] Added revision entry for v{version}")
 
 
+def sync_script() -> Path:
+    """The internal-sync helper: the private repo's copy, else a workspace one.
+
+    It is version-controlled in ``perun_internal/tools/`` because it moves that
+    repo's own content; a copy under the public workspace's ``tools/`` is still
+    accepted, because that is where it used to live.
+    """
+    candidates = (INTERNAL / "tools" / "sync-internal.py",
+                  PUBLIC / "tools" / "sync-internal.py")
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    raise SystemExit(
+        "[ERR] Sync script not found. Tried:\n"
+        + "\n".join(f"      {path}" for path in candidates))
+
+
 def sync_to_internal() -> None:
-    if not SYNC_SCRIPT.exists():
-        raise SystemExit(f"[ERR] Sync script not found: {SYNC_SCRIPT}")
+    script = sync_script()
     print("[OK] Syncing public -> perun_internal...")
-    run([sys.executable, str(SYNC_SCRIPT), "--reverse", "--force"], cwd=PUBLIC)
+    run([sys.executable, str(script), "--reverse", "--force"], cwd=PUBLIC)
 
 
 def git_commit(repo: Path, message: str) -> None:

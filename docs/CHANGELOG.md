@@ -96,7 +96,9 @@ All notable changes are recorded here. Single source of truth for release notes.
   behaviour deliberately and lists every removal, `--dry-run` reports the
   changes without writing, `--public`/`--internal` make the tool testable, and
   a missing repo or an identical source/destination pair is refused instead of
-  silently doing nothing. Covered by `tests/test_sync_internal.py`.
+  silently doing nothing. The helper now lives in `perun_internal/tools/` so it
+  is version-controlled there, and `tools/release.py` resolves it there before
+  falling back to a workspace copy. Covered by `tests/test_sync_internal.py`.
 
 ### Docs
 

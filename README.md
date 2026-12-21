@@ -489,7 +489,7 @@ setup.ps1                  Windows web installer (clone + bootstrap.ps1)
 setup.sh                   Unix web installer (clone + deps + global install)
 bootstrap.ps1              Windows cold-start installer (delegates to install --machine)
 Perun.cmd                  Windows one-click launcher
-tools/                     release · sync-internal · agency_index · make_icon · normalize_line_endings · check_line_endings · check-installer-exclusions · migrate_global_facts
+tools/                     release · agency_index · make_icon · normalize_line_endings · check_line_endings · check-installer-exclusions · migrate_global_facts
 docs/                      CODEMAP · TECHNICAL · CHANGELOG · DESIGN · SHARED_PROJECTS_PRD · AGENTS_OPTIMIZATION
 tests/                     pytest suite
 ```

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime
 
+import pytest
+
 import tools.release as release
 
 
@@ -109,6 +111,30 @@ _No unreleased changes yet._
     path = _write_changelog(tmp_path, original)
     release.changelog_unreleased_to_version("0.9.0")
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_sync_script_prefers_the_private_repo_and_falls_back_to_the_workspace(
+        tmp_path, monkeypatch):
+    """The helper lives in perun_internal/tools/; the old workspace path still works."""
+    public = tmp_path / "perun"
+    internal = tmp_path / "perun_internal"
+    (internal / "tools").mkdir(parents=True)
+    (public / "tools").mkdir(parents=True)
+    monkeypatch.setattr(release, "PUBLIC", public)
+    monkeypatch.setattr(release, "INTERNAL", internal)
+
+    with pytest.raises(SystemExit) as exc:
+        release.sync_script()
+    assert "sync-internal.py" in str(exc.value)
+
+    workspace_copy = public / "tools" / "sync-internal.py"
+    workspace_copy.write_text("legacy\n", encoding="utf-8")
+    assert release.sync_script() == workspace_copy
+
+    private_copy = internal / "tools" / "sync-internal.py"
+    private_copy.write_text("canonical\n", encoding="utf-8")
+    assert release.sync_script() == private_copy, (
+        "the version-controlled copy in perun_internal must win")
 
 
 def test_release_refuses_without_the_owner_workspace_marker(tmp_path, monkeypatch, capsys):

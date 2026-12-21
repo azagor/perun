@@ -2244,9 +2244,13 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   entries into the new `## vX.Y.Z` section, updates the technical-doc
   latest-release/revision lines, syncs internal project content, then
   commits/tags/pushes public and internal.
-* `tools/sync-internal.py` — mirrors internal-only project content
-  (`perun.md`, `AGENTS.md`, `README.md`, `docs/`, `.perun/`, `.opencode/`) into
-  the private `perun_internal` companion repo.
+* `tools/release.py` — the release pipeline (below) also drives the companion
+  repo's `tools/sync-internal.py`. That helper is version-controlled in
+  `perun_internal/tools/`, not here, because it moves the private repo's own
+  content; it overlays `perun.md`, `AGENTS.md`, `README.md`, `docs/`, `.perun/`
+  and `.opencode/` (source files are written, files only the private repo has
+  are kept — `--prune` mirrors instead). `sync_script()` resolves it there and
+  falls back to a workspace copy under `tools/`.
 * `tools/make_icon.py` — regenerates `web/assets/perun.ico` / `perun.png`.
 * `tools/normalize_line_endings.py` — rewrites tracked text files to LF (leaves
   `.cmd`/`.ps1`/`.bat`/`.iss` CRLF); run before tricky edits (see AGENTS.md).

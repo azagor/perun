@@ -1,7 +1,8 @@
-"""Regression tests for tools/sync-internal.py.
+"""Regression tests for the private repo's internal-sync helper.
 
-The helper is not part of the public repo (``.gitignore``), so these tests skip
-on a clean clone and run in the workspace where the internal overlay lives.
+The helper is version-controlled in ``perun_internal/tools/`` (it moves that
+repo's own content) and is absent from a public clone, so these tests skip
+there and run in the workspace where the internal overlay lives.
 
 What they pin: the copy is an **overlay**. A destination file the source does
 not have survives, because ``perun_internal`` holds documents the public
@@ -16,10 +17,15 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "sync-internal.py"
+SCRIPT_CANDIDATES = (
+    Path(__file__).resolve().parent.parent.parent / "perun_internal" / "tools" / "sync-internal.py",
+    Path(__file__).resolve().parent.parent / "tools" / "sync-internal.py",
+)
+SCRIPT = next((p for p in SCRIPT_CANDIDATES if p.exists()), SCRIPT_CANDIDATES[0])
 
 pytestmark = pytest.mark.skipif(
-    not SCRIPT.exists(), reason="internal sync helper is not part of the public repo")
+    not SCRIPT.exists(),
+    reason="the sync helper lives in perun_internal/tools/ and is absent on a clean clone")
 
 
 def _tool():

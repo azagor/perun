@@ -13,6 +13,8 @@ docs/
 
 # Sync helper for the internal companion repo
 # https://github.com/azagor/perun_internal
+# It is version-controlled in perun_internal/tools/; a stray copy in this
+# workspace must never be committed.
 tools/sync-internal.py
 
 __pycache__/
