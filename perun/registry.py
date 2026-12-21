@@ -2469,19 +2469,67 @@ def prune_telegram_jobs(keep_days: int = 7) -> int:
 RUN_LEASE_TTL_SECONDS = 30.0
 
 
+_WIN32_KERNEL32 = None
+
+
+def _win32_kernel32():
+    """``kernel32`` with the prototypes this module needs.
+
+    ``ctypes`` defaults a function's return type to a 32-bit ``int``, which
+    truncates a ``HANDLE`` on 64-bit Windows: the result would be an invalid handle
+    and the liveness check would have to guess. Declaring them once also keeps the
+    per-call cost to the calls themselves.
+    """
+    global _WIN32_KERNEL32
+    if _WIN32_KERNEL32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        k32.WaitForSingleObject.restype = wintypes.DWORD
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        k32.CloseHandle.restype = wintypes.BOOL
+        _WIN32_KERNEL32 = k32
+    return _WIN32_KERNEL32
+
+
 def _pid_alive(pid: int) -> bool:
-    """Whether a local pid is still running (best effort, cross-platform)."""
+    """Whether a local pid is still running (best effort, cross-platform).
+
+    On Windows a successful ``OpenProcess`` is **not** proof of life: a terminated
+    process keeps its kernel object alive while any handle to it remains open, so
+    querying it still succeeds. The object itself knows better — it is signalled
+    once the process has exited, and ``WAIT_TIMEOUT`` is the only answer that means
+    "still running". Treating the handle as the answer reported a closed TUI
+    terminal as alive forever, which is how the dashboard kept showing a project
+    "WORKING" with no window behind it: ``_standalone_gone()`` never swept the run.
+    """
     if pid <= 0:
         return False
     if os.name == "nt":
         try:
             import ctypes
 
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
-            if handle:
-                ctypes.windll.kernel32.CloseHandle(handle)
-                return True
-            return False
+            k32 = _win32_kernel32()
+            # QUERY_LIMITED_INFORMATION to read the exit code; SYNCHRONIZE so the
+            # wait below can ask whether the process object is signalled.
+            handle = k32.OpenProcess(0x1000 | 0x00100000, False, int(pid))
+            if not handle:
+                # Only "access denied" means a process we may not inspect; the
+                # other errors mean there is no such process.
+                return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+            try:
+                wait = k32.WaitForSingleObject(handle, 0)
+                if wait == 0x102:  # WAIT_TIMEOUT: the object is not signalled
+                    return True
+                if wait == 0:      # signalled: it exited (handles may outlive it)
+                    return False
+                return True        # WAIT_FAILED: never claim a process is gone
+            finally:
+                k32.CloseHandle(handle)
         except Exception:  # pragma: no cover - defensive
             return True
     try:

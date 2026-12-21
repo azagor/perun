@@ -1234,6 +1234,29 @@ def test_failed_prompt_file_write_leaves_no_file_behind(monkeypatch, tmp_path):
 
     assert list(runs_dir.glob("perun_prompt_*.txt")) == []
 
+
+def test_a_standalone_run_is_kept_while_its_pid_lives_and_swept_when_it_does_not():
+    """The predicate behind the dashboard's WORKING card.
+
+    `_standalone_gone()` is what lets the reconciler close a TUI run whose terminal
+    disappeared. It used to ask only whether the recorded pid still opened as a
+    process, which is true for a terminated process whose kernel object a handle still
+    keeps alive — so a closed terminal stayed "running" forever and the project card
+    never went back to IDLE. No test exercised this decision, which is why it shipped.
+    """
+    from perun import registry
+
+    o = orch.Orchestrator()
+    row = {"run_uid": "no-such-run", "pid": 4242, "standalone": 1}
+    real = registry.pid_alive
+    try:
+        registry.pid_alive = lambda pid: True
+        assert o._standalone_gone(row) is False
+        registry.pid_alive = lambda pid: False
+        assert o._standalone_gone(row) is True
+    finally:
+        registry.pid_alive = real
+
 def test_the_cancel_reason_is_one_string_and_every_reader_agrees():
     """Three surfaces decide from ``runs.error`` whether the turn really stopped.
 

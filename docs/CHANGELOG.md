@@ -4,7 +4,19 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **A closed TUI terminal no longer leaves a project "WORKING" with no session behind
+  it.** `registry._pid_alive()` treated a successful `OpenProcess` as proof of life.
+  On Windows a terminated process keeps its kernel object alive while any handle to it
+  remains open, so the pid Perun recorded for a TUI run kept answering "alive" after
+  the terminal closed: the reconciler never swept the row and the dashboard showed the
+  project as *Running* — with no window, no session and no way to reach it. It now asks
+  the process object whether it is signalled (`WaitForSingleObject`); a live process is
+  still alive, and *access denied* still counts as alive because that only means the
+  process cannot be inspected. The duplicate check in `telegram.py` had the same defect
+  and now delegates. Reproduced in `tests/test_pid_liveness.py` with a `Popen` that has
+  exited while its handle is still open — the exact state a closed terminal leaves.
 
 ## v0.22.3
 

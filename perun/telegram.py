@@ -98,19 +98,13 @@ def _downgrade_markup(markup: Optional[Dict[str, Any]]) -> Optional[Dict[str, An
 
 
 def _pid_alive(pid: int) -> bool:
-    if os.name == "nt":
-        import ctypes
-        k32 = ctypes.windll.kernel32
-        handle = k32.OpenProcess(0x1000, False, pid)
-        if not handle:
-            return False
-        k32.CloseHandle(handle)
-        return True
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+    """Whether *pid* is a live process.
+
+    Delegates to :func:`registry.pid_alive`, which knows that a Windows process
+    object can outlive the process: a closed TUI terminal kept its pid "alive"
+    here too, so a stale bound run never looked finished.
+    """
+    return registry.pid_alive(pid)
 
 
 def _default_mutex_name() -> str:
