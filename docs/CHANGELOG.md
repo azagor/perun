@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.3
+
+*Released 2026-12-21.*
+
 ### Fixed
 
 * **The orchestrator header fits a narrow window instead of being cut off.** `body`
