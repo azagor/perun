@@ -4,7 +4,15 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **A release no longer leaves CRLF files in the working tree.** `tools/release.py`
+  rewrote the changelog, the technical documentation and CODEMAP with
+  `Path.write_text`, which translates every `\n` to `os.linesep` — CRLF on
+  Windows — while `.gitattributes` commits those files as LF. The tree was then
+  "modified" with an empty diff, and exact-string edits against those files failed
+  until `tools/normalize_line_endings.py` was run. The release now writes `\n`
+  explicitly, and `tests/test_release_script.py` checks the bytes.
 
 ## v0.22.0
 

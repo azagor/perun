@@ -104,7 +104,15 @@ def read_file(path: Path) -> str:
 
 
 def write_file(path: Path, text: str) -> None:
-    path.write_text(text, encoding="utf-8")
+    # ``\n`` explicitly. ``Path.write_text`` passes ``newline=None`` to ``open``,
+    # which translates every ``\n`` to ``os.linesep``: on Windows a release left
+    # the changelog, the technical docs and CODEMAP in the working tree as CRLF
+    # while the committed blob stayed LF (``.gitattributes`` normalises on commit),
+    # so ``git status`` reported them modified with an empty diff and exact-string
+    # edits against the "modified" files failed until
+    # ``tools/normalize_line_endings.py`` was run.
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
 
 
 def _replace_or_fail(path: Path, pattern: str, replacement: str,

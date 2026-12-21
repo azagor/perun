@@ -44,6 +44,24 @@ def test_bump_version_sources_updates_all_shipped_versions(tmp_path, monkeypatch
         tmp_path / "docs" / "CODEMAP.md").read_text(encoding="utf-8")
 
 
+def test_changelog_rewrite_keeps_lf_line_endings(tmp_path, monkeypatch):
+    """The release must not leave CRLF in the working tree on Windows.
+
+    ``Path.write_text`` translates ``\\n`` to ``os.linesep``, so every release used
+    to write the changelog (and the technical docs, and CODEMAP) as CRLF even
+    though ``.gitattributes`` commits them as LF. ``git status`` then showed them
+    modified with an empty diff, and exact-string edits against those files failed.
+    """
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    path = tmp_path / "docs" / "CHANGELOG.md"
+    path.parent.mkdir()
+    path.write_bytes(b"# Perun - Changelog\n\n## Unreleased\n\n### Added\n\n- New thing\n")
+
+    release.changelog_unreleased_to_version("0.9.0")
+
+    assert b"\r\n" not in path.read_bytes()
+
+
 def test_changelog_moves_unreleased_body_into_new_version(tmp_path, monkeypatch):
     """Unreleased entries must end up under the new version, not a new Unreleased."""
     monkeypatch.setattr(release, "PUBLIC", tmp_path)
