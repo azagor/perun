@@ -1188,6 +1188,7 @@ def _neighbour_files(base: Path, skip: Path) -> tuple[list[str], bool]:
     out: list[str] = []
     scanned = 0
     truncated = False
+    skipped_deep = False
     queue: list[tuple[Path, int]] = [(base, 0)]
     while queue and not truncated:
         directory, depth = queue.pop(0)
@@ -1205,14 +1206,16 @@ def _neighbour_files(base: Path, skip: Path) -> tuple[list[str], bool]:
                     if depth + 1 <= _SKILL_NEIGHBOUR_DEPTH:
                         queue.append((path, depth + 1))
                     else:
-                        truncated = True  # a deeper file exists but is not listed
+                        # Flag the note, but keep walking: a deep directory must
+                        # not hide the siblings that are within the limit.
+                        skipped_deep = True
                     continue
                 if path != skip and path.is_file():
                     out.append(str(path.relative_to(base)).replace("\\", "/"))
             except OSError:
                 continue
     files = out[:_SKILL_NEIGHBOUR_LIMIT]
-    return files, truncated or len(out) > len(files)
+    return files, truncated or skipped_deep or len(out) > len(files)
 
 
 @app.get("/api/skills")

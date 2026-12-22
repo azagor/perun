@@ -3219,3 +3219,25 @@ def test_package_reject_endpoint_keeps_the_claim(client, tmp_path, monkeypatch):
     assert proposal["status"] == "claimed"
     assert "not now" in proposal["package_error"]
     assert not (target / "README.md").exists()
+
+
+def test_a_deep_directory_does_not_hide_the_siblings_beside_it(client, tmp_path, monkeypatch):
+    """Walking past the depth cap must flag the note, not stop the walk."""
+    from perun import skills
+
+    manifest = tmp_path / "deep" / "SKILL.md"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("---\nname: Deep\ndescription: y\n---\n", encoding="utf-8")
+    (manifest.parent / "a.md").write_text("x", encoding="utf-8")
+    # Six levels down: below _SKILL_NEIGHBOUR_DEPTH, and after a.md in sort order
+    deep = manifest.parent / "z"
+    for i in range(6):
+        deep = deep / f"d{i}"
+        deep.mkdir(parents=True)
+    (deep / "buried.md").write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(skills, "discover_skills",
+                        lambda project_path=None: [_fake_skill(id="deep", path=str(manifest))])
+    body = client.get("/api/skills/deep").json()["skill"]
+    assert body["files"] == ["a.md"]
+    assert "partial" in body["note"]
