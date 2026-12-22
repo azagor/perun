@@ -1,16 +1,32 @@
-"""Discover OpenCode agent skills and tools available to a project.
+"""Discover the OpenCode skills and tools that will actually reach an agent.
 
-Skills live in ``.opencode/skills/<name>/SKILL.md`` (project-local) and
-``~/.config/opencode/skills/<name>/SKILL.md`` (global). Tools are the
-built-in OpenCode tool set plus custom TypeScript/JavaScript definitions under
-``.opencode/tools/`` and ``~/.config/opencode/tools/``.
+The inventory is what the dashboard shows and what a project task is allowed to
+name, so it has to be **measured, not asserted**. Skills are scanned from every
+source OpenCode documents, lowest precedence first, and a later source wins on a
+duplicate id (the same rule OpenCode applies):
+
+    bundled < ~/.claude, ~/.agents < ~/.config/opencode/skills
+            < project .opencode/skills, .claude, .agents
+            < explicit ``skills`` entries in opencode.json
+
+Everything the old module claimed from a hardcoded list is derived from a file
+path here, or reported as ``bundled``/``archived`` with no path at all. That
+matters: it used to advertise three skills that had been moved to
+``skills_archive`` (invisible to OpenCode) and omit the two OpenCode ships.
+
+A skill's **id** is path-derived and is what a task emits as ``/<id>``; the
+frontmatter ``name`` is only a display label. ``metadata.opencode/autoinvoke``
+(or ``disable-model-invocation``) and a ``skill`` permission rule decide whether
+the model is told about it at all, so both are reported as ``advertised``.
 """
 
 from __future__ import annotations
 
+import fnmatch
+import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 try:
     import yaml  # type: ignore
@@ -23,111 +39,341 @@ from . import config
 # OpenCode skill IDs are lowercase alphanumeric with dashes/underscores.
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 
-# Built-in OpenCode skills provided by the runtime. These IDs are reserved and
-# must not be shadowed by user SKILL.md files, but they are always available for
-# selection in tasks and the TUI.
-BUILTIN_SKILLS: list[dict[str, Any]] = [
-    {
-        "name": "code-audit",
-        "description": "Perform a production-readiness code audit on changes made in the current session. Checks thread safety, race conditions, security risks, error handling, resource leaks, test coverage, and documentation/traceability.",
-        "builtin": True,
-    },
-    {
-        "name": "android-design-guidelines",
-        "description": "Material Design 3 and Android platform guidelines. Use when building Android apps with Jetpack Compose or XML layouts, implementing Material You, navigation, or accessibility.",
-        "builtin": True,
-    },
-    {
-        "name": "find-skills",
-        "description": "Helps users discover and install agent skills when they ask questions like 'how do I do X', 'find a skill for X', or express interest in extending capabilities.",
-        "builtin": True,
-    },
-]
+# Perun's own archive for a skill that was switched off by moving its directory
+# out of a scanned source. It lives beside the global skills so a restore is a
+# move back, and it is never scanned by OpenCode.
+ARCHIVE_DIRNAME = "skills_archive"
 
-# Built-in OpenCode tools. These are always available.
+# Compatibility sources OpenCode reads in addition to its own directories. The
+# order matters: later roots win on a duplicate id.
+COMPAT_GLOBAL_DIRS: tuple[tuple[str, ...], ...] = ((".claude", "skills"), (".agents", "skills"))
+COMPAT_PROJECT_DIRS: tuple[tuple[str, ...], ...] = ((".claude", "skills"), (".agents", "skills"))
+
+# Skills shipped inside OpenCode itself. They have no path on disk, cannot be
+# removed or edited, and can only be hidden with a ``skill`` permission rule.
+# This list is a snapshot: re-check it when the OpenCode version changes, and
+# prefer a disk skill over a bundled one with the same id.
+BUNDLED_SKILLS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "opencode",
+        "description": "Use this skill for any question about OpenCode itself, including how OpenCode works, "
+        "using or configuring it, migrating between versions, troubleshooting it, developing plugins or "
+        "integrations, and contributing to the OpenCode codebase. Also use it for OpenCode agents, commands, "
+        "skills, tools, permissions, MCP servers, providers, models, themes, keybinds, formatters, the CLI, "
+        "TUI, desktop app, and web app.",
+    },
+    {
+        "id": "report",
+        "description": "Use when the user wants to report an OpenCode issue or bug. Collect standard "
+        "diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI.",
+    },
+)
+
+# The documented built-in tool set. ``lsp``/``apply_patch``/``bash`` are gone on
+# purpose: the current OpenCode calls them ``patch`` and ``shell`` and no longer
+# documents an ``lsp`` tool, so listing the old names would put tools in the
+# dashboard that an agent is never offered.
 BUILTIN_TOOLS: list[dict[str, Any]] = [
-    {"name": "bash", "description": "Run shell commands."},
-    {"name": "edit", "description": "Edit existing files with exact replacements."},
-    {"name": "write", "description": "Create or overwrite files."},
-    {"name": "read", "description": "Read file contents."},
-    {"name": "grep", "description": "Search file contents with regex."},
-    {"name": "glob", "description": "Find files by glob pattern."},
-    {"name": "lsp", "description": "Query LSP servers (experimental)."},
-    {"name": "apply_patch", "description": "Apply patch files to the codebase."},
-    {"name": "skill", "description": "Load an agent skill."},
-    {"name": "webfetch", "description": "Fetch a web page by URL."},
-    {"name": "websearch", "description": "Search the web."},
+    {"name": "read", "description": "Read a file or a non-recursive directory listing."},
+    {"name": "write", "description": "Create or overwrite a text file."},
+    {"name": "edit", "description": "Replace text in an existing file."},
+    {"name": "patch", "description": "Apply a multi-file patch."},
+    {"name": "grep", "description": "Search file contents with a regular expression."},
+    {"name": "glob", "description": "Find file paths from a glob pattern."},
+    {"name": "shell", "description": "Run a command in the host shell."},
+    {"name": "webfetch", "description": "Fetch one HTTP(S) URL."},
+    {"name": "websearch", "description": "Search the selected web search provider."},
+    {"name": "generate_image", "description": "Generate or edit an image (experimental)."},
     {"name": "question", "description": "Ask the user a question."},
+    {"name": "skill", "description": "Load an agent skill by id."},
+    {"name": "subagent", "description": "Start a child session with a subagent."},
+    {"name": "execute", "description": "Run JavaScript in Code Mode against the tool catalogue."},
+    {"name": "browser", "description": "Control the browser attached by the desktop app."},
 ]
 
+# Perun's MCP server contributes these; they exist only when it is configured.
+PERUN_MCP_TOOLS: list[dict[str, Any]] = [
+    {"name": "perun_grep", "description": "Fast regex content search across a project."},
+    {"name": "perun_ast_grep", "description": "Structural code search across a project."},
+    {"name": "perun_global_grep", "description": "Regex content search across all registered projects."},
+    {"name": "perun_global_ast_grep", "description": "Structural search across all registered projects."},
+    {"name": "perun_unified_search", "description": "Vector memory + grep + ast-grep in one search."},
+]
 
-def _read_skill_manifest(md: Path) -> dict[str, Any] | None:
-    """Parse a SKILL.md front matter; return None if it is not a valid skill."""
-    try:
-        text = md.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
-        if not lines or lines[0].strip() != "---":
-            return None
-        front: list[str] = []
-        for line in lines[1:]:
-            if line.strip() == "---":
-                break
-            front.append(line)
-        data = yaml.safe_load("\n".join(front)) or {} if yaml else {}
-    except Exception:
-        return None
-    name = str(data.get("name") or "").strip()
-    if not name or not _SKILL_NAME_RE.match(name):
-        return None
-    return {
-        "name": name,
-        "description": str(data.get("description") or "").strip(),
-        "path": str(md),
-    }
+_TOOL_SUFFIXES = (".ts", ".js", ".mjs")
 
 
-def discover_skills(project_path: str | Path | None = None) -> list[dict[str, Any]]:
-    """Return all available OpenCode skills for a project.
+# ----------------------------------------------------------------- reading ---
+def _home() -> Path:
+    """The user home a compatibility source hangs off (patched in tests)."""
+    return Path.home()
 
-    Skills are discovered from the global OpenCode config directory and from the
-    project-local ``.opencode/skills`` directory. Each skill is represented by a
-    ``SKILL.md`` file with YAML front matter containing ``name`` and ``description``.
-    Project-local skills take precedence over global skills with the same name.
-    Runtime built-in skills are always appended last and cannot be shadowed by
-    disk-based skills.
-    """
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
 
-    def _collect(root: Path, *, project_local: bool) -> None:
-        if not root.is_dir():
-            return
-        for skill_dir in root.iterdir():
-            if not skill_dir.is_dir():
-                continue
-            md = skill_dir / "SKILL.md"
-            if not md.is_file():
-                continue
-            data = _read_skill_manifest(md)
-            if not data or data["name"] in seen:
-                continue
-            seen.add(data["name"])
-            data["project_local"] = project_local
-            out.append(data)
-
-    if project_path:
-        _collect(Path(project_path) / config.PROJECT_SKILLS_DIR, project_local=True)
-    _collect(config.GLOBAL_SKILLS_DIR, project_local=False)
-
-    # Append runtime built-ins that are not already provided on disk.
-    for s in BUILTIN_SKILLS:
-        if s["name"] not in seen:
-            seen.add(s["name"])
-            out.append({**s, "project_local": False})
-
+def _config_documents(project_path: str | Path | None) -> list[Path]:
+    """opencode.json(c) files that can contribute skills, lowest priority first."""
+    out: list[Path] = []
+    for base in (config.OPENCODE_CONFIG_DIR, Path(project_path) if project_path else None):
+        if not base:
+            continue
+        for name in ("opencode.json", "opencode.jsonc"):
+            path = base / name
+            if path.is_file() and path not in out:
+                out.append(path)
     return out
 
 
+def _load_config(path: Path) -> dict[str, Any]:
+    """Parse one config file, tolerating the comments a ``.jsonc`` may carry."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        # Strip // and /* */ comments and trailing commas; good enough for a
+        # config we only read a couple of keys out of.
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+        text = re.sub(r",(\s*[}\]])", r"\1", text)
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _front_matter(text: str) -> dict[str, Any]:
+    """The YAML front matter of a SKILL.md, or an empty mapping."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    body: list[str] = []
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        body.append(line)
+    else:
+        return {}
+    if not yaml:
+        return {}
+    try:
+        data = yaml.safe_load("\n".join(body)) or {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _autoinvoke(data: dict[str, Any]) -> bool:
+    """Whether the frontmatter lets OpenCode advertise this skill to the model."""
+    metadata = data.get("metadata") or {}
+    if isinstance(metadata, dict) and metadata.get("opencode/autoinvoke") is False:
+        return False
+    return data.get("disable-model-invocation") is not True
+
+
+def _read_skill(md: Path, *, skill_id: str, source: str, project_local: bool) -> dict[str, Any] | None:
+    """One skill entry, or ``None`` when the file is not a usable skill."""
+    try:
+        text = md.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    data = _front_matter(text)
+    if not data and not text.startswith("---"):
+        # A flat markdown file with no front matter is still a skill body.
+        data = {}
+    description = str(data.get("description") or "").strip()
+    display = str(data.get("name") or "").strip() or skill_id
+    return {
+        "id": skill_id,
+        # ``name`` is the id on purpose: a task emits ``/<name>`` and OpenCode
+        # resolves an id, not the label. ``display_name`` carries the label.
+        "name": skill_id,
+        "display_name": display,
+        "description": description,
+        "path": str(md),
+        "source": source,
+        "project_local": project_local,
+        "builtin": source == "bundled",
+        "archived": source == "archived",
+        "autoinvoke": _autoinvoke(data),
+    }
+
+
+def _scan_root(root: Path, *, source: str, project_local: bool, depth: int = 0) -> list[dict[str, Any]]:
+    """Skills under one source root, following OpenCode's layout rules.
+
+    A root may hold flat ``*.md`` skills and/or ``<dir>/SKILL.md`` skills nested
+    up to six levels. A directory that contains ``SKILL.md`` is one skill and is
+    not searched further.
+    """
+    out: list[dict[str, Any]] = []
+    if depth > 6 or not root.is_dir():
+        return out
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return out
+    for path in entries:
+        if path.name.startswith(".") or path.name == "node_modules":
+            continue
+        if path.is_dir():
+            md = path / "SKILL.md"
+            if md.is_file():
+                entry = _read_skill(md, skill_id=path.name, source=source, project_local=project_local)
+                if entry:
+                    out.append(entry)
+                continue
+            # A grouping directory: only its own SKILL.md children count.
+            out.extend(_scan_root(path, source=source, project_local=project_local, depth=depth + 1))
+            continue
+        if depth == 0 and path.suffix.lower() == ".md" and path.name != "SKILL.md":
+            entry = _read_skill(path, skill_id=path.stem, source=source, project_local=project_local)
+            if entry:
+                out.append(entry)
+    return out
+
+
+def _resolve_skill_source(entry: str, project_path: str | Path | None) -> tuple[Path | None, str]:
+    """Resolve one ``skills`` config entry to a local root, or flag a catalog."""
+    value = str(entry or "").strip()
+    if not value:
+        return None, ""
+    if value.startswith(("http://", "https://")):
+        return None, "catalog"
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        # Documented: relative entries resolve against the active working
+        # directory, not the config file.
+        path = (Path(project_path) if project_path else Path.cwd()) / path
+    return path, "config"
+
+
+def _permission_rules(project_path: str | Path | None) -> list[tuple[str, str]]:
+    """``skill`` permission rules in evaluation order (last match wins)."""
+    rules: list[tuple[str, str]] = []
+    for doc in _config_documents(project_path):
+        for rule in _load_config(doc).get("permissions") or []:
+            if not isinstance(rule, dict) or rule.get("action") != "skill":
+                continue
+            resource = str(rule.get("resource") or "*")
+            effect = str(rule.get("effect") or "").lower()
+            if effect in ("allow", "ask", "deny"):
+                rules.append((resource, effect))
+    return rules
+
+
+def _permission_effect(rules: Iterable[tuple[str, str]], skill_id: str) -> str:
+    effect = ""
+    for pattern, value in rules:
+        if fnmatch.fnmatchcase(skill_id, pattern):
+            effect = value
+    return effect
+
+
+def _bundled_entry(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["id"],
+        "display_name": row["id"],
+        "description": str(row.get("description") or ""),
+        "path": "",
+        "source": "bundled",
+        "project_local": False,
+        "builtin": True,
+        "archived": False,
+        "autoinvoke": True,
+    }
+
+
+def _archived_entries() -> list[dict[str, Any]]:
+    """Skills Perun parked in its own archive: present on disk, not discoverable."""
+    root = config.OPENCODE_CONFIG_DIR / ARCHIVE_DIRNAME
+    out: list[dict[str, Any]] = []
+    for entry in _scan_root(root, source="archived", project_local=False):
+        out.append(entry)
+    return out
+
+
+# ---------------------------------------------------------------- skills ----
+def discover_skills(project_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Every skill OpenCode could see for *project_path*, plus what is archived.
+
+    Each entry carries ``source`` (bundled/compat/global/project/config/archived),
+    the ``permission`` effect that applies to it, and ``advertised`` — the single
+    flag that answers "will the model be told this exists?".
+    """
+    found: dict[str, dict[str, Any]] = {}
+
+    def _add(entries: Iterable[dict[str, Any]]) -> None:
+        for entry in entries:
+            found[entry["id"]] = entry  # later source wins, as in OpenCode
+
+    # 1. bundled (lowest precedence)
+    _add(_bundled_entry(row) for row in BUNDLED_SKILLS)
+
+    # 2 + 3. compatibility directories, global then project
+    home = _home()
+    for parts in COMPAT_GLOBAL_DIRS:
+        _add(_scan_root(home.joinpath(*parts), source="compat", project_local=False))
+    if project_path:
+        base = Path(project_path)
+        for parts in COMPAT_PROJECT_DIRS:
+            _add(_scan_root(base.joinpath(*parts), source="compat", project_local=True))
+
+    # 4. the global OpenCode skills directory
+    _add(_scan_root(config.GLOBAL_SKILLS_DIR, source="global", project_local=False))
+
+    # 5. the project's own skills directory
+    if project_path:
+        _add(_scan_root(Path(project_path) / config.PROJECT_SKILLS_DIR, source="project", project_local=True))
+
+    # 6. explicit ``skills`` entries in opencode.json (highest precedence)
+    catalogs: list[str] = []
+    for doc in _config_documents(project_path):
+        for value in _load_config(doc).get("skills") or []:
+            root, kind = _resolve_skill_source(str(value), project_path)
+            if kind == "catalog":
+                catalogs.append(str(value))
+            elif root is not None:
+                _add(_scan_root(root, source="config", project_local=bool(project_path)))
+
+    rules = _permission_rules(project_path)
+    live = []
+    for entry in found.values():
+        effect = _permission_effect(rules, entry["id"])
+        advertised = bool(entry["description"]) and entry["autoinvoke"] and effect != "deny"
+        live.append({**entry, "permission": effect, "advertised": advertised})
+
+    # Archived skills are listed after the live ones and are never advertised;
+    # a live skill with the same id wins, because that is what OpenCode loads.
+    archived = [a for a in _archived_entries() if a["id"] not in found]
+    for entry in archived:
+        entry.update({"permission": "", "advertised": False})
+
+    rows = sorted(live, key=lambda e: (e["id"], e["source"])) + sorted(archived, key=lambda e: e["id"])
+    if catalogs:
+        # A URL catalog cannot be enumerated without fetching it, so say so
+        # instead of pretending it contributes nothing.
+        rows.append({
+            "id": "",
+            "name": "",
+            "display_name": catalogs[0],
+            "description": "HTTP skills catalog — contents are fetched by OpenCode, not listed here.",
+            "path": "",
+            "source": "catalog",
+            "project_local": False,
+            "builtin": False,
+            "archived": False,
+            "autoinvoke": True,
+            "permission": "",
+            "advertised": None,
+            "catalogs": catalogs,
+        })
+    return rows
+
+
+# ----------------------------------------------------------------- tools ----
 def _tool_name_from_path(path: Path) -> str:
     return path.stem
 
@@ -145,73 +391,80 @@ def _export_names(text: str) -> list[str]:
     return names
 
 
+def perun_mcp_configured(project_path: str | Path | None = None) -> bool:
+    """Whether a ``perun`` MCP server is declared in any config we can read."""
+    for doc in _config_documents(project_path):
+        mcp = _load_config(doc).get("mcp") or {}
+        if isinstance(mcp, dict):
+            servers = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else mcp
+            if isinstance(servers, dict) and "perun" in servers:
+                return True
+    return False
+
+
 def discover_tools(project_path: str | Path | None = None) -> list[dict[str, Any]]:
-    """Return all tools available to OpenCode for a project.
+    """Every tool an agent can be offered, with where it comes from.
 
-    Combines the documented built-in tool set with custom TypeScript/JavaScript
-    tool definitions found under ``~/.config/opencode/tools/`` and the project-local
-    ``.opencode/tools/`` directory. Multiple named exports in one file become
-    ``filename_exportname`` tools.
+    Built-ins are the documented name set, Perun's search tools appear only when
+    its MCP server is actually configured, and custom tools are found under the
+    project and global ``tool``/``tools`` directories — both spellings, because
+    builds have shipped with each.
     """
-    from . import grep
-
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     for t in BUILTIN_TOOLS:
+        if t["name"] in seen:
+            continue
         seen.add(t["name"])
-        out.append({**t, "project_local": False, "builtin": True})
+        out.append({**t, "source": "builtin", "builtin": True, "project_local": False})
 
-    # Perun bundled search tools (no external MCP server required).
-    perun_search_tools = [
-        {"name": "perun_grep", "description": "Fast regex content search across the project (ripgrep + Python fallback)."},
-        {"name": "perun_ast_grep", "description": "Structural code search across the project (ast-grep + Python fallback)."},
-        {"name": "perun_global_grep", "description": "Fast regex content search across all registered projects (ripgrep + Python fallback)."},
-        {"name": "perun_global_ast_grep", "description": "Structural code search across all registered projects (ast-grep + Python fallback)."},
-        {"name": "perun_unified_search", "description": "Unified cross-project search: vector memory + grep + ast-grep."},
-    ]
-    for t in perun_search_tools:
-        if t["name"] not in seen:
+    if perun_mcp_configured(project_path):
+        for t in PERUN_MCP_TOOLS:
+            if t["name"] in seen:
+                continue
             seen.add(t["name"])
-            out.append({**t, "project_local": False, "builtin": True})
+            out.append({**t, "source": "mcp", "builtin": False, "project_local": False})
 
     def _collect(root: Path, *, project_local: bool) -> None:
         if not root.is_dir():
             return
-        for path in root.iterdir():
-            if path.is_file() and path.suffix in (".ts", ".js", ".mjs"):
-                base = _tool_name_from_path(path)
-                names: list[str] = []
-                has_default = False
-                try:
-                    text = path.read_text(encoding="utf-8", errors="replace")
-                    extra = _export_names(text)
-                    # Detect a default export so the file itself becomes a tool.
-                    if "default" in extra or base in extra:
-                        has_default = True
-                    named = [e for e in extra if e not in ("default", "tool", base)]
-                    if has_default:
-                        names.append(base)
-                    for n in named:
-                        names.append(f"{base}_{n}")
-                    # If no recognizable exports, fall back to the file name.
-                    if not names:
-                        names.append(base)
-                except OSError:
-                    names = [base]
-                for name in names:
-                    if name in seen:
-                        continue
-                    seen.add(name)
-                    out.append({
-                        "name": name,
-                        "description": f"Custom tool from {path.name}.",
-                        "path": str(path),
-                        "project_local": project_local,
-                        "builtin": False,
-                    })
+        for path in sorted(root.iterdir(), key=lambda p: p.name):
+            if not (path.is_file() and path.suffix in _TOOL_SUFFIXES):
+                continue
+            base = _tool_name_from_path(path)
+            names: list[str] = []
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+                extra = _export_names(text)
+                # Detect a default export so the file itself becomes a tool.
+                has_default = "default" in extra or base in extra
+                named = [e for e in extra if e not in ("default", "tool", base)]
+                if has_default:
+                    names.append(base)
+                for n in named:
+                    names.append(f"{base}_{n}")
+                # If no recognizable exports, fall back to the file name.
+                if not names:
+                    names.append(base)
+            except OSError:
+                names = [base]
+            for name in names:
+                if name in seen:
+                    continue
+                seen.add(name)
+                out.append({
+                    "name": name,
+                    "description": f"Custom tool from {path.name}.",
+                    "path": str(path),
+                    "source": "project" if project_local else "global",
+                    "project_local": project_local,
+                    "builtin": False,
+                })
 
     if project_path:
-        _collect(Path(project_path) / ".opencode" / "tools", project_local=True)
-    _collect(config.OPENCODE_CONFIG_DIR / "tools", project_local=False)
+        for dirname in ("tool", "tools"):
+            _collect(Path(project_path) / ".opencode" / dirname, project_local=True)
+    for dirname in ("tool", "tools"):
+        _collect(config.OPENCODE_CONFIG_DIR / dirname, project_local=False)
     return out

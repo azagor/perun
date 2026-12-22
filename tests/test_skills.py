@@ -1,52 +1,196 @@
-"""Tests for perun.skills discovery."""
+"""Tests for perun.skills discovery.
 
+The inventory is what the dashboard shows and what a task may name, so every
+claim is checked against a path. The regression these replace: the module
+asserted three "builtin" skills that had been moved to ``skills_archive`` (so
+OpenCode could not see them) and omitted the two OpenCode actually ships.
+"""
+
+import json
 from pathlib import Path
 
-from perun import skills
+from perun import config, skills
 
 
-def test_builtin_tools_is_non_empty():
-    assert len(skills.BUILTIN_TOOLS) > 0
+def _skill_md(directory: Path, *, name: str = "", description: str = "A skill", extra: str = "") -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    body = f"---\nname: {name or directory.name}\ndescription: {description}\n{extra}---\n\nthe body\n"
+    md = directory / "SKILL.md"
+    md.write_text(body, encoding="utf-8")
+    return md
+
+
+def _isolate(monkeypatch, tmp_path, *, config_dir: Path | None = None) -> None:
+    """Point every global source at empty temp dirs so tests see only fixtures."""
+    cfg = config_dir or (tmp_path / "cfg")
+    cfg.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(config, "OPENCODE_CONFIG_DIR", cfg)
+    monkeypatch.setattr(config, "GLOBAL_SKILLS_DIR", cfg / "skills")
+    monkeypatch.setattr(skills, "_home", lambda: tmp_path / "home")
+    (tmp_path / "home").mkdir(exist_ok=True)
+
+
+def test_builtin_tools_use_the_documented_names():
     names = {t["name"] for t in skills.BUILTIN_TOOLS}
-    assert "read" in names
-    assert "bash" in names
+    assert {"read", "write", "edit", "shell", "patch"} <= names
+    # The old names shipped for a version that no longer exists.
+    assert "bash" not in names
+    assert "lsp" not in names
 
 
-def test_builtin_skills_are_returned(monkeypatch):
-    # Ensure built-in skills are surfaced even when the global skills dir is empty.
-    from perun import config
-    monkeypatch.setattr(config, "GLOBAL_SKILLS_DIR", Path("/nonexistent/skills"))
-    result = skills.discover_skills(project_path=None)
-    names = {s["name"] for s in result}
-    assert "code-audit" in names
-    assert "android-design-guidelines" in names
-    assert "find-skills" in names
-    for s in result:
-        if s["name"] in {"code-audit", "android-design-guidelines", "find-skills"}:
-            assert s.get("builtin") is True
+def test_no_skill_is_invented_without_a_path(tmp_path, monkeypatch):
+    """A hardcoded list used to advertise skills that had been archived away."""
+    _isolate(monkeypatch, tmp_path)
+    ids = {s["id"] for s in skills.discover_skills(project_path=None)}
+    assert "code-audit" not in ids
+    assert "android-design-guidelines" not in ids
+    assert "find-skills" not in ids
+    # Only the bundled pair has no path, and it is labelled as such.
+    for entry in skills.discover_skills(project_path=None):
+        if not entry["path"]:
+            assert entry["source"] in ("bundled", "catalog")
 
 
-def test_discover_skills_global(tmp_path, monkeypatch):
-    base = tmp_path / "skills"
-    skill_dir = base / "test-skill"
-    skill_dir.mkdir(parents=True)
-    skill_dir.joinpath("SKILL.md").write_text(
-        "---\nname: test-skill\ndescription: A test skill\n---\n\nbody\n",
+def test_bundled_skills_are_reported_as_bundled(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    bundled = {i for i, s in rows.items() if s["source"] == "bundled"}
+    assert bundled == {"opencode", "report"}
+    assert rows["opencode"]["advertised"] is True
+
+
+def test_discover_skills_global_and_flat(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "test-skill")
+    (config.GLOBAL_SKILLS_DIR / "flat-skill.md").write_text(
+        "---\nname: Flat\ndescription: a flat skill\n---\nbody\n", encoding="utf-8"
+    )
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert rows["test-skill"]["source"] == "global"
+    assert rows["flat-skill"]["advertised"] is True
+
+
+def test_skill_id_is_path_derived_and_name_is_display_only(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "git-release", name="Git Release")
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert "git-release" in rows
+    # ``name`` stays the id because a task emits /<name>, and OpenCode resolves ids.
+    assert rows["git-release"]["name"] == "git-release"
+    assert rows["git-release"]["display_name"] == "Git Release"
+
+
+def test_project_skill_shadows_a_global_one(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "dup", description="global copy")
+    _skill_md(tmp_path / ".opencode" / "skills" / "dup", description="project copy")
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=tmp_path)}
+    assert rows["dup"]["source"] == "project"
+    assert rows["dup"]["description"] == "project copy"
+
+
+def test_compat_directories_are_discovered(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(tmp_path / "home" / ".claude" / "skills" / "claude-skill")
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert rows["claude-skill"]["source"] == "compat"
+
+
+def test_archived_skill_is_listed_as_not_advertised(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(config.OPENCODE_CONFIG_DIR / "skills_archive" / "old-skill")
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert rows["old-skill"]["archived"] is True
+    assert rows["old-skill"]["advertised"] is False
+
+
+def test_autoinvoke_false_still_lists_the_skill_but_hides_it(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(
+        config.GLOBAL_SKILLS_DIR / "quiet",
+        extra="metadata:\n  opencode/autoinvoke: false\n",
+    )
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert rows["quiet"]["autoinvoke"] is False
+    assert rows["quiet"]["advertised"] is False
+
+
+def test_skill_permission_deny_hides_the_skill(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "blocked")
+    (tmp_path / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "skill", "resource": "*", "effect": "allow"},
+                                    {"action": "skill", "resource": "blocked", "effect": "deny"}]}),
         encoding="utf-8",
     )
-    from perun import config
-    monkeypatch.setattr(config, "GLOBAL_SKILLS_DIR", base)
-    result = skills.discover_skills(project_path=None)
-    names = {s["name"] for s in result}
-    assert "test-skill" in names
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=tmp_path)}
+    assert rows["blocked"]["permission"] == "deny"
+    assert rows["blocked"]["advertised"] is False
 
 
-def test_discover_tools_project_local(tmp_path):
+def test_skill_permission_ask_keeps_it_advertised(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "asking")
+    (tmp_path / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "skill", "resource": "ask*", "effect": "ask"}]}),
+        encoding="utf-8",
+    )
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=tmp_path)}
+    assert rows["asking"]["permission"] == "ask"
+    assert rows["asking"]["advertised"] is True
+
+
+def test_config_skills_array_adds_a_local_source(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    extra = tmp_path / "team-skills"
+    _skill_md(extra / "from-config")
+    (tmp_path / "opencode.json").write_text(json.dumps({"skills": ["./team-skills"]}), encoding="utf-8")
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=tmp_path)}
+    assert rows["from-config"]["source"] == "config"
+
+
+def test_http_skill_catalog_is_reported_not_guessed(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    (tmp_path / "opencode.json").write_text(
+        json.dumps({"skills": ["https://example.com/opencode/skills/"]}), encoding="utf-8"
+    )
+    rows = skills.discover_skills(project_path=tmp_path)
+    catalog = [r for r in rows if r["source"] == "catalog"]
+    assert len(catalog) == 1
+    assert catalog[0]["advertised"] is None
+    assert catalog[0]["catalogs"] == ["https://example.com/opencode/skills/"]
+
+
+def test_perun_mcp_tools_appear_only_when_the_server_is_configured(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    names = {t["name"] for t in skills.discover_tools(project_path=tmp_path)}
+    assert "perun_grep" not in names
+
+    (tmp_path / "opencode.json").write_text(
+        json.dumps({"mcp": {"servers": {"perun": {"type": "local", "command": ["python"]}}}}),
+        encoding="utf-8",
+    )
+    assert skills.perun_mcp_configured(project_path=tmp_path) is True
+    names = {t["name"] for t in skills.discover_tools(project_path=tmp_path)}
+    assert "perun_grep" in names
+
+
+def test_discover_tools_reads_both_tool_spellings(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    for dirname in ("tool", "tools"):
+        directory = tmp_path / ".opencode" / dirname
+        directory.mkdir(parents=True)
+        directory.joinpath(f"{dirname}-made.ts").write_text("export default tool({});\n", encoding="utf-8")
+    names = {t["name"] for t in skills.discover_tools(project_path=tmp_path)}
+    assert {"tool-made", "tools-made"} <= names
+
+
+def test_discover_tools_project_local(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
     tools_dir = tmp_path / ".opencode" / "tools"
     tools_dir.mkdir(parents=True)
     tools_dir.joinpath("database.ts").write_text(
-        "export default tool({ description: 'Query DB' });\n",
-        encoding="utf-8",
+        "export default tool({ description: 'Query DB' });\n", encoding="utf-8"
     )
     result = skills.discover_tools(project_path=str(tmp_path))
     names = {t["name"] for t in result}
@@ -54,23 +198,22 @@ def test_discover_tools_project_local(tmp_path):
     assert "read" in names  # built-in still present
 
 
-def test_discover_tools_ignores_non_tool_files(tmp_path):
+def test_discover_tools_ignores_non_tool_files(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
     tools_dir = tmp_path / ".opencode" / "tools"
     tools_dir.mkdir(parents=True)
     tools_dir.joinpath("readme.md").write_text("not a tool", encoding="utf-8")
-    result = skills.discover_tools(project_path=str(tmp_path))
-    names = {t["name"] for t in result}
+    names = {t["name"] for t in skills.discover_tools(project_path=str(tmp_path))}
     assert "readme" not in names
 
 
-def test_discover_tools_multiple_exports(tmp_path):
+def test_discover_tools_multiple_exports(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
     tools_dir = tmp_path / ".opencode" / "tools"
     tools_dir.mkdir(parents=True)
     tools_dir.joinpath("math.ts").write_text(
-        "export const add = tool(...);\nexport const multiply = tool(...);\n",
-        encoding="utf-8",
+        "export const add = tool(...);\nexport const multiply = tool(...);\n", encoding="utf-8"
     )
-    result = skills.discover_tools(project_path=str(tmp_path))
-    names = {t["name"] for t in result}
+    names = {t["name"] for t in skills.discover_tools(project_path=str(tmp_path))}
     assert "math_add" in names
     assert "math_multiply" in names
