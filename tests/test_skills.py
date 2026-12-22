@@ -28,6 +28,16 @@ def _isolate(monkeypatch, tmp_path, *, config_dir: Path | None = None) -> None:
     monkeypatch.setattr(config, "GLOBAL_SKILLS_DIR", cfg / "skills")
     monkeypatch.setattr(skills, "_home", lambda: tmp_path / "home")
     (tmp_path / "home").mkdir(exist_ok=True)
+    # Ancestor scanning is real behaviour, but the real ancestors of a temp dir
+    # belong to the developer's machine. Keep the chain inside tmp_path so a
+    # stray ~/.claude/skills cannot decide a test.
+    root = tmp_path.resolve()
+    real_roots = skills._project_roots
+
+    def _bounded(project_path):
+        return [p for p in real_roots(project_path) if p == root or root in p.parents]
+
+    monkeypatch.setattr(skills, "_project_roots", _bounded)
 
 
 def test_builtin_tools_use_the_documented_names():
@@ -113,6 +123,65 @@ def test_autoinvoke_false_still_lists_the_skill_but_hides_it(tmp_path, monkeypat
     rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
     assert rows["quiet"]["autoinvoke"] is False
     assert rows["quiet"]["advertised"] is False
+
+
+def test_autoinvoke_true_beats_disable_model_invocation(tmp_path, monkeypatch):
+    """The documented precedence: opencode/autoinvoke wins when both are set.
+
+    Reading them the other way round hid a skill the model is offered.
+    """
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(
+        config.GLOBAL_SKILLS_DIR / "both-on",
+        extra="metadata:\n  opencode/autoinvoke: true\ndisable-model-invocation: true\n",
+    )
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert rows["both-on"]["autoinvoke"] is True
+    assert rows["both-on"]["advertised"] is True
+
+
+def test_autoinvoke_false_beats_an_allowing_alias(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(
+        config.GLOBAL_SKILLS_DIR / "both-off",
+        extra="metadata:\n  opencode/autoinvoke: false\ndisable-model-invocation: false\n",
+    )
+    rows = {s["id"]: s for s in skills.discover_skills(project_path=None)}
+    assert rows["both-off"]["advertised"] is False
+
+
+def test_a_skill_above_the_project_is_found(tmp_path, monkeypatch):
+    """OpenCode searches project sources from the current directory to the root."""
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "b" / "proj"
+    project.mkdir(parents=True)
+    _skill_md(tmp_path / ".opencode" / "skills" / "shared")
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["shared"]["source"] == "project"
+    assert rows["shared"]["advertised"] is True
+
+
+def test_the_nearest_directory_wins_on_a_duplicate_id(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    _skill_md(tmp_path / ".opencode" / "skills" / "dup", description="ancestor copy")
+    _skill_md(project / ".opencode" / "skills" / "dup", description="project copy")
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["dup"]["description"] == "project copy"
+
+
+def test_a_config_in_an_ancestor_contributes_skills(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    team = tmp_path / "team-skills"
+    _skill_md(team / "from-ancestor-config")
+    (tmp_path / "opencode.json").write_text(
+        json.dumps({"skills": [str(team)]}), encoding="utf-8"
+    )
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["from-ancestor-config"]["source"] == "config"
 
 
 def test_skill_permission_deny_hides_the_skill(tmp_path, monkeypatch):

@@ -6,6 +6,14 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The skill inventory no longer hides skills OpenCode can see.** Three
+  documented behaviours were missing: project sources and project configs are
+  searched from the filesystem root down to the project (a skill or a `skills`
+  entry in an ancestor directory was invisible), `opencode/autoinvoke` now wins
+  over `disable-model-invocation` when both are set (a skill OpenCode advertises
+  was reported hidden and dropped from the task picker), and the retired
+  `_SKILL_NAME_RE` admission rule is gone - v2 does not enforce that pattern, so
+  a skill it loads is now reported rather than dropped.
 * **The v0.22.6 changelog body and its bundled release notes are restored.** The
   0.22.6 changelog edit inserted a second `## Unreleased` heading instead of moving
   the section body, so `## v0.22.6` was left empty and `perun/release_notes.json`

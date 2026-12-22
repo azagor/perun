@@ -6,7 +6,8 @@ source OpenCode documents, lowest precedence first, and a later source wins on a
 duplicate id (the same rule OpenCode applies):
 
     bundled < ~/.claude, ~/.agents < ~/.config/opencode/skills
-            < project .opencode/skills, .claude, .agents
+            < project .opencode/skills, .claude, .agents (each from the
+              filesystem root down, so the nearest directory wins)
             < explicit ``skills`` entries in opencode.json
 
 Everything the old module claimed from a hardcoded list is derived from a file
@@ -36,18 +37,19 @@ except Exception:  # pragma: no cover - PyYAML is a declared dependency
 from . import config
 
 
-# OpenCode skill IDs are lowercase alphanumeric with dashes/underscores.
-_SKILL_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
+# OpenCode skill IDs are path-derived. The documented portable pattern is
+# ``^[a-z0-9]+(-[a-z0-9]+)*$``, but v2 does not enforce it, so discovery reports
+# whatever the directory is named rather than hiding a skill OpenCode would load.
 
 # Perun's own archive for a skill that was switched off by moving its directory
 # out of a scanned source. It lives beside the global skills so a restore is a
 # move back, and it is never scanned by OpenCode.
 ARCHIVE_DIRNAME = "skills_archive"
 
-# Compatibility sources OpenCode reads in addition to its own directories. The
-# order matters: later roots win on a duplicate id.
-COMPAT_GLOBAL_DIRS: tuple[tuple[str, ...], ...] = ((".claude", "skills"), (".agents", "skills"))
-COMPAT_PROJECT_DIRS: tuple[tuple[str, ...], ...] = ((".claude", "skills"), (".agents", "skills"))
+# Compatibility sources OpenCode reads in addition to its own directories: the
+# global pair, plus the same pair in each ancestor of the project. The order
+# matters: later roots win on a duplicate id.
+COMPAT_DIRS: tuple[tuple[str, ...], ...] = ((".claude", "skills"), (".agents", "skills"))
 
 # Skills shipped inside OpenCode itself. They have no path on disk, cannot be
 # removed or edited, and can only be hidden with a ``skill`` permission rule.
@@ -109,12 +111,26 @@ def _home() -> Path:
     return Path.home()
 
 
+def _project_roots(project_path: str | Path | None) -> list[Path]:
+    """The project and its ancestors, farthest first.
+
+    OpenCode searches project sources "from the current directory to the
+    filesystem root", and a later source wins on a duplicate id — so the chain
+    is walked root-first and the nearest directory is applied last.
+    """
+    if not project_path:
+        return []
+    base = Path(project_path).expanduser().resolve()
+    chain = [base, *base.parents]
+    chain.reverse()
+    return chain
+
+
 def _config_documents(project_path: str | Path | None) -> list[Path]:
     """opencode.json(c) files that can contribute skills, lowest priority first."""
     out: list[Path] = []
-    for base in (config.OPENCODE_CONFIG_DIR, Path(project_path) if project_path else None):
-        if not base:
-            continue
+    roots = [config.OPENCODE_CONFIG_DIR, *_project_roots(project_path)]
+    for base in roots:
         for name in ("opencode.json", "opencode.jsonc"):
             path = base / name
             if path.is_file() and path not in out:
@@ -165,10 +181,15 @@ def _front_matter(text: str) -> dict[str, Any]:
 
 
 def _autoinvoke(data: dict[str, Any]) -> bool:
-    """Whether the frontmatter lets OpenCode advertise this skill to the model."""
+    """Whether the frontmatter lets OpenCode advertise this skill to the model.
+
+    ``opencode/autoinvoke`` wins when both switches are present — that is what
+    the documented precedence says, and getting it backwards hides a skill the
+    model is in fact offered.
+    """
     metadata = data.get("metadata") or {}
-    if isinstance(metadata, dict) and metadata.get("opencode/autoinvoke") is False:
-        return False
+    if isinstance(metadata, dict) and "opencode/autoinvoke" in metadata:
+        return metadata.get("opencode/autoinvoke") is not False
     return data.get("disable-model-invocation") is not True
 
 
@@ -312,21 +333,20 @@ def discover_skills(project_path: str | Path | None = None) -> list[dict[str, An
     # 1. bundled (lowest precedence)
     _add(_bundled_entry(row) for row in BUNDLED_SKILLS)
 
-    # 2 + 3. compatibility directories, global then project
+    # 2 + 3. compatibility directories: global, then the project chain
     home = _home()
-    for parts in COMPAT_GLOBAL_DIRS:
+    chain = _project_roots(project_path)
+    for parts in COMPAT_DIRS:
         _add(_scan_root(home.joinpath(*parts), source="compat", project_local=False))
-    if project_path:
-        base = Path(project_path)
-        for parts in COMPAT_PROJECT_DIRS:
-            _add(_scan_root(base.joinpath(*parts), source="compat", project_local=True))
+        for root in chain:
+            _add(_scan_root(root.joinpath(*parts), source="compat", project_local=True))
 
     # 4. the global OpenCode skills directory
     _add(_scan_root(config.GLOBAL_SKILLS_DIR, source="global", project_local=False))
 
-    # 5. the project's own skills directory
-    if project_path:
-        _add(_scan_root(Path(project_path) / config.PROJECT_SKILLS_DIR, source="project", project_local=True))
+    # 5. the project's own skills directories, farthest ancestor first
+    for root in chain:
+        _add(_scan_root(root / config.PROJECT_SKILLS_DIR, source="project", project_local=True))
 
     # 6. explicit ``skills`` entries in opencode.json (highest precedence)
     catalogs: list[str] = []

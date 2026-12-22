@@ -922,11 +922,16 @@ Measured discovery of the skills and tools an agent actually receives.
 * `discover_skills()` - scans bundled, then the compatibility directories
   (`~/.claude/skills`, `~/.agents/skills`), then `~/.config/opencode/skills`,
   then the project's own sources, then the `skills` array of each
-  `opencode.json`; a later source wins on a duplicate id. The id is
+  `opencode.json`; a later source wins on a duplicate id. Project sources and
+  project configs are read for the project **and each of its ancestors**, from
+  the filesystem root down, because that is what OpenCode searches
+  (`_project_roots()`). The id is
   path-derived and is what a task emits as `/<id>`; the frontmatter `name` is
   only a display label. Every row carries `source`, `permission` and
   `advertised` - the single flag that answers "is the model told this exists?",
   after the autoinvoke frontmatter and the skill permission rules are applied.
+  `opencode/autoinvoke` wins over `disable-model-invocation` when both are set,
+  which is the documented precedence (`_autoinvoke()`).
 * `_permission_rules()` and `_permission_effect()` - `skill` permission rules in
   config order, last match wins, matched with `fnmatch` against the id.
 * `ARCHIVE_DIRNAME` - `skills_archive/` beside the global skills: a switched-off
