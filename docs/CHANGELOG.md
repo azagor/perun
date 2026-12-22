@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.7
+
+*Released 2026-12-22.*
+
 ### Fixed
 
 * **The release refuses the changelog shape that shipped v0.22.6 blank.** A second
