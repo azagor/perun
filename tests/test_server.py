@@ -1986,7 +1986,7 @@ def test_skills_and_tools_endpoints(client, tmp_path, monkeypatch):
     from perun import skills
 
     # Stub global skills/tools so the test doesn't depend on the user's home dir.
-    def fake_discover_skills(project_path=None):
+    def fake_discover_skills(project_path=None, **_):
         return [{"name": "audit", "description": "x", "project_local": False}]
 
     def fake_discover_tools(project_path=None):
@@ -2019,10 +2019,10 @@ def test_skills_endpoint_reports_a_config_it_cannot_parse(client, monkeypatch):
     """A short inventory must say when part of the config was unreadable."""
     from perun import skills
 
-    monkeypatch.setattr(skills, "discover_skills", lambda project_path=None: [])
+    monkeypatch.setattr(skills, "discover_skills", lambda project_path=None, **_ : [])
     monkeypatch.setattr(
         skills, "config_warnings",
-        lambda project_path=None: ["opencode.json could not be parsed; its skills are not applied"],
+        lambda project_path=None, **_ : ["opencode.json could not be parsed; its skills are not applied"],
     )
     body = client.get("/api/skills").json()
     assert body["count"] == 0

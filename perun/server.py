@@ -1184,9 +1184,10 @@ def api_list_skills(project: str = "") -> dict[str, Any]:
         p = registry.get_project(project)
         if p:
             path = p["path"]
-    skills_list = skills.discover_skills(path)
+    documents = skills.read_config_documents(path)
+    skills_list = skills.discover_skills(path, documents=documents)
     return _ok(skills=skills_list, count=len(skills_list),
-               warnings=skills.config_warnings(path))
+               warnings=skills.config_warnings(path, documents=documents))
 
 
 @app.get("/api/skills/{skill_id}")

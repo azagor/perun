@@ -174,20 +174,34 @@ def _read_config(path: Path) -> tuple[dict[str, Any], str]:
     return parsed, ""
 
 
-def _load_config(path: Path) -> dict[str, Any]:
-    return _read_config(path)[0]
+#: One config document as ``(path, parsed, status)``.
+ConfigDocument = tuple[Path, dict[str, Any], str]
 
 
-def config_warnings(project_path: str | Path | None = None) -> list[str]:
+def read_config_documents(project_path: str | Path | None = None) -> list[ConfigDocument]:
+    """Every config that could contribute, each read exactly once.
+
+    One inventory needs the same documents for its catalogs, its permission
+    rules and its warnings. Reading them once is what keeps a single request
+    from parsing every file three times.
+    """
+    return [(doc, *_read_config(doc)) for doc in _config_documents(project_path)]
+
+
+def config_warnings(
+    project_path: str | Path | None = None,
+    *,
+    documents: list[ConfigDocument] | None = None,
+) -> list[str]:
     """Config files that exist but could not be read or parsed.
 
     A config that silently yields nothing hides the skills, permissions and MCP
     servers it declares, so the dashboard is told instead of being shown a
     shorter, more confident inventory.
     """
+    docs = read_config_documents(project_path) if documents is None else documents
     warnings: list[str] = []
-    for doc in _config_documents(project_path):
-        _, status = _read_config(doc)
+    for doc, _data, status in docs:
         if status == "unreadable":
             warnings.append(f"{doc} exists but could not be read; its skills, permissions and MCP servers are not applied")
         elif status == "invalid":
@@ -306,11 +320,11 @@ def _resolve_skill_source(entry: str, project_path: str | Path | None) -> tuple[
     return path, "config"
 
 
-def _permission_rules(project_path: str | Path | None) -> list[tuple[str, str]]:
+def _permission_rules(documents: list[ConfigDocument]) -> list[tuple[str, str]]:
     """``skill`` permission rules in evaluation order (last match wins)."""
     rules: list[tuple[str, str]] = []
-    for doc in _config_documents(project_path):
-        for rule in _load_config(doc).get("permissions") or []:
+    for _doc, data, _status in documents:
+        for rule in data.get("permissions") or []:
             if not isinstance(rule, dict) or rule.get("action") != "skill":
                 continue
             resource = str(rule.get("resource") or "*")
@@ -353,12 +367,20 @@ def _archived_entries() -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- skills ----
-def discover_skills(project_path: str | Path | None = None) -> list[dict[str, Any]]:
+def discover_skills(
+    project_path: str | Path | None = None,
+    *,
+    documents: list[ConfigDocument] | None = None,
+) -> list[dict[str, Any]]:
     """Every skill OpenCode could see for *project_path*, plus what is archived.
 
     Each entry carries ``source`` (bundled/compat/global/project/config/archived),
     the ``permission`` effect that applies to it, and ``advertised`` — the single
     flag that answers "will the model be told this exists?".
+
+    *documents* is ``read_config_documents()`` when a caller needs the same files
+    for something else too (the warnings beside this list), so a request parses
+    each config once instead of twice.
     """
     found: dict[str, dict[str, Any]] = {}
 
@@ -385,16 +407,19 @@ def discover_skills(project_path: str | Path | None = None) -> list[dict[str, An
         _add(_scan_root(root / config.PROJECT_SKILLS_DIR, source="project", project_local=True))
 
     # 6. explicit ``skills`` entries in opencode.json (highest precedence)
+    documents = (
+        read_config_documents(project_path) if documents is None else documents
+    )
     catalogs: list[str] = []
-    for doc in _config_documents(project_path):
-        for value in _load_config(doc).get("skills") or []:
+    for _doc, data, _status in documents:
+        for value in data.get("skills") or []:
             root, kind = _resolve_skill_source(str(value), project_path)
             if kind == "catalog":
                 catalogs.append(str(value))
             elif root is not None:
                 _add(_scan_root(root, source="config", project_local=bool(project_path)))
 
-    rules = _permission_rules(project_path)
+    rules = _permission_rules(documents)
     live = []
     for entry in found.values():
         effect = _permission_effect(rules, entry["id"])
@@ -449,8 +474,8 @@ def _export_names(text: str) -> list[str]:
 
 def perun_mcp_configured(project_path: str | Path | None = None) -> bool:
     """Whether a ``perun`` MCP server is declared in any config we can read."""
-    for doc in _config_documents(project_path):
-        mcp = _load_config(doc).get("mcp") or {}
+    for _doc, data, _status in read_config_documents(project_path):
+        mcp = data.get("mcp") or {}
         if isinstance(mcp, dict):
             servers = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else mcp
             if isinstance(servers, dict) and "perun" in servers:

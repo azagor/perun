@@ -941,9 +941,12 @@ Measured discovery of the skills and tools an agent actually receives.
 * `ARCHIVE_DIRNAME` - `skills_archive/` beside the global skills: a switched-off
   skill is moved there, so it stays on disk but on no scanned path. Those rows
   are reported as `archived` and never as available.
-* `config_warnings()` - a config that exists but cannot be read or parsed, named
-  on the page instead of silently shrinking the inventory it would have
-  contributed (`_parse_config()` / `_read_config()` keep the status).
+* `read_config_documents()` / `config_warnings()` - every config that could
+  contribute, each read exactly once as `(path, parsed, status)`, and the ones
+  that could not be read or parsed named on the page instead of silently
+  shrinking the inventory they would have contributed (`_parse_config()` /
+  `_read_config()` keep the status). The list and its warnings share that one
+  read, so `/api/skills` parses each file once instead of three times.
 * `discover_tools()` - built-ins first, then the `tool` and `tools` directories
   (both spellings) under the project's `.opencode` and the global config, with
   named exports expanded to `<file>_<export>`.

@@ -307,6 +307,52 @@ def test_a_readable_config_produces_no_warnings(tmp_path, monkeypatch):
     assert skills.config_warnings(tmp_path) == []
 
 
+def test_a_config_that_cannot_be_read_is_reported(tmp_path, monkeypatch):
+    """A file that exists but raises on read hides just as much as a bad one."""
+    _isolate(monkeypatch, tmp_path)
+    target = tmp_path / "opencode.json"
+    target.write_text('{"skills": []}', encoding="utf-8")
+    real = Path.read_text
+
+    def guarded(self, *a, **kw):
+        if self == target:
+            raise PermissionError(13, "denied")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", guarded)
+    warnings = skills.config_warnings(tmp_path)
+    assert len(warnings) == 1
+    assert "could not be read" in warnings[0]
+    assert "opencode.json" in warnings[0]
+
+
+def test_one_inventory_reads_each_config_once(tmp_path, monkeypatch):
+    """The list and its warnings share a read instead of parsing each file twice.
+
+    Measured before this: three reads of every config per /api/skills request
+    (catalogs, permission rules, warnings).
+    """
+    _isolate(monkeypatch, tmp_path)
+    (tmp_path / "opencode.json").write_text('{"skills": [], "permissions": []}', encoding="utf-8")
+    (config.OPENCODE_CONFIG_DIR / "opencode.json").write_text("{}", encoding="utf-8")
+
+    reads: list[str] = []
+    real = Path.read_text
+
+    def counting(self, *a, **kw):
+        reads.append(str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    documents = skills.read_config_documents(tmp_path)
+    skills.discover_skills(tmp_path, documents=documents)
+    skills.config_warnings(tmp_path, documents=documents)
+
+    expected = {str(tmp_path / "opencode.json"), str(config.OPENCODE_CONFIG_DIR / "opencode.json")}
+    assert len(reads) == len(expected), reads
+    assert set(reads) == expected
+
+
 def test_perun_mcp_tools_appear_only_when_the_server_is_configured(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     names = {t["name"] for t in skills.discover_tools(project_path=tmp_path)}

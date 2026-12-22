@@ -19,6 +19,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 * **A skill is invoked as `@id`, not `/id`.** The `skill` tool loads a skill by
   its path-derived id, and a prompt names it as `@id`. The page, CODEMAP and the
   module docstring said `/id`, which is the command syntax, not the skill one.
+* **`/api/skills` reads each config once instead of three times.** The skill
+  list, its permission rules and the new warnings each parsed every
+  `opencode.json` themselves (measured: six reads of two files per request).
+  `read_config_documents()` reads them once and both consumers take the result;
+  the dead `_load_config()` wrapper is gone. The unreadable-file branch of the
+  warnings had no test and now has one.
 
 ## v0.22.7
 
