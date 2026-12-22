@@ -195,6 +195,14 @@ def changelog_unreleased_to_version(version: str) -> None:
     if f"## v{version}" in text:
         print(f"[WARN] Changelog already has ## v{version}; skipping")
         return
+    # A second Unreleased section is the shape that shipped v0.22.6 with empty
+    # notes: the body is promoted from the *first* one, which held the
+    # placeholder, and the real entries stay stranded below a duplicate heading.
+    if len(re.findall(r"^## Unreleased\s*$", text, re.MULTILINE)) > 1:
+        raise SystemExit(
+            "[ERR] docs/CHANGELOG.md has more than one '## Unreleased' section; "
+            "the body to promote is ambiguous"
+        )
     header_start = text.find(UNRELEASED_HEADER)
     if header_start == -1:
         raise SystemExit("[ERR] docs/CHANGELOG.md has no ## Unreleased section")
@@ -222,20 +230,34 @@ def changelog_unreleased_to_version(version: str) -> None:
     print(f"[OK] Created docs/CHANGELOG.md section for v{version}")
 
 
-def write_bundled_release_notes(limit: int = 10) -> None:
+def write_bundled_release_notes(limit: int = 10, *, version: str = "") -> None:
     """Bundle the last releases into the package for installed machines.
 
     The Windows installer excludes ``docs/``, so the self-update page cannot read
     the changelog there; ``perun/release_notes.json`` ships with the package.
+
+    With *version*, the bundle is refused if that release has no notes: the gate
+    runs before the changelog is moved, so an empty section is only visible here.
     """
     # ``python tools/release.py`` puts only ``tools/`` on sys.path, so make the
     # checkout importable instead of relying on PYTHONPATH or an installed copy.
     if str(PUBLIC) not in sys.path:
         sys.path.insert(0, str(PUBLIC))
-    from perun.release_notes import build_bundled
+    from perun.release_notes import _normalized, build_bundled
 
     text = read_file(PUBLIC / "docs" / "CHANGELOG.md")
     payload = build_bundled(text, limit=limit)
+    if version:
+        wanted = _normalized(version)
+        entry = next(
+            (r for r in payload["releases"] if _normalized(str(r.get("version") or "")) == wanted),
+            None,
+        )
+        if entry is None or not str(entry.get("body") or "").strip():
+            raise SystemExit(
+                f"[ERR] docs/CHANGELOG.md has no notes for v{version}; refusing to "
+                "bundle an empty release section"
+            )
     write_file(
         PUBLIC / "perun" / "release_notes.json",
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
@@ -427,7 +449,7 @@ def main() -> int:
 
     # 3. Update docs.
     changelog_unreleased_to_version(version)
-    write_bundled_release_notes()
+    write_bundled_release_notes(version=version)
     update_techdoc_latest_release(version, summary)
     add_techdoc_revision_entry(version, summary)
 

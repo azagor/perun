@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import sys
 
 import pytest
@@ -274,3 +275,69 @@ def test_verify_internal_marker_requires_the_synced_copy(tmp_path, monkeypatch, 
     marker.parent.mkdir(parents=True)
     marker.write_text("owner\n", encoding="utf-8")
     assert release.verify_internal_marker() is True
+
+def test_a_duplicate_unreleased_section_is_refused(tmp_path, monkeypatch):
+    """The exact shape that shipped v0.22.6 with empty release notes.
+
+    The body is promoted from the first Unreleased section, so a duplicate leaves
+    the real entries stranded and the version section empty.
+    """
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    original = """# Perun - Changelog
+
+## Unreleased
+
+_No unreleased changes yet._
+
+## Unreleased
+
+### Fixed
+
+- The real entry
+"""
+    path = _write_changelog(tmp_path, original)
+
+    with pytest.raises(SystemExit) as exc:
+        release.changelog_unreleased_to_version("0.9.0")
+
+    assert "more than one" in str(exc.value)
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_bundling_refuses_a_release_that_has_no_notes(tmp_path, monkeypatch):
+    """The gate runs before the changelog move, so this is where an empty one shows."""
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    (tmp_path / "perun").mkdir()
+    _write_changelog(tmp_path, """# Perun - Changelog
+
+## v0.9.0
+
+*Released 2026-12-22.*
+""")
+
+    with pytest.raises(SystemExit) as exc:
+        release.write_bundled_release_notes(version="0.9.0")
+
+    assert "no notes for v0.9.0" in str(exc.value)
+    assert not (tmp_path / "perun" / "release_notes.json").exists()
+
+
+def test_bundling_writes_notes_for_the_released_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    (tmp_path / "perun").mkdir()
+    _write_changelog(tmp_path, """# Perun - Changelog
+
+## v0.9.0
+
+*Released 2026-12-22.*
+
+### Fixed
+
+- A real note
+""")
+
+    release.write_bundled_release_notes(version="0.9.0")
+
+    data = json.loads((tmp_path / "perun" / "release_notes.json").read_text(encoding="utf-8"))
+    assert data["releases"][0]["version"] == "0.9.0"
+    assert "A real note" in data["releases"][0]["body"]

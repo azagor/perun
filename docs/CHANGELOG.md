@@ -6,6 +6,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The release refuses the changelog shape that shipped v0.22.6 blank.** A second
+  `## Unreleased` heading left the version section empty and the bundled notes at
+  zero bytes while every check reported success. `changelog_unreleased_to_version()`
+  now refuses an ambiguous file, and `write_bundled_release_notes()` refuses to
+  bundle a release whose own section has no notes — the one check the gate could
+  not make, because it runs before the changelog is moved.
 * **One instruction manager, finally.** The project Config tab kept its own copy
   of the project instruction-file CRUD while Settings and `#/skills` shared
   `instructionsManager()`. Two implementations of the same files drift, and the

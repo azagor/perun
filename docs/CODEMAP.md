@@ -2347,8 +2347,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   — bumps every
   shipped version source (`perun/__init__.py`, `pyproject.toml`,
   `installer/PerunSetup.iss`, CODEMAP `__version__`), promotes `## Unreleased`
-  entries into the new `## vX.Y.Z` section, updates the technical-doc
-  latest-release/revision lines, syncs internal project content, then
+  entries into the new `## vX.Y.Z` section (refusing a file with **two**
+  `## Unreleased` headings, whose body would be promoted from the placeholder),
+  updates the technical-doc
+  latest-release/revision lines, bundles `perun/release_notes.json` (refusing a
+  release whose own section has no notes), syncs internal project content, then
   commits/tags/pushes public and internal.
 * `tools/release.py` — the release pipeline (below) also drives the companion
   repo's `tools/sync-internal.py`. That helper is version-controlled in
