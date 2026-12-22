@@ -4,7 +4,21 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **The documented skill precedence now matches what OpenCode actually does.**
+  Both the module docstring and CODEMAP described `~/.claude` and `~/.agents` as
+  one tier, and put project compatibility sources above
+  `~/.config/opencode/skills`. OpenCode registers every `.claude` source (home,
+  then each ancestor) before any `.agents` source, and the global directory
+  before the project's own — so a global `.agents` skill outranks a
+  project-local `.claude` one. The code was already faithful; only the prose was
+  wrong, which is worse than a wrong code path, because the next person to
+  "correct" the code would introduce the divergence. Four tests now pin the
+  cross-tier rules instead of trusting the paragraph.
+* **A skill is invoked as `@id`, not `/id`.** The `skill` tool loads a skill by
+  its path-derived id, and a prompt names it as `@id`. The page, CODEMAP and the
+  module docstring said `/id`, which is the command syntax, not the skill one.
 
 ## v0.22.7
 

@@ -171,6 +171,62 @@ def test_the_nearest_directory_wins_on_a_duplicate_id(tmp_path, monkeypatch):
     assert rows["dup"]["description"] == "project copy"
 
 
+def test_a_project_compatibility_source_is_found(tmp_path, monkeypatch):
+    """`.claude/skills` beside the project, not only under the user's home."""
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    _skill_md(project / ".claude" / "skills" / "from-claude")
+    _skill_md(project / ".agents" / "skills" / "from-agents")
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["from-claude"]["source"] == "compat"
+    assert rows["from-agents"]["source"] == "compat"
+
+
+def test_a_global_agents_skill_outranks_a_project_claude_one(tmp_path, monkeypatch):
+    """The two compatibility groups are sequential, not one tier.
+
+    OpenCode registers every `.claude` source (home, then ancestors) before any
+    `.agents` source, so a global `.agents` skill wins over a project-local
+    `.claude` one. The intuitive "project beats global" rule is wrong here, and
+    reading them the other way round would report a path OpenCode never loads.
+    """
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    home = tmp_path / "home"
+    _skill_md(home / ".agents" / "skills" / "dup", description="global agents")
+    _skill_md(project / ".claude" / "skills" / "dup", description="project claude")
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["dup"]["description"] == "global agents"
+
+
+def test_the_global_opencode_directory_outranks_project_compatibility(tmp_path, monkeypatch):
+    """`~/.config/opencode/skills` is registered after both compatibility groups.
+
+    So it wins even against a skill sitting in the project's own `.claude` tree -
+    the least intuitive step of the documented order.
+    """
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "dup", description="global opencode")
+    _skill_md(project / ".claude" / "skills" / "dup", description="project claude")
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["dup"]["description"] == "global opencode"
+
+
+def test_a_project_skill_still_beats_the_global_opencode_directory(tmp_path, monkeypatch):
+    """The step above must not be read as "global always wins"."""
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    _skill_md(config.GLOBAL_SKILLS_DIR / "dup", description="global opencode")
+    _skill_md(project / ".opencode" / "skills" / "dup", description="project opencode")
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["dup"]["description"] == "project opencode"
+
+
 def test_a_config_in_an_ancestor_contributes_skills(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     project = tmp_path / "a" / "proj"

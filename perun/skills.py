@@ -5,18 +5,25 @@ name, so it has to be **measured, not asserted**. Skills are scanned from every
 source OpenCode documents, lowest precedence first, and a later source wins on a
 duplicate id (the same rule OpenCode applies):
 
-    bundled < ~/.claude, ~/.agents < ~/.config/opencode/skills
-            < project .opencode/skills, .claude, .agents (each from the
-              filesystem root down, so the nearest directory wins)
-            < explicit ``skills`` entries in opencode.json
+    bundled < .claude sources < .agents sources < ~/.config/opencode/skills
+            < project .opencode/skills < explicit ``skills`` entries in
+              opencode.json
+
+The two compatibility groups each cover the user's home and then every ancestor
+of the project, farthest first, so the nearest directory wins *within* a group.
+They are sequential, not one tier: a global ``.agents`` skill outranks a
+project-local ``.claude`` one, and both sit below ``~/.config/opencode/skills``.
+That is the order OpenCode documents, and it is not the intuitive one, so the
+tests pin it rather than trusting this paragraph.
 
 Everything the old module claimed from a hardcoded list is derived from a file
 path here, or reported as ``bundled``/``archived`` with no path at all. That
 matters: it used to advertise three skills that had been moved to
 ``skills_archive`` (invisible to OpenCode) and omit the two OpenCode ships.
 
-A skill's **id** is path-derived and is what a task emits as ``/<id>``; the
-frontmatter ``name`` is only a display label. ``metadata.opencode/autoinvoke``
+A skill's **id** is path-derived; it is what the ``skill`` tool loads and what a
+prompt names as ``@<id>``, while the frontmatter ``name`` is only a display
+label. ``metadata.opencode/autoinvoke``
 (or ``disable-model-invocation``) and a ``skill`` permission rule decide whether
 the model is told about it at all, so both are reported as ``advertised``.
 """

@@ -919,15 +919,19 @@ Measured discovery of the skills and tools an agent actually receives.
 * `_scan_root()` and `_read_skill()` - one source root per documented layout:
   flat `*.md` at the root, a manifest inside a directory nested up to six
   levels, and no descent into a directory that already holds one.
-* `discover_skills()` - scans bundled, then the compatibility directories
-  (`~/.claude/skills`, `~/.agents/skills`), then `~/.config/opencode/skills`,
-  then the project's own sources, then the `skills` array of each
-  `opencode.json`; a later source wins on a duplicate id. Project sources and
-  project configs are read for the project **and each of its ancestors**, from
-  the filesystem root down, because that is what OpenCode searches
-  (`_project_roots()`). The id is
-  path-derived and is what a task emits as `/<id>`; the frontmatter `name` is
-  only a display label. Every row carries `source`, `permission` and
+* `discover_skills()` - scans in the order OpenCode registers sources: bundled,
+  then every `.claude/skills`, then every `.agents/skills`, then
+  `~/.config/opencode/skills`, then the project's own `.opencode/skills`, then
+  the `skills` array of each `opencode.json`; a later source wins on a duplicate
+  id. The two compatibility groups are **sequential, not one tier**: each covers
+  the home directory and then every ancestor of the project farthest-first, so a
+  global `.agents` skill outranks a project-local `.claude` one and both sit
+  below `~/.config/opencode/skills`. Project sources and project configs are
+  read for the project **and each of its ancestors**, from the filesystem root
+  down, because that is what OpenCode searches (`_project_roots()`). The id is
+  path-derived; it is what the `skill` tool loads and what a prompt names as
+  `@<id>`, while the frontmatter `name` is only a display label. Every row carries
+  `source`, `permission` and
   `advertised` - the single flag that answers "is the model told this exists?",
   after the autoinvoke frontmatter and the skill permission rules are applied.
   `opencode/autoinvoke` wins over `disable-model-invocation` when both are set,

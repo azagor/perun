@@ -1506,7 +1506,7 @@ async function viewSkillsTools() {
         const card = el('div', { class: 'card mb' },
             `<div class="card-head"><h4>Available skills</h4><span class="muted">${esc(summary)}</span></div>
              <p class="secondary">OpenCode advertises a permitted skill (id + description) and loads its body on demand
-             with the <span class="mono">skill</span> tool. A task names one as <span class="mono">/id</span>.
+             with the <span class="mono">skill</span> tool; a prompt names one as <span class="mono">@id</span>.
              Availability here means the id is advertised and the <b>top-level</b> <span class="mono">skill</span>
              permission allows it: a rule under <span class="mono">agents.&lt;id&gt;.permissions</span> can still deny
              it for one agent, and a skill only some agents may use is not shown differently.</p>`);
