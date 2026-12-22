@@ -18,7 +18,6 @@ import asyncio
 import getpass
 import hmac
 import ipaddress
-import itertools
 import json
 import logging
 import os
@@ -1171,7 +1170,49 @@ def _catalog_project(project: str) -> str:
 # read nor the neighbour walk is trusted to be small.
 _SKILL_MANIFEST_READ_LIMIT = 1_000_000  # characters read from one manifest
 _SKILL_BODY_LIMIT = 65_536              # characters returned to the dashboard
-_SKILL_NEIGHBOUR_SCAN = 200             # entries walked before the top ten
+_SKILL_NEIGHBOUR_SCAN = 200             # directory entries walked
+_SKILL_NEIGHBOUR_LIMIT = 10             # files shown beside the skill
+_SKILL_NEIGHBOUR_DEPTH = 4              # directory levels below the skill
+
+
+def _neighbour_files(base: Path, skip: Path) -> tuple[list[str], bool]:
+    """A stable, bounded sample of the files beside a skill manifest.
+
+    ``Path.rglob`` yields in filesystem order, so two requests for the same skill
+    could show different files. This walks each directory sorted (so the sample is
+    reproducible), stops after ``_SKILL_NEIGHBOUR_SCAN`` entries and
+    ``_SKILL_NEIGHBOUR_DEPTH`` levels, and reports whether it stopped early so the
+    page can say the list is partial rather than imply the directory is that
+    small.
+    """
+    out: list[str] = []
+    scanned = 0
+    truncated = False
+    queue: list[tuple[Path, int]] = [(base, 0)]
+    while queue and not truncated:
+        directory, depth = queue.pop(0)
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: (p.name.lower(), p.name))
+        except OSError:
+            continue
+        for path in entries:
+            scanned += 1
+            if scanned > _SKILL_NEIGHBOUR_SCAN:
+                truncated = True
+                break
+            try:
+                if path.is_dir():
+                    if depth + 1 <= _SKILL_NEIGHBOUR_DEPTH:
+                        queue.append((path, depth + 1))
+                    else:
+                        truncated = True  # a deeper file exists but is not listed
+                    continue
+                if path != skip and path.is_file():
+                    out.append(str(path.relative_to(base)).replace("\\", "/"))
+            except OSError:
+                continue
+    files = out[:_SKILL_NEIGHBOUR_LIMIT]
+    return files, truncated or len(out) > len(files)
 
 
 @app.get("/api/skills")
@@ -1234,16 +1275,11 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
         # Markdown skill no file sample, and its parent is the source root — where
         # every *other* skill lives.
         if md.name == "SKILL.md":
-            try:
-                found = [
-                    p for p in itertools.islice(md.parent.rglob("*"), _SKILL_NEIGHBOUR_SCAN)
-                    if p.is_file() and p != md
-                ]
-                files = sorted(
-                    str(p.relative_to(md.parent)).replace("\\", "/") for p in found
-                )[:10]
-            except OSError:
-                files = []
+            files, truncated = _neighbour_files(md.parent, md)
+            if truncated:
+                note = (note + " " if note else "") + (
+                    "The file list is partial; open the skill folder for the rest."
+                )
     else:
         note = "Bundled with OpenCode: its instructions are not on disk."
 

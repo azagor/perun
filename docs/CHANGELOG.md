@@ -19,6 +19,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 * **A skill is invoked as `@id`, not `/id`.** The `skill` tool loads a skill by
   its path-derived id, and a prompt names it as `@id`. The page, CODEMAP and the
   module docstring said `/id`, which is the command syntax, not the skill one.
+* **The skill preview's file list is stable and says when it is partial.**
+  `Path.rglob` yields in filesystem order, so two requests for the same skill
+  could list different files, and past the scan cap they were dropped silently —
+  a partial list that read as the whole directory. `_neighbour_files()` walks
+  each directory sorted, stops at the same caps, and the preview now says "the
+  file list is partial" instead of implying the folder is that small.
 * **`/api/skills` reads each config once instead of three times.** The skill
   list, its permission rules and the new warnings each parsed every
   `opencode.json` themselves (measured: six reads of two files per request).

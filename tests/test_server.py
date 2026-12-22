@@ -2107,6 +2107,46 @@ def test_skill_detail_gives_a_flat_skill_no_neighbour_list(client, tmp_path, mon
     assert "SKILL.md" not in r.text
 
 
+def test_skill_detail_neighbour_list_is_sorted_and_stable(client, tmp_path, monkeypatch):
+    """`rglob` yields in filesystem order, so the sample varied between requests."""
+    from perun import skills
+
+    manifest = tmp_path / "git-release" / "SKILL.md"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("---\nname: Git Release\ndescription: y\n---\n", encoding="utf-8")
+    for name in ("b.md", "a.md"):
+        (manifest.parent / name).write_text("x", encoding="utf-8")
+    nested = manifest.parent / "references"
+    nested.mkdir()
+    (nested / "policy.md").write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(skills, "discover_skills",
+                        lambda project_path=None: [_fake_skill(id="git-release", path=str(manifest))])
+    first = client.get("/api/skills/git-release").json()["skill"]["files"]
+    second = client.get("/api/skills/git-release").json()["skill"]["files"]
+
+    assert first == second == ["a.md", "b.md", "references/policy.md"]
+    assert "partial" not in client.get("/api/skills/git-release").json()["skill"]["note"]
+
+
+def test_skill_detail_caps_the_neighbour_list_and_says_so(client, tmp_path, monkeypatch):
+    """A partial list must not read as the whole directory."""
+    from perun import skills
+
+    manifest = tmp_path / "big" / "SKILL.md"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("---\nname: Big\ndescription: y\n---\n", encoding="utf-8")
+    for i in range(15):
+        (manifest.parent / f"f{i:02d}.md").write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(skills, "discover_skills",
+                        lambda project_path=None: [_fake_skill(id="big", path=str(manifest))])
+    body = client.get("/api/skills/big").json()["skill"]
+    assert len(body["files"]) == 10
+    assert body["files"][0] == "f00.md"
+    assert "partial" in body["note"]
+
+
 
 def _create_claimable_project(client, tmp_path, monkeypatch, *, owner_agent="perun-local", rw_participant="rw-bot"):
     """Create a shared project and approved proposal for claim/revoke tests.

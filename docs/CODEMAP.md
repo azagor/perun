@@ -1803,7 +1803,9 @@ FastAPI app + SSE + static dashboard.
   kept for loopback reveal, and loopback-only `POST /api/perunchat/ws-ticket`
   which proxies a 30 s single-use WebSocket ticket), providers (`/api/providers…` — read-only
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
-  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`, plus `warnings` for a config that could not be parsed), `/api/skills/{id}` (one skill's body and neighbour files, readable only for a path discovery already returned; a flat skill gets none), `/api/tools`),
+  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`, plus `warnings` for a config that could not be parsed), `/api/skills/{id}` (one skill's body and a stable, sorted sample of at most ten
+  neighbour files, readable only for a path discovery already returned; a flat
+  skill gets none, and a partial sample says so), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
   and `POST /api/agent-catalog/{install,adopt,accept,forget,remove,promote,backup,limit,assign,unassign}`
   — `install` writes the pinned snapshot into the global or a project agent dir;
