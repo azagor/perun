@@ -6,6 +6,10 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 _No unreleased changes yet._
 
+## v0.22.6
+
+*Released 2026-12-22.*
+
 ## Unreleased
 
 ### Fixed
