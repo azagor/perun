@@ -1180,6 +1180,55 @@ def api_list_skills(project: str = "") -> dict[str, Any]:
     return _ok(skills=skills_list, count=len(skills_list))
 
 
+@app.get("/api/skills/{skill_id}")
+def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
+    """One skill's body and neighbour files, for the dashboard preview.
+
+    The path is taken from discovery, never from the request: a caller can only
+    read a file the same scan already decided is a skill, so this cannot be used
+    to read an arbitrary path. A bundled skill has no file, and is returned with
+    a note instead of an invented body.
+    """
+    from . import skills
+
+    path = None
+    if project:
+        p = registry.get_project(project)
+        if p:
+            path = p["path"]
+    match = next((s for s in skills.discover_skills(path) if s["id"] == skill_id), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail=f"unknown skill: {skill_id}")
+
+    body = ""
+    files: list[str] = []
+    note = ""
+    source_path = (match.get("path") or "").strip()
+    if source_path:
+        md = Path(source_path)
+        try:
+            text = md.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            text = ""
+            note = f"could not read the skill file: {exc}"
+        # Strip the front matter the page already shows as fields.
+        body = text
+        if text.startswith("---"):
+            parts = text.split("\n---", 1)
+            if len(parts) == 2:
+                body = parts[1].lstrip("-\n")
+        try:
+            siblings = sorted(p for p in md.parent.rglob("*") if p.is_file() and p != md)
+            files = [str(p.relative_to(md.parent)).replace("\\", "/") for p in siblings[:10]]
+        except OSError:
+            files = []
+    else:
+        note = "Bundled with OpenCode: its instructions are not on disk."
+
+    return _ok(skill={**match, "body": body[:65536], "files": files, "note": note})
+
+
+
 @app.get("/api/tools")
 def api_list_tools(project: str = "") -> dict[str, Any]:
     """Tools available to OpenCode: built-ins plus custom project/global tools."""

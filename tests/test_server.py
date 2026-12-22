@@ -2015,6 +2015,61 @@ def test_skills_and_tools_endpoints(client, tmp_path, monkeypatch):
     assert client.get("/api/skills?project=ghost").status_code == 200
 
 
+def _fake_skill(**over):
+    row = {
+        "id": "audit", "name": "audit", "display_name": "Audit", "description": "checks",
+        "path": "", "source": "global", "project_local": False, "builtin": False,
+        "archived": False, "autoinvoke": True, "permission": "", "advertised": True,
+    }
+    row.update(over)
+    return row
+
+
+def test_skill_detail_returns_body_without_front_matter(client, tmp_path, monkeypatch):
+    from perun import skills
+
+    skill_dir = tmp_path / "skills" / "audit"
+    skill_dir.mkdir(parents=True)
+    md = skill_dir / "SKILL.md"
+    md.write_text("---\nname: Audit\ndescription: checks\n---\n# Audit\n\nsteps\n", encoding="utf-8")
+    (skill_dir / "refs").mkdir()
+    (skill_dir / "refs" / "policy.md").write_text("policy", encoding="utf-8")
+
+    monkeypatch.setattr(skills, "discover_skills", lambda project_path=None: [_fake_skill(path=str(md))])
+    r = client.get("/api/skills/audit")
+    assert r.status_code == 200
+    skill = r.json()["skill"]
+    assert skill["display_name"] == "Audit"
+    assert skill["body"].startswith("# Audit")
+    assert "name: Audit" not in skill["body"]
+    # The neighbour list is what OpenCode would offer beside the skill.
+    assert skill["files"] == ["refs/policy.md"]
+
+
+def test_skill_detail_never_reads_a_path_discovery_did_not_return(client, tmp_path, monkeypatch):
+    """The id is the only input, so this cannot become an arbitrary file read."""
+    from perun import skills
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("do not read", encoding="utf-8")
+    monkeypatch.setattr(skills, "discover_skills", lambda project_path=None: [])
+    r = client.get("/api/skills/" + secret.name)
+    assert r.status_code == 404
+    assert "do not read" not in r.text
+
+
+def test_skill_detail_marks_a_bundled_skill_without_inventing_a_body(client, monkeypatch):
+    from perun import skills
+
+    monkeypatch.setattr(skills, "discover_skills",
+                        lambda project_path=None: [_fake_skill(id="opencode", name="opencode", source="bundled", builtin=True)])
+    r = client.get("/api/skills/opencode")
+    assert r.status_code == 200
+    assert r.json()["skill"]["body"] == ""
+    assert "Bundled" in r.json()["skill"]["note"]
+
+
+
 def _create_claimable_project(client, tmp_path, monkeypatch, *, owner_agent="perun-local", rw_participant="rw-bot"):
     """Create a shared project and approved proposal for claim/revoke tests.
 
