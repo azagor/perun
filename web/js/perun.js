@@ -3059,94 +3059,14 @@ function renderProjectTab(name, detail) {
     return wrap;
 }
 
+/* The project Config tab shows the same manager the Skills & Tools page uses.
+ *
+ * It used to be a second implementation of the same CRUD - which meant the two
+ * surfaces could disagree, and only the new one handled a failed request. One
+ * manager, one behaviour.
+ */
 function projectInstructionsForm(p) {
-    const wrap = el('div', { class: 'card' },
-        `<div class="card-head"><h4>Project instruction files</h4><span class="badge gold">project scoped</span></div>
-         <p class="secondary">These apply only to <b>${esc(p.name)}</b>. Perun prepends enabled files to every <b>new</b> agent session, in sorted filename order. Continuations inherit them from the session history.</p>
-         <p class="muted" style="font-size:.8rem">Click a filename to open it in your default editor.</p>
-         <div id="pi-list"></div>
-         <hr>
-         <h4 id="pi-edit-title">New instruction file</h4>
-         <div class="form-row">
-            <label class="field"><span class="lab">Filename</span><input type="text" id="pi-filename" placeholder="guidance.md"></label>
-            <label class="field"><span class="lab">Name</span><input type="text" id="pi-name" placeholder="Display name"></label>
-         </div>
-         <label class="field"><span class="lab">Body</span>
-            <textarea id="pi-body" rows="8" placeholder="Markdown instructions..."></textarea></label>
-         <div class="form-actions">
-            <button class="btn primary" id="pi-save">Save file</button>
-            <button class="btn ghost" id="pi-new">New file</button>
-         </div>`);
-
-    async function refreshList() {
-        const host = wrap.querySelector('#pi-list');
-        host.innerHTML = '';
-        try {
-            const res = await api(`/api/projects/${p.slug}/instruction-files`);
-            const files = res.files || [];
-            if (!files.length) {
-                host.innerHTML = '<p class="secondary">No instruction files yet. Use the editor below to create one.</p>';
-                return;
-            }
-            const ul = el('ul', { class: 'instr-list' });
-            for (const f of files) {
-                const fileUrl = instructionFileUrl(f.filename, false, p.path);
-                const li = el('li', { class: 'row', style: 'gap:12px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)' },
-                    `<span class="row" style="gap:6px;flex:1;align-items:center"><input type="checkbox" ${f.enabled ? 'checked' : ''}> <a class="link instr-link" href="${esc(safeUrl(fileUrl))}" title="Click to open in editor">${esc(f.name)}</a> <span class="secondary">${esc(f.filename)}</span></span>
-                     <button class="btn ghost" data-edit="${esc(f.filename)}">Edit</button>
-                     <button class="btn ghost danger" data-del="${esc(f.filename)}">Delete</button>`);
-                const cb = li.querySelector('input');
-                cb.addEventListener('change', async () => {
-                    await api(`/api/projects/${p.slug}/instruction-files/${encodeURIComponent(f.filename)}/toggle`, {
-                        method: 'PATCH', body: { enabled: cb.checked }
-                    });
-                    toast(`${f.name} ${cb.checked ? 'enabled' : 'disabled'}`, 'ok');
-                });
-                li.querySelector('[data-edit]').addEventListener('click', async () => {
-                    const d = await api(`/api/projects/${p.slug}/instruction-files/${encodeURIComponent(f.filename)}`);
-                    wrap.querySelector('#pi-filename').value = d.filename;
-                    wrap.querySelector('#pi-name').value = d.name;
-                    wrap.querySelector('#pi-body').value = d.body;
-                    wrap.querySelector('#pi-edit-title').textContent = `Edit ${esc(d.filename)}`;
-                });
-                li.querySelector('[data-del]').addEventListener('click', async () => {
-                    if (!confirm(`Delete ${f.name}?`)) return;
-                    await api(`/api/projects/${p.slug}/instruction-files/${encodeURIComponent(f.filename)}`, { method: 'DELETE' });
-                    refreshList();
-                    toast(`${f.name} deleted`, 'ok');
-                });
-                ul.appendChild(li);
-            }
-            host.appendChild(ul);
-        } catch (e) { toast(e.message, 'err'); }
-    }
-    refreshList();
-
-    const resetEditor = () => {
-        wrap.querySelector('#pi-filename').value = '';
-        wrap.querySelector('#pi-name').value = '';
-        wrap.querySelector('#pi-body').value = '';
-        wrap.querySelector('#pi-edit-title').textContent = 'New instruction file';
-    };
-    wrap.querySelector('#pi-new').addEventListener('click', resetEditor);
-    wrap.querySelector('#pi-save').addEventListener('click', async () => {
-        const filename = (wrap.querySelector('#pi-filename').value || '').trim() || 'guidance.md';
-        try {
-            await api(`/api/projects/${p.slug}/instruction-files/${encodeURIComponent(filename)}`, {
-                method: 'POST',
-                body: {
-                    name: wrap.querySelector('#pi-name').value.trim(),
-                    body: wrap.querySelector('#pi-body').value,
-                    enabled: true,
-                }
-            });
-            toast('Instruction file saved', 'ok');
-            refreshList();
-            resetEditor();
-        } catch (e) { toast(e.message, 'err'); }
-    });
-
-    return wrap;
+    return instructionsManager({ scope: 'project', project: p });
 }
 
 async function sharedProjectCard(detail) {

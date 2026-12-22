@@ -66,6 +66,14 @@ def test_one_instruction_manager_serves_settings_and_the_page():
     assert "instructionsManager({ scope: 'project', project })" in src
 
 
+def test_the_project_config_tab_uses_the_shared_manager():
+    """A second CRUD implementation drifts, and the old one had no error handling."""
+    src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
+    assert "return instructionsManager({ scope: 'project', project: p });" in src
+    for stale in ("#pi-list", "#pi-save", "#pi-filename", "async function refreshList()"):
+        assert stale not in src, stale
+
+
 def test_the_page_previews_a_skill_through_the_guarded_endpoint():
     src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
     assert "api(`/api/skills/${encodeURIComponent(row.id)}`" in src

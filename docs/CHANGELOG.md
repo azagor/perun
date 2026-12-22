@@ -6,6 +6,13 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **One instruction manager, finally.** The project Config tab kept its own copy
+  of the project instruction-file CRUD while Settings and `#/skills` shared
+  `instructionsManager()`. Two implementations of the same files drift, and the
+  older one was the weaker: no error handling on a failed toggle/edit/delete, a
+  native `confirm()`, and a double-escaped edit title. The Config tab now renders
+  the shared manager, and a test refuses the stale ids and the bespoke list
+  loader so the copy cannot reappear.
 * **The Skills page no longer counts a row it cannot verify as available.** A row
   from a service older than the `advertised` flag shows no badge, and the header
   now says *unverified* instead of claiming it; a skill denied by a `skill`
