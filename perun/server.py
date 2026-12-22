@@ -1185,7 +1185,8 @@ def api_list_skills(project: str = "") -> dict[str, Any]:
         if p:
             path = p["path"]
     skills_list = skills.discover_skills(path)
-    return _ok(skills=skills_list, count=len(skills_list))
+    return _ok(skills=skills_list, count=len(skills_list),
+               warnings=skills.config_warnings(path))
 
 
 @app.get("/api/skills/{skill_id}")

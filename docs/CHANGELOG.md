@@ -6,6 +6,11 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **A config Perun cannot parse is named on the Skills page instead of quietly
+  shrinking the inventory.** An `opencode.jsonc` with a trailing comment after a
+  value used to parse to nothing, so the skills, permissions and MCP servers it
+  declared simply vanished from a page that looked certain. `/api/skills` now
+  returns `warnings`, and the page shows them above the list.
 * **The skill preview stops attributing another skill's files to a flat skill.**
   `GET /api/skills/{id}` built the neighbour list from the manifest's parent
   directory, which for a flat `skills/review.md` is the source root: every other

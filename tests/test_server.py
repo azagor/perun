@@ -2015,6 +2015,20 @@ def test_skills_and_tools_endpoints(client, tmp_path, monkeypatch):
     assert client.get("/api/skills?project=ghost").status_code == 200
 
 
+def test_skills_endpoint_reports_a_config_it_cannot_parse(client, monkeypatch):
+    """A short inventory must say when part of the config was unreadable."""
+    from perun import skills
+
+    monkeypatch.setattr(skills, "discover_skills", lambda project_path=None: [])
+    monkeypatch.setattr(
+        skills, "config_warnings",
+        lambda project_path=None: ["opencode.json could not be parsed; its skills are not applied"],
+    )
+    body = client.get("/api/skills").json()
+    assert body["count"] == 0
+    assert body["warnings"] == ["opencode.json could not be parsed; its skills are not applied"]
+
+
 def _fake_skill(**over):
     row = {
         "id": "audit", "name": "audit", "display_name": "Audit", "description": "checks",

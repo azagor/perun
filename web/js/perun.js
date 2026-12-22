@@ -1488,9 +1488,13 @@ async function viewSkillsTools() {
     async function renderSkills(slug) {
         skillsHost.innerHTML = '<div class="card mb"><div class="empty"><span class="spinner"></span> loading skills…</div></div>';
         let rows = [];
+        let warnings = [];
         try {
             const res = await api('/api/skills' + (slug ? `?project=${encodeURIComponent(slug)}` : ''));
             rows = res.skills || [];
+            // A config Perun cannot read hides every skill it declares, so a
+            // short list must say so rather than look certain.
+            warnings = res.warnings || [];
         } catch (e) {
             skillsHost.innerHTML = `<div class="card mb"><div class="empty">${esc(e.message)}</div></div>`;
             return;
@@ -1520,6 +1524,13 @@ async function viewSkillsTools() {
             }
         }
         skillsHost.innerHTML = '';
+        if (warnings.length) {
+            skillsHost.appendChild(el('div', { class: 'card mb' },
+                `<div class="card-head"><h4>Configuration not applied</h4><span class="badge red">incomplete</span></div>
+                 <p class="secondary">Perun could not read part of the skill configuration, so this list may be
+                 missing skills that OpenCode still loads. Fix the file, then Refresh.</p>
+                 <ul class="instr-list">${warnings.map((w) => `<li class="secondary">${esc(w)}</li>`).join('')}</ul>`));
+        }
         skillsHost.appendChild(card);
     }
 

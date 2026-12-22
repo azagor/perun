@@ -138,25 +138,54 @@ def _config_documents(project_path: str | Path | None) -> list[Path]:
     return out
 
 
-def _load_config(path: Path) -> dict[str, Any]:
-    """Parse one config file, tolerating the comments a ``.jsonc`` may carry."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return {}
+def _parse_config(text: str) -> dict[str, Any] | None:
+    """Parse one config document, or ``None`` when even the lenient pass fails."""
     try:
         data = json.loads(text)
     except ValueError:
         # Strip // and /* */ comments and trailing commas; good enough for a
         # config we only read a couple of keys out of.
-        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-        text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
-        text = re.sub(r",(\s*[}\]])", r"\1", text)
+        cleaned = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        cleaned = re.sub(r"^\s*//.*$", "", cleaned, flags=re.M)
+        cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
         try:
-            data = json.loads(text)
+            data = json.loads(cleaned)
         except ValueError:
-            return {}
+            return None
     return data if isinstance(data, dict) else {}
+
+
+def _read_config(path: Path) -> tuple[dict[str, Any], str]:
+    """``(config, status)`` where status is ``""``, ``"unreadable"`` or ``"invalid"``."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}, "unreadable"
+    parsed = _parse_config(text)
+    if parsed is None:
+        return {}, "invalid"
+    return parsed, ""
+
+
+def _load_config(path: Path) -> dict[str, Any]:
+    return _read_config(path)[0]
+
+
+def config_warnings(project_path: str | Path | None = None) -> list[str]:
+    """Config files that exist but could not be read or parsed.
+
+    A config that silently yields nothing hides the skills, permissions and MCP
+    servers it declares, so the dashboard is told instead of being shown a
+    shorter, more confident inventory.
+    """
+    warnings: list[str] = []
+    for doc in _config_documents(project_path):
+        _, status = _read_config(doc)
+        if status == "unreadable":
+            warnings.append(f"{doc} exists but could not be read; its skills, permissions and MCP servers are not applied")
+        elif status == "invalid":
+            warnings.append(f"{doc} could not be parsed; its skills, permissions and MCP servers are not applied")
+    return warnings
 
 
 def _front_matter(text: str) -> dict[str, Any]:

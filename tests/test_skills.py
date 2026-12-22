@@ -230,6 +230,27 @@ def test_http_skill_catalog_is_reported_not_guessed(tmp_path, monkeypatch):
     assert catalog[0]["catalogs"] == ["https://example.com/opencode/skills/"]
 
 
+def test_a_config_that_cannot_be_parsed_is_reported_not_ignored(tmp_path, monkeypatch):
+    """A silently empty config hides every skill it declares."""
+    _isolate(monkeypatch, tmp_path)
+    (tmp_path / "opencode.json").write_text('{"skills": ["./team"],}', encoding="utf-8")
+    assert skills.config_warnings(tmp_path) == []
+
+    (tmp_path / "opencode.json").write_text('{"skills": ["./team"] // trailing', encoding="utf-8")
+    warnings = skills.config_warnings(tmp_path)
+    assert len(warnings) == 1
+    assert "could not be parsed" in warnings[0]
+    assert "opencode.json" in warnings[0]
+
+
+def test_a_readable_config_produces_no_warnings(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    (tmp_path / "opencode.jsonc").write_text(
+        '{\n  // team skills\n  "skills": ["./team"],\n}\n', encoding="utf-8"
+    )
+    assert skills.config_warnings(tmp_path) == []
+
+
 def test_perun_mcp_tools_appear_only_when_the_server_is_configured(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     names = {t["name"] for t in skills.discover_tools(project_path=tmp_path)}

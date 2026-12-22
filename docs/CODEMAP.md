@@ -937,6 +937,9 @@ Measured discovery of the skills and tools an agent actually receives.
 * `ARCHIVE_DIRNAME` - `skills_archive/` beside the global skills: a switched-off
   skill is moved there, so it stays on disk but on no scanned path. Those rows
   are reported as `archived` and never as available.
+* `config_warnings()` - a config that exists but cannot be read or parsed, named
+  on the page instead of silently shrinking the inventory it would have
+  contributed (`_parse_config()` / `_read_config()` keep the status).
 * `discover_tools()` - built-ins first, then the `tool` and `tools` directories
   (both spellings) under the project's `.opencode` and the global config, with
   named exports expanded to `<file>_<export>`.
@@ -1793,7 +1796,7 @@ FastAPI app + SSE + static dashboard.
   kept for loopback reveal, and loopback-only `POST /api/perunchat/ws-ticket`
   which proxies a 30 s single-use WebSocket ticket), providers (`/api/providers…` — read-only
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
-  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`), `/api/skills/{id}` (one skill's body and neighbour files, readable only for a path discovery already returned), `/api/tools`),
+  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`, plus `warnings` for a config that could not be parsed), `/api/skills/{id}` (one skill's body and neighbour files, readable only for a path discovery already returned; a flat skill gets none), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
   and `POST /api/agent-catalog/{install,adopt,accept,forget,remove,promote,backup,limit,assign,unassign}`
   — `install` writes the pinned snapshot into the global or a project agent dir;
