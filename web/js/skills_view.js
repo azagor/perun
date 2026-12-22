@@ -1,0 +1,171 @@
+/* Pure presentation rules for the Skills & Tools page.
+ *
+ * Kept out of perun.js so `node --test` can cover it (no DOM). The browser gets
+ * it as `window.SkillsView`; Node gets `module.exports`.
+ *
+ * The distinction that matters: a skill can exist on disk and still never reach
+ * the model. OpenCode hides it when the frontmatter sets
+ * `metadata.opencode/autoinvoke: false`, when a `skill` permission rule denies
+ * the id, or when it has no `description` to advertise — and a skill moved into
+ * `skills_archive` is not on any scanned path at all. So "available" is
+ * `advertised === true` and nothing else: a task that emits `/archived-skill`
+ * looks fine in the picker and does nothing in the TUI.
+ */
+(function (root, factory) {
+    const api = factory();
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    if (root) root.SkillsView = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+    'use strict';
+
+    /* Display order: what the project adds first, then what is machine-wide,
+       then what ships with OpenCode, then what is switched off. */
+    const SOURCE_ORDER = ['project', 'config', 'compat', 'global', 'bundled', 'archived', 'catalog'];
+
+    const SOURCE_LABELS = {
+        project: 'project',
+        config: 'config',
+        compat: 'compat',
+        global: 'global',
+        bundled: 'built-in',
+        archived: 'archived',
+        catalog: 'catalog',
+    };
+
+    const SOURCE_CLASSES = {
+        project: 'green',
+        config: 'blue',
+        compat: 'gold',
+        global: 'gold',
+        bundled: 'muted',
+        archived: 'muted',
+        catalog: 'blue',
+    };
+
+    /** Badge for where a skill or tool came from. */
+    function sourceBadge(row) {
+        const source = String((row && row.source) || '');
+        return {
+            label: SOURCE_LABELS[source] || source || 'unknown',
+            cls: SOURCE_CLASSES[source] || 'muted',
+        };
+    }
+
+    /**
+     * Whether the model is told this skill exists.
+     *
+     * @returns {{label: string, cls: string, title: string}}
+     */
+    function availability(skill) {
+        const s = skill || {};
+        if (s.archived) {
+            return {
+                label: 'archived', cls: 'muted',
+                title: 'Moved to skills_archive: OpenCode does not scan it, so /' + (s.id || '') + ' does nothing.',
+            };
+        }
+        if (s.permission === 'deny') {
+            return {
+                label: 'blocked', cls: 'red',
+                title: 'A skill permission rule denies this id: hidden from the model and refused if loaded.',
+            };
+        }
+        if (s.autoinvoke === false) {
+            return {
+                label: 'hidden', cls: 'amber',
+                title: 'Frontmatter sets opencode/autoinvoke: false: still loadable by id, but not advertised.',
+            };
+        }
+        if (s.advertised === null || s.advertised === undefined) {
+            return {
+                label: 'not listed', cls: 'muted',
+                title: 'An HTTP catalog: OpenCode fetches it itself, so its contents cannot be listed here.',
+            };
+        }
+        if (!s.advertised) {
+            return {
+                label: 'no description', cls: 'amber',
+                title: 'A skill without a description is never advertised to the model.',
+            };
+        }
+        return {
+            label: 'available', cls: 'green',
+            title: 'Advertised to the model and loadable as /' + (s.id || '') + '.',
+        };
+    }
+
+    /** Group skills by source, in display order; empty sources are dropped. */
+    function groupBySource(rows) {
+        const buckets = new Map();
+        for (const row of rows || []) {
+            const source = String((row && row.source) || 'unknown');
+            if (!buckets.has(source)) buckets.set(source, []);
+            buckets.get(source).push(row);
+        }
+        const order = SOURCE_ORDER.filter((s) => buckets.has(s))
+            .concat([...buckets.keys()].filter((s) => !SOURCE_ORDER.includes(s)).sort());
+        return order.map((source) => ({
+            source,
+            label: SOURCE_LABELS[source] || source,
+            items: buckets.get(source).slice().sort((a, b) => String(a.id).localeCompare(String(b.id))),
+        }));
+    }
+
+    /** Counts for the page header. `advertised === null` is a catalog, not a skill. */
+    function summarise(rows) {
+        const list = rows || [];
+        let available = 0;
+        let hidden = 0;
+        let archived = 0;
+        for (const row of list) {
+            if (row && row.archived) archived += 1;
+            else if (row && row.advertised === true) available += 1;
+            else if (row && row.advertised === null) continue;
+            else hidden += 1;
+        }
+        return { available, hidden, archived, total: available + hidden + archived };
+    }
+
+    /** One-line description of the inventory, for the section header. */
+    function summaryLine(rows) {
+        const c = summarise(rows);
+        const parts = [`${c.available} available`];
+        if (c.hidden) parts.push(`${c.hidden} hidden`);
+        if (c.archived) parts.push(`${c.archived} archived`);
+        return parts.join(' · ');
+    }
+
+    /** Only an advertised skill can be named by a task and resolved by OpenCode. */
+    function selectable(skill) {
+        return !!(skill && skill.advertised === true && !skill.archived);
+    }
+
+    /** Label for a task's skill picker: the id is what gets emitted, so show it. */
+    function optionLabel(skill) {
+        if (!skill) return '';
+        const id = String(skill.id || skill.name || '');
+        const display = String(skill.display_name || '');
+        return display && display !== id ? `${id} — ${display}` : id;
+    }
+
+    /** The path a row points at, or a short explanation when it has none. */
+    function locationText(row) {
+        const s = row || {};
+        if (s.path) return String(s.path);
+        if (s.source === 'bundled') return 'shipped with OpenCode';
+        if (s.source === 'catalog') return String(s.display_name || '');
+        return '';
+    }
+
+    return {
+        SOURCE_ORDER,
+        sourceBadge,
+        availability,
+        groupBySource,
+        summarise,
+        summaryLine,
+        selectable,
+        optionLabel,
+        locationText,
+    };
+});

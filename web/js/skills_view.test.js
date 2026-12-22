@@ -1,0 +1,69 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const view = require('./skills_view.js');
+
+const available = { id: 'file-tracker', display_name: 'file-tracker', source: 'global', advertised: true, autoinvoke: true };
+const archived = { id: 'code-audit', source: 'archived', advertised: false, archived: true };
+const hidden = { id: 'quiet', source: 'global', advertised: false, autoinvoke: false };
+const denied = { id: 'blocked', source: 'global', advertised: false, permission: 'deny' };
+const bare = { id: 'no-desc', source: 'global', advertised: false, autoinvoke: true };
+const catalog = { id: '', source: 'catalog', advertised: null };
+
+test('an archived skill is never reported as available', () => {
+    /* The regression: skills.py asserted three archived skills as "builtin", so
+       the picker offered /code-audit and the TUI resolved nothing. */
+    assert.equal(view.availability(archived).label, 'archived');
+    assert.equal(view.selectable(archived), false);
+});
+
+test('availability names the reason a skill is hidden', () => {
+    assert.equal(view.availability(available).label, 'available');
+    assert.equal(view.availability(hidden).label, 'hidden');
+    assert.equal(view.availability(denied).label, 'blocked');
+    assert.equal(view.availability(bare).label, 'no description');
+    assert.equal(view.availability(catalog).label, 'not listed');
+});
+
+test('only advertised skills are selectable for a task', () => {
+    assert.equal(view.selectable(available), true);
+    for (const row of [archived, hidden, denied, bare, catalog, null]) {
+        assert.equal(view.selectable(row), false);
+    }
+});
+
+test('summarise counts available, hidden and archived separately', () => {
+    const c = view.summarise([available, archived, hidden, denied, catalog]);
+    assert.deepEqual(c, { available: 1, hidden: 2, archived: 1, total: 4 });
+    assert.equal(view.summaryLine([available, archived]), '1 available · 1 archived');
+});
+
+test('groups follow the fixed source order and sort by id', () => {
+    const rows = [
+        { id: 'z', source: 'global', advertised: true },
+        { id: 'a', source: 'global', advertised: true },
+        { id: 'p', source: 'project', advertised: true },
+        { id: 'x', source: 'archived', advertised: false, archived: true },
+    ];
+    const groups = view.groupBySource(rows);
+    assert.deepEqual(groups.map((g) => g.source), ['project', 'global', 'archived']);
+    assert.deepEqual(groups[1].items.map((r) => r.id), ['a', 'z']);
+});
+
+test('source badges label the bundled pair as built-in', () => {
+    assert.equal(view.sourceBadge({ source: 'bundled' }).label, 'built-in');
+    assert.equal(view.sourceBadge({ source: 'project' }).cls, 'green');
+    assert.equal(view.sourceBadge({}).label, 'unknown');
+});
+
+test('a task option shows the id first because the id is what is emitted', () => {
+    assert.equal(view.optionLabel({ id: 'git-release', display_name: 'Git Release' }), 'git-release — Git Release');
+    assert.equal(view.optionLabel({ id: 'same', display_name: 'same' }), 'same');
+    assert.equal(view.optionLabel({ name: 'legacy-row' }), 'legacy-row');
+});
+
+test('a row without a path explains itself instead of showing an empty cell', () => {
+    assert.equal(view.locationText({ path: 'C:/x/SKILL.md' }), 'C:/x/SKILL.md');
+    assert.equal(view.locationText({ source: 'bundled' }), 'shipped with OpenCode');
+    assert.equal(view.locationText({ source: 'catalog', display_name: 'https://x/skills' }), 'https://x/skills');
+    assert.equal(view.locationText({ source: 'global' }), '');
+});

@@ -1226,6 +1226,355 @@ function multiSelect(opts = {}) {
     return wrap;
 }
 
+/* ===================================================== SKILLS & TOOLS ==== */
+/* One page for "what is the agent told, and where does it come from".
+ *
+ * Instruction files already had full CRUD, but split across Settings (global
+ * scope) and a project's Config tab (project scope), and skills had no page at
+ * all — only a multi-select inside a task editor, which offered ids OpenCode
+ * could not resolve (three of them had been moved to skills_archive). This view
+ * keeps the three sources together and labels every skill with the reason it
+ * will or will not reach the model. The labelling rules live in skills_view.js
+ * so `node --test` covers them; a stale cached copy must not blank the page.
+ */
+
+function skillSourceBadge(row) {
+    const badge = typeof SkillsView.sourceBadge === 'function'
+        ? SkillsView.sourceBadge(row)
+        : { label: String((row && row.source) || 'unknown'), cls: 'muted' };
+    return `<span class="badge ${esc(badge.cls)}">${esc(badge.label)}</span>`;
+}
+
+function skillStateBadge(row) {
+    const state = typeof SkillsView.availability === 'function'
+        ? SkillsView.availability(row)
+        : { label: '', cls: 'muted', title: '' };
+    if (!state.label) return '';
+    return `<span class="badge ${esc(state.cls)}" title="${esc(state.title)}">${esc(state.label)}</span>`;
+}
+
+function skillLocation(row) {
+    return typeof SkillsView.locationText === 'function'
+        ? SkillsView.locationText(row)
+        : String((row && row.path) || '');
+}
+
+/* The instruction-file manager, used for both scopes.
+ *
+ * Global files ride in ~/.config/opencode/perun/instructions/ and reach every
+ * Perun-started session; project files ride in <project>/.perun/instructions/
+ * and reach only that project. Both scopes share this one implementation so the
+ * two surfaces cannot drift apart again.
+ */
+function instructionsManager(opts) {
+    const options = opts || {};
+    const project = options.project || null;
+    const isProject = options.scope === 'project' && !!project;
+    const base = isProject
+        ? `/api/projects/${encodeURIComponent(project.slug)}/instruction-files`
+        : '/api/instructions';
+    const where = isProject
+        ? `<b>${esc(project.name)}/.perun/instructions/</b>`
+        : '<b>~/.config/opencode/perun/instructions/</b>';
+    const idp = isProject ? `pi-${project.slug}` : 's-instr';
+
+    const card = el('div', { class: 'card mb' },
+        `<div class="card-head"><h4>${isProject ? 'Project' : 'Global'} instruction files</h4>
+           <span class="badge ${isProject ? 'green' : 'gold'}">${isProject ? 'this project' : 'machine-wide'}</span></div>
+         <p class="secondary">Markdown files stored under ${where}. ${isProject
+            ? 'Perun prepends the enabled ones to every <b>new</b> session in this project, in sorted filename order.'
+            : 'Each has a scope (<b>orchestrator</b> = control-plane only, <b>all_projects</b> = every Perun-started session) and an enabled flag.'}</p>
+         <p class="muted" style="font-size:.8rem">Click a filename to open it in your default editor.</p>
+         <div id="${idp}-list"></div>
+         <hr>
+         <h4>Edit file</h4>
+         <div class="form-row">
+             <label class="field"><span class="lab">Filename</span><input type="text" id="${idp}-filename" placeholder="guidance.md"></label>
+             <label class="field"><span class="lab">Name</span><input type="text" id="${idp}-name" placeholder="Display name"></label>
+             ${isProject ? '' : `<label class="field"><span class="lab">Scope</span><select id="${idp}-scope"><option value="all_projects">All projects</option><option value="orchestrator">Orchestrator only</option></select></label>`}
+         </div>
+         <label class="field"><span class="lab">Body</span>
+             <textarea id="${idp}-body" rows="8" placeholder="# Markdown instructions..."></textarea></label>
+         <div class="form-actions">
+             <button class="btn primary" id="${idp}-save">Save file</button>
+             <button class="btn ghost" id="${idp}-new">New file</button>
+         </div>`);
+
+    const q = (sel) => card.querySelector(sel);
+
+    async function refresh() {
+        const list = q(`#${idp}-list`);
+        list.innerHTML = '';
+        if (!isProject) await loadGlobalInstructionsDir();
+        let files = [];
+        try {
+            const res = await api(base);
+            files = res.instructions || res.files || [];
+        } catch (e) {
+            list.innerHTML = `<p class="secondary">Could not load the list: ${esc(e.message)}</p>`;
+            return;
+        }
+        if (!files.length) {
+            list.innerHTML = '<p class="secondary">No instruction files yet. Use the editor below to create one.</p>';
+            return;
+        }
+        const ul = el('ul', { class: 'instr-list' });
+        for (const f of files) {
+            const fileUrl = instructionFileUrl(f.filename, !isProject, isProject ? project.path : '');
+            const li = el('li', { class: 'row', style: 'gap:12px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)' },
+                `<span class="row" style="gap:6px;flex:1;align-items:center"><input type="checkbox" ${f.enabled ? 'checked' : ''}>
+                   <a class="link instr-link" href="${esc(safeUrl(fileUrl))}" title="Click to open in editor">${esc(f.name)}</a>
+                   ${f.scope ? `<span class="badge ${f.scope === 'orchestrator' ? 'blue' : 'green'}">${esc(f.scope)}</span>` : ''}
+                   <span class="secondary" style="font-size:12px">${esc(f.filename)}</span></span>
+                 <button class="btn ghost" data-edit="${esc(f.filename)}">Edit</button>
+                 <button class="btn ghost danger" data-del="${esc(f.filename)}">Delete</button>`);
+            const cb = li.querySelector('input');
+            cb.addEventListener('change', async () => {
+                try {
+                    await api(`${base}/${encodeURIComponent(f.filename)}/toggle`, {
+                        method: 'PATCH', body: { enabled: cb.checked },
+                    });
+                    toast(`${f.name} ${cb.checked ? 'enabled' : 'disabled'}`, 'ok');
+                } catch (e) { toast(e.message, 'err'); }
+            });
+            li.querySelector('[data-edit]').addEventListener('click', async () => {
+                try {
+                    const d = await api(`${base}/${encodeURIComponent(f.filename)}`);
+                    q(`#${idp}-filename`).value = d.filename;
+                    q(`#${idp}-name`).value = d.name;
+                    if (!isProject) q(`#${idp}-scope`).value = d.scope || 'all_projects';
+                    q(`#${idp}-body`).value = d.body;
+                } catch (e) { toast(e.message, 'err'); }
+            });
+            li.querySelector('[data-del]').addEventListener('click', () => {
+                confirmDialog('Delete instruction file', `Delete ${f.name}?`, async () => {
+                    try {
+                        await api(`${base}/${encodeURIComponent(f.filename)}`, { method: 'DELETE' });
+                        toast(`${f.name} deleted`, 'ok');
+                    } catch (e) { toast(e.message, 'err'); }
+                    refresh();
+                }, 'Delete');
+            });
+            ul.appendChild(li);
+        }
+        list.appendChild(ul);
+    }
+
+    q(`#${idp}-save`).addEventListener('click', async () => {
+        const filename = q(`#${idp}-filename`).value.trim() || 'guidance.md';
+        try {
+            if (isProject) {
+                await api(`${base}/${encodeURIComponent(filename)}`, {
+                    method: 'POST',
+                    body: {
+                        name: q(`#${idp}-name`).value.trim(),
+                        body: q(`#${idp}-body`).value,
+                        enabled: true,
+                    },
+                });
+            } else {
+                await api(base, {
+                    method: 'POST',
+                    body: {
+                        filename,
+                        name: q(`#${idp}-name`).value.trim(),
+                        scope: q(`#${idp}-scope`).value,
+                        body: q(`#${idp}-body`).value,
+                        enabled: true,
+                    },
+                });
+            }
+            toast('Instruction file saved', 'ok');
+            refresh();
+        } catch (e) { toast(e.message, 'err'); }
+    });
+    q(`#${idp}-new`).addEventListener('click', () => {
+        q(`#${idp}-filename`).value = '';
+        q(`#${idp}-name`).value = '';
+        if (!isProject) q(`#${idp}-scope`).value = 'all_projects';
+        q(`#${idp}-body`).value = '';
+    });
+
+    refresh();
+    return card;
+}
+
+/* One skill row: what it is, whether it reaches the model, and where it lives. */
+function skillRow(row, scopeSlug, onPreview) {
+    const location = skillLocation(row);
+    const canPreview = !!row.path || row.source === 'bundled';
+    const wrap = el('div', { class: 'skill-row' },
+        `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
+           <b class="mono">${esc(row.id || row.display_name || '')}</b>
+           ${skillSourceBadge(row)}
+           ${skillStateBadge(row)}
+         </span>
+         <span class="secondary skill-desc">${esc(row.description || '')}</span>
+         <span class="row" style="gap:6px;align-items:center">
+           <span class="muted mono skill-path" title="${esc(location)}">${esc(location)}</span>
+           ${canPreview ? `<button class="btn ghost sm" data-preview>Preview</button>` : ''}
+           ${row.path ? `<a class="btn ghost sm" href="${esc(safeUrl(vscodeFileUrl(row.path)))}">Open</a>` : ''}
+         </span>`);
+    const btn = wrap.querySelector('[data-preview]');
+    if (btn) btn.addEventListener('click', () => onPreview(row, scopeSlug, wrap));
+    return wrap;
+}
+
+function vscodeFileUrl(path) {
+    const clean = String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    return clean ? `vscode://file/${clean}` : '#';
+}
+
+async function viewSkillsTools() {
+    $('#topbar-title').textContent = 'Skills & Tools';
+    await loadProjects().catch(() => {});
+    const v = $('#view');
+    v.innerHTML = '';
+    v.appendChild(el('div', { class: 'view-head' },
+        `<div><div class="eyebrow">Agent context</div><h1>Skills &amp; Tools</h1>
+          <div class="sub">What an agent is told and what it can execute. Skills are labelled with the reason they
+          reach the model — an <b>archived</b> or <b>blocked</b> skill cannot be resolved, even when a task names it.</div></div>`));
+
+    const bar = el('div', { class: 'card mb' },
+        `<div class="card-head"><h4>Scope</h4>
+           <span class="muted">Global files always apply; a project adds its own.</span></div>
+         <div class="form-row" style="margin:0">
+           <label class="field"><span class="lab">Skills and tools for</span>
+             <select id="st-scope"></select></label>
+           <div class="field" style="justify-content:flex-end"><button class="btn ghost" id="st-refresh">Refresh</button></div>
+         </div>`);
+    const scopeSel = bar.querySelector('#st-scope');
+    scopeSel.innerHTML = '<option value="">Global (all projects)</option>'
+        + (state.projects || []).map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('');
+    v.appendChild(bar);
+
+    v.appendChild(sectionTitle('Instructions'));
+    const globalInstr = instructionsManager({ scope: 'global' });
+    v.appendChild(globalInstr);
+    const projectInstrHost = el('div');
+    v.appendChild(projectInstrHost);
+
+    v.appendChild(sectionTitle('Skills'));
+    const skillsHost = el('div');
+    v.appendChild(skillsHost);
+    const detailHost = el('div', { class: 'card skill-detail', id: 'st-skill-detail' });
+    detailHost.innerHTML = '<p class="secondary">Select <b>Preview</b> on a skill to read its body here.</p>';
+    v.appendChild(detailHost);
+
+    v.appendChild(sectionTitle('Tools'));
+    const toolsHost = el('div');
+    v.appendChild(toolsHost);
+
+    async function preview(row, slug) {
+        detailHost.innerHTML = '<p class="secondary">Loading…</p>';
+        try {
+            const res = await api(`/api/skills/${encodeURIComponent(row.id)}`
+                + (slug ? `?project=${encodeURIComponent(slug)}` : ''));
+            const skill = res.skill || {};
+            const files = (skill.files || []).length
+                ? `<div class="muted" style="font-size:.8rem;margin-top:8px">Files beside it: `
+                    + skill.files.map((f) => `<span class="mono">${esc(f)}</span>`).join(', ') + '</div>'
+                : '';
+            detailHost.innerHTML = `<div class="card-head"><h4>${esc(skill.display_name || skill.id || row.id)}</h4>
+                    ${skillSourceBadge(skill)} ${skillStateBadge(skill)}</div>
+                <p class="muted mono" style="font-size:.78rem">${esc(skill.path || '')}</p>
+                ${skill.note ? `<p class="secondary">${esc(skill.note)}</p>` : ''}
+                <pre class="skill-body">${esc(skill.body || '')}</pre>${files}`;
+        } catch (e) {
+            detailHost.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+        }
+    }
+
+    async function renderSkills(slug) {
+        skillsHost.innerHTML = '<div class="card mb"><div class="empty"><span class="spinner"></span> loading skills…</div></div>';
+        let rows = [];
+        try {
+            const res = await api('/api/skills' + (slug ? `?project=${encodeURIComponent(slug)}` : ''));
+            rows = res.skills || [];
+        } catch (e) {
+            skillsHost.innerHTML = `<div class="card mb"><div class="empty">${esc(e.message)}</div></div>`;
+            return;
+        }
+        const summary = typeof SkillsView.summaryLine === 'function'
+            ? SkillsView.summaryLine(rows) : `${rows.length} listed`;
+        const groups = typeof SkillsView.groupBySource === 'function'
+            ? SkillsView.groupBySource(rows) : [{ source: '', label: 'skills', items: rows }];
+        const card = el('div', { class: 'card mb' },
+            `<div class="card-head"><h4>Available skills</h4><span class="muted">${esc(summary)}</span></div>
+             <p class="secondary">OpenCode advertises a permitted skill (id + description) and loads its body on demand
+             with the <span class="mono">skill</span> tool. A task names one as <span class="mono">/id</span>.</p>`);
+        for (const group of groups) {
+            const head = el('div', { class: 'skill-group-head' },
+                `<span class="badge ${esc((typeof SkillsView.sourceBadge === 'function'
+                    ? SkillsView.sourceBadge(group.items[0] || { source: group.source }).cls : 'muted'))}">${esc(group.label)}</span>
+                 <span class="muted">${group.items.length}</span>`);
+            card.appendChild(head);
+            for (const row of group.items) {
+                if (!row.id && row.source === 'catalog') {
+                    card.appendChild(el('div', { class: 'skill-row' },
+                        `<span class="secondary">${esc(row.description || '')}</span>
+                         <span class="muted mono skill-path">${esc(row.display_name || '')}</span>`));
+                    continue;
+                }
+                card.appendChild(skillRow(row, slug, preview));
+            }
+        }
+        skillsHost.innerHTML = '';
+        skillsHost.appendChild(card);
+    }
+
+    async function renderTools(slug) {
+        toolsHost.innerHTML = '<div class="card"><div class="empty"><span class="spinner"></span> loading tools…</div></div>';
+        let rows = [];
+        try {
+            const res = await api('/api/tools' + (slug ? `?project=${encodeURIComponent(slug)}` : ''));
+            rows = res.tools || [];
+        } catch (e) {
+            toolsHost.innerHTML = `<div class="card"><div class="empty">${esc(e.message)}</div></div>`;
+            return;
+        }
+        const groups = typeof SkillsView.groupBySource === 'function'
+            ? SkillsView.groupBySource(rows) : [{ source: '', label: 'tools', items: rows }];
+        const card = el('div', { class: 'card' },
+            `<div class="card-head"><h4>Available tools</h4><span class="muted">${rows.length} total</span></div>
+             <p class="secondary">Built-ins come from OpenCode, <span class="mono">mcp</span> tools from a connected
+             MCP server (Perun's search tools appear only when its server is configured), and <span class="mono">project</span>
+             / <span class="mono">global</span> tools from files beside your config.</p>`);
+        for (const group of groups) {
+            card.appendChild(el('div', { class: 'skill-group-head' },
+                `<span class="badge ${esc((typeof SkillsView.sourceBadge === 'function'
+                    ? SkillsView.sourceBadge(group.items[0] || { source: group.source }).cls : 'muted'))}">${esc(group.label)}</span>
+                 <span class="muted">${group.items.length}</span>`));
+            for (const row of group.items) {
+                const path = String(row.path || '');
+                card.appendChild(el('div', { class: 'skill-row' },
+                    `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
+                       <b class="mono">${esc(row.name)}</b>${skillSourceBadge(row)}
+                     </span>
+                     <span class="secondary skill-desc">${esc(row.description || '')}</span>
+                     <span class="muted mono skill-path" title="${esc(path)}">${esc(path)}</span>`));
+            }
+        }
+        toolsHost.innerHTML = '';
+        toolsHost.appendChild(card);
+    }
+
+    async function renderScope() {
+        const slug = scopeSel.value;
+        const project = slug ? projectBySlug(slug) : null;
+        projectInstrHost.innerHTML = '';
+        if (project) projectInstrHost.appendChild(instructionsManager({ scope: 'project', project }));
+        await Promise.all([renderSkills(slug), renderTools(slug)]);
+    }
+
+    scopeSel.addEventListener('change', () => {
+        detailHost.innerHTML = '<p class="secondary">Select <b>Preview</b> on a skill to read its body here.</p>';
+        renderScope();
+    });
+    bar.querySelector('#st-refresh').addEventListener('click', renderScope);
+    await renderScope();
+}
+
 /* ============================================================ ROUTER ==== */
 const routes = {
     '#/dashboard': viewDashboard,
@@ -1236,6 +1585,7 @@ const routes = {
     '#/memory': viewMemory,
     '#/activity': viewActivity,
     '#/mcp': viewMcp,
+    '#/skills': viewSkillsTools,
     '#/telegram': viewTelegram,
     '#/perunchat': viewPerunChat,
     '#/attention': viewAttention,
@@ -3672,7 +4022,17 @@ function renderTasks(container, p, tasks) {
             id: `pt-skills-${id}`,
             placeholder: 'Select skills…',
             value: task ? task.skills : [],
-            items: (state.skills || []).map((s) => ({ value: s.name, label: s.name, description: s.description })),
+            // Only a skill OpenCode advertises can be resolved by the id a task
+            // emits. The picker used to offer archived ids that did nothing.
+            items: (state.skills || [])
+                .filter((s) => (typeof SkillsView.selectable === 'function'
+                    ? SkillsView.selectable(s) : s.advertised !== false))
+                .map((s) => ({
+                    value: s.id || s.name,
+                    label: (typeof SkillsView.optionLabel === 'function'
+                        ? SkillsView.optionLabel(s) : (s.id || s.name)),
+                    description: s.description,
+                })),
         });
         body.querySelector(`#pt-skills-host-${id}`).appendChild(skillsSel);
 
@@ -8637,95 +8997,11 @@ async function viewSettings() {
     });
     orchCard.querySelector('#s-orch-open').addEventListener('click', () => goto('#/orchestrator'));
 
-    // ---- global instruction Markdown files ----
+    // ---- agent instructions: one manager, shared with #/skills ----
+    // The page keeps global and project scope side by side; Settings shows
+    // only the machine-wide files, which is what it has always owned.
     v.appendChild(sectionTitle('Agent instructions'));
-    const instrCard = el('div', { class: 'card', id: 'global-instr-card' },
-        `<div class="card-head"><h4>Global instruction files</h4><span class="badge gold">machine-wide</span></div>
-         <p class="secondary">Markdown files stored under <b>~/.config/opencode/perun/instructions/</b>. Each has a scope (<b>orchestrator</b> = control-plane only, <b>all_projects</b> = every Perun-started session) and an enabled flag.</p>
-         <p class="muted" style="font-size:.8rem">Click a filename to open it in your default editor.</p>
-         <div id="s-instr-list"></div>
-         <hr>
-         <h4>Edit file</h4>
-         <div class="form-row">
-             <label class="field"><span class="lab">Filename</span><input type="text" id="s-instr-filename" placeholder="guidance.md"></label>
-             <label class="field"><span class="lab">Name</span><input type="text" id="s-instr-name" placeholder="Display name"></label>
-             <label class="field"><span class="lab">Scope</span><select id="s-instr-scope"><option value="all_projects">All projects</option><option value="orchestrator">Orchestrator only</option></select></label>
-         </div>
-         <label class="field"><span class="lab">Body</span>
-             <textarea id="s-instr-body" rows="8" placeholder="# Markdown instructions..."></textarea></label>
-         <div class="form-actions">
-             <button class="btn primary" id="s-instr-save">Save file</button>
-             <button class="btn ghost" id="s-instr-new">New file</button>
-         </div>`);
-    v.appendChild(instrCard);
-
-    async function refreshInstrList() {
-        const list = $('#s-instr-list');
-        list.innerHTML = '';
-        await loadGlobalInstructionsDir();
-        const res = await api('/api/instructions');
-        const files = res.instructions || [];
-        if (!files.length) {
-            list.innerHTML = '<p class="secondary">No instruction files yet. Use the editor below to create one.</p>';
-            return;
-        }
-        const ul = el('ul', { class: 'instr-list' });
-        for (const f of files) {
-            const fileUrl = instructionFileUrl(f.filename, true);
-            const li = el('li', { class: 'row', style: 'gap:12px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)' },
-                `<span class="row" style="gap:6px;flex:1;align-items:center"><input type="checkbox" ${f.enabled ? 'checked' : ''}> <a class="link instr-link" href="${esc(safeUrl(fileUrl))}" title="Click to open in editor">${esc(f.name)}</a> <span class="badge ${f.scope === 'orchestrator' ? 'blue' : 'green'}">${esc(f.scope)}</span></span>
-                 <span class="secondary" style="font-size:12px">${esc(f.filename)}</span>
-                 <button class="btn ghost" data-edit="${esc(f.filename)}">Edit</button>
-                 <button class="btn ghost danger" data-del="${esc(f.filename)}">Delete</button>`);
-            const cb = li.querySelector('input');
-            cb.addEventListener('change', async () => {
-                await api(`/api/instructions/${encodeURIComponent(f.filename)}/toggle`, {
-                    method: 'PATCH', body: { enabled: cb.checked }
-                });
-                toast(`${f.name} ${cb.checked ? 'enabled' : 'disabled'}`, 'ok');
-            });
-            li.querySelector('[data-edit]').addEventListener('click', async () => {
-                const d = await api(`/api/instructions/${encodeURIComponent(f.filename)}`);
-                $('#s-instr-filename').value = d.filename;
-                $('#s-instr-name').value = d.name;
-                $('#s-instr-scope').value = d.scope;
-                $('#s-instr-body').value = d.body;
-            });
-            li.querySelector('[data-del]').addEventListener('click', async () => {
-                if (!confirm(`Delete ${f.name}?`)) return;
-                await api(`/api/instructions/${encodeURIComponent(f.filename)}`, { method: 'DELETE' });
-                refreshInstrList();
-                toast(`${f.name} deleted`, 'ok');
-            });
-            ul.appendChild(li);
-        }
-        list.appendChild(ul);
-    }
-    refreshInstrList();
-
-    $('#s-instr-save').addEventListener('click', async () => {
-        const filename = $('#s-instr-filename').value.trim() || 'guidance.md';
-        try {
-            await api('/api/instructions', {
-                method: 'POST',
-                body: {
-                    filename,
-                    name: $('#s-instr-name').value.trim(),
-                    scope: $('#s-instr-scope').value,
-                    body: $('#s-instr-body').value,
-                    enabled: true,
-                }
-            });
-            toast('Instruction file saved', 'ok');
-            refreshInstrList();
-        } catch (e) { toast(e.message, 'err'); }
-    });
-    $('#s-instr-new').addEventListener('click', () => {
-        $('#s-instr-filename').value = '';
-        $('#s-instr-name').value = '';
-        $('#s-instr-scope').value = 'all_projects';
-        $('#s-instr-body').value = '';
-    });
+    v.appendChild(instructionsManager({ scope: 'global' }));
 
     v.appendChild(sectionTitle('Telegram'));
     v.appendChild(el('div', { class: 'card mb' },

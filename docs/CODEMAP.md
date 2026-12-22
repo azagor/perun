@@ -907,17 +907,35 @@ applies it locally.
   targets are rejected for external handoff (they require local execution).
 
 ### `perun/skills.py`
-Discovery of OpenCode agent skills and tools available to a project.
-* `BUILTIN_SKILLS` — runtime-provided OpenCode skills (`code-audit`,
-  `android-design-guidelines`, `find-skills`) always surfaced by `discover_skills()`.
-* `BUILTIN_TOOLS` — documented built-in OpenCode tools.
-* `_read_skill_manifest()`, `discover_skills()` — scan global
-  ``~/.config/opencode/skills/`` and project-local ``.opencode/skills/`` for
-  skill manifest files following the standard skill naming convention with YAML front matter.
-* `_export_names()`, `discover_tools()` — scan ``~/.config/opencode/tools/`` and
-  project-local ``.opencode/tools/`` for custom TypeScript/JavaScript tool
-  definitions, merging them with the built-in tool set.
-* Used by `/api/skills` and `/api/tools`.
+Measured discovery of the skills and tools an agent actually receives.
+* `BUNDLED_SKILLS` - the two skills OpenCode ships (`opencode`, `report`). They
+  have no file, cannot be removed, and are labelled `bundled`; the list is a
+  snapshot to re-check when the OpenCode version changes.
+* `BUILTIN_TOOLS` - the documented built-in tool names (`shell`, `patch`, and
+  the rest). The retired `bash`/`lsp`/`apply_patch` names were dropped on
+  purpose: listing them put tools in the dashboard that no agent is offered.
+* `PERUN_MCP_TOOLS` and `perun_mcp_configured()` - Perun's search tools appear
+  only when a `perun` MCP server is declared in a config we can read.
+* `_scan_root()` and `_read_skill()` - one source root per documented layout:
+  flat `*.md` at the root, a manifest inside a directory nested up to six
+  levels, and no descent into a directory that already holds one.
+* `discover_skills()` - scans bundled, then the compatibility directories
+  (`~/.claude/skills`, `~/.agents/skills`), then `~/.config/opencode/skills`,
+  then the project's own sources, then the `skills` array of each
+  `opencode.json`; a later source wins on a duplicate id. The id is
+  path-derived and is what a task emits as `/<id>`; the frontmatter `name` is
+  only a display label. Every row carries `source`, `permission` and
+  `advertised` - the single flag that answers "is the model told this exists?",
+  after the autoinvoke frontmatter and the skill permission rules are applied.
+* `_permission_rules()` and `_permission_effect()` - `skill` permission rules in
+  config order, last match wins, matched with `fnmatch` against the id.
+* `ARCHIVE_DIRNAME` - `skills_archive/` beside the global skills: a switched-off
+  skill is moved there, so it stays on disk but on no scanned path. Those rows
+  are reported as `archived` and never as available.
+* `discover_tools()` - built-ins first, then the `tool` and `tools` directories
+  (both spellings) under the project's `.opencode` and the global config, with
+  named exports expanded to `<file>_<export>`.
+* Used by `/api/skills`, `/api/skills/{id}` and `/api/tools`.
 
 ### `perun/opencode_config.py`
 Safe read/write helpers for the user-level OpenCode config (``opencode.json[c]``).
@@ -1770,7 +1788,7 @@ FastAPI app + SSE + static dashboard.
   kept for loopback reveal, and loopback-only `POST /api/perunchat/ws-ticket`
   which proxies a 30 s single-use WebSocket ticket), providers (`/api/providers…` — read-only
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
-  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills`, `/api/tools`),
+  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`), `/api/skills/{id}` (one skill's body and neighbour files, readable only for a path discovery already returned), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
   and `POST /api/agent-catalog/{install,adopt,accept,forget,remove,promote,backup,limit,assign,unassign}`
   — `install` writes the pinned snapshot into the global or a project agent dir;
@@ -2131,6 +2149,15 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `presetCron()`, `quickTrigger()` (quick-create daily/once payload),
   `triggerSentence()`, `modeHuman()`, and `validateStep()` for the wizard.
   Exposed as `window.CoroutineSchedule`.
+* `web/js/skills_view.js` - the Skills & Tools page's presentation rules, moved
+  out of `perun.js` so `node --test` can cover them: `sourceBadge()` labels
+  where a skill or tool came from (project, config, compat, global, built-in,
+  archived, catalog), `availability()` names the exact reason a skill does or
+  does not reach the model (archived, blocked by a permission rule, hidden by
+  the autoinvoke frontmatter, no description, or an HTTP catalog that cannot be
+  enumerated), `selectable()` is what a task picker may offer, `groupBySource()`
+  and `summarise()` order and count the inventory, `optionLabel()` shows the id
+  before the display name, and `locationText()` explains a row with no file.
 * `web/js/card_controls.js` - the project card's run-control decision, moved out
   of `perun.js` so `node --test` can cover it: `runControlSpec(run)` returns
   **Run** for no run and **Stop** for any active run (a headless cancel, or closing
@@ -2453,7 +2480,13 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `test_dependencies.py` — the cross-project dependency graph: manifest edges,
   upstream/downstream traversal, cycle detection, impact ordering, deploy plans,
   and the CLI/API surfaces.
-* `test_skills.py` — OpenCode skill/tool discovery (`perun/skills.py`).
+* `test_skills.py` - skill and tool discovery against real trees: bundled versus
+  discovered, path-derived ids, project-over-global precedence, compatibility
+  directories, the archive, the autoinvoke frontmatter, `skill` permission rules
+  (deny/ask, last match wins), local and HTTP `skills` config entries, Perun's
+  MCP tools appearing only when its server is configured, and both `tool`/
+  `tools` spellings. The regression it locks down: three archived skills were
+  asserted as built-in and advertised, while the two OpenCode ships were missed.
 * `test_telegram_lock.py` — mutex namespacing, side-effect-free `is_held()`, and
   the second-acquire-is-refused guarantee (the bridge can never multiply).
 * `test_telegram_routing.py` - `_current_project` routing (single-project
@@ -2604,6 +2637,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   when `node` is unavailable.
 * `test_js_session_pick.py` - runs `node web/js/session_pick.test.js` and asserts
   `session_pick.js` loads before `perun.js`; skips when `node` is unavailable.
+* `test_js_skills_view.py` - runs `node --test web/js/skills_view.test.js`, asserts
+  the module loads before `perun.js`, that `#/skills` is routed and in the nav,
+  that the task picker only offers what the module marks selectable, that one
+  `instructionsManager()` serves Settings and the page, and that preview goes
+  through `/api/skills/{id}`; skips when `node` is unavailable.
 * `test_js_orchestrator_chat.py` - runs `node --test web/js/orchestrator_chat.test.js`,
   asserts the chat module loads before `perun.js`, that `viewOrchestrator` mounts
   it (and keeps no `acc += ev.text` / `log.scrollTop = log.scrollHeight` of its

@@ -184,6 +184,39 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
 .badge.muted { color: var(--text-muted); }
 .badge.purple { color: #c4a0e7; border-color: rgba(196,160,231,.35); background: rgba(196,160,231,.08); }
 
+/* ---------- skills & tools ---------- */
+/* Rows are a grid, not a table: the description is allowed to wrap and the
+   path is allowed to truncate, so a long Windows path never widens the card. */
+.skill-group-head { display: flex; align-items: center; gap: 10px; margin: 16px 0 6px; }
+.skill-group-head:first-of-type { margin-top: 6px; }
+.skill-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+}
+.skill-row > span { min-width: 0; }
+.skill-desc { font-size: .84rem; line-height: 1.45; }
+.skill-path { font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-detail pre.skill-body {
+    margin: 10px 0 0;
+    padding: 12px 14px;
+    max-height: 420px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, .22);
+    font-size: .82rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+@media (min-width: 900px) {
+    /* On a wide screen the row is one line: identity, description, then actions. */
+    .skill-row { grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 12px; }
+}
+
 /* ---------- buttons ---------- */
 .btn {
     display: inline-flex; align-items: center; gap: 7px;

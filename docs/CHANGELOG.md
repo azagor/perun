@@ -4,7 +4,37 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Added
+
+* **A Skills & Tools page (`#/skills`) shows what an agent is actually told**: the
+  instruction files at both scopes, every skill with the reason it does or does
+  not reach the model, and every tool with where it comes from. Global instruction
+  files had a manager buried in Settings and project files one inside a project's
+  Config tab; skills had no page at all, only a multi-select inside a task editor.
+  One `instructionsManager()` now serves both surfaces so they cannot drift apart
+  again, and a skill can be previewed through `GET /api/skills/{id}`, which only
+  ever reads a path the same scan already returned.
+* **`GET /api/skills/{id}`** returns one skill's body and the files beside it. A
+  bundled skill reports that it has no file instead of inventing a body.
+
+### Fixed
+
+* **The skill inventory stopped inventing skills.** `perun/skills.py` asserted
+  `code-audit`, `android-design-guidelines` and `find-skills` as "builtin"; all
+  three had been moved to `skills_archive`, which OpenCode does not scan, so a
+  task that emitted `/find-skills` did nothing at all. Meanwhile the two skills
+  OpenCode really ships (`opencode`, `report`) were missing. Discovery is now
+  measured: the documented sources in precedence order (bundled, the `~/.claude`
+  and `~/.agents` compatibility directories, `~/.config/opencode/skills`, the
+  project's own sources, then the `skills` array of each `opencode.json`), a
+  path-derived id, and an `advertised` flag that accounts for the autoinvoke
+  frontmatter and for `skill` permission rules. Archived skills are still listed,
+  as archived, so it stays visible where they went.
+* **The task skill picker only offers skills OpenCode can resolve**, and shows the
+  id before the display name, because the id is what the task emits.
+* **Tool names match the current OpenCode.** `bash`, `lsp` and `apply_patch` are
+  no longer listed (`shell` and `patch` are the current names), and Perun's own
+  `perun_*` search tools appear only when a `perun` MCP server is configured.
 
 ## v0.22.4
 
