@@ -1,10 +1,10 @@
 {
-  "generated": "2026-12-22T12:32:54+00:00",
+  "generated": "2026-12-22T19:41:39+00:00",
   "releases": [
     {
       "version": "0.22.6",
       "date": "2026-12-22",
-      "body": ""
+      "body": "### Fixed\n\n* **The Skills page makes no claim it cannot support.** Loaded against a service\n  that predates the `advertised` flag — anything before 0.22.5 — every skill would\n  have been labelled \"not listed\" and dropped from the task picker. A row with no\n  flag now shows no badge and stays selectable; only an explicit `false` hides a\n  skill. Found by reading the page against the service that was actually running."
     },
     {
       "version": "0.22.5",

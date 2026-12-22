@@ -4,13 +4,20 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **The v0.22.6 changelog body and its bundled release notes are restored.** The
+  0.22.6 changelog edit inserted a second `## Unreleased` heading instead of moving
+  the section body, so `## v0.22.6` was left empty and `perun/release_notes.json`
+  bundled it with no text at all: the dashboard's update page showed nothing for
+  0.22.6, and `tests/test_release_notes.py` failed on `master`. The body now sits
+  under its version heading and the notes are rebundled. The release gate did not
+  catch this because it runs the test suite *before* the changelog is moved and
+  bundled, so the artifact it ships is never the artifact it tested.
 
 ## v0.22.6
 
 *Released 2026-12-22.*
-
-## Unreleased
 
 ### Fixed
 
