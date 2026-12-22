@@ -6,6 +6,16 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 _No unreleased changes yet._
 
+## Unreleased
+
+### Fixed
+
+* **The Skills page makes no claim it cannot support.** Loaded against a service
+  that predates the `advertised` flag — anything before 0.22.5 — every skill would
+  have been labelled "not listed" and dropped from the task picker. A row with no
+  flag now shows no badge and stays selectable; only an explicit `false` hides a
+  skill. Found by reading the page against the service that was actually running.
+
 ## v0.22.5
 
 *Released 2026-12-22.*

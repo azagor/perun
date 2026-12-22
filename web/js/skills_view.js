@@ -76,7 +76,12 @@
                 title: 'Frontmatter sets opencode/autoinvoke: false: still loadable by id, but not advertised.',
             };
         }
-        if (s.advertised === null || s.advertised === undefined) {
+        if (s.advertised === undefined) {
+            /* A service older than 0.22.5 does not report this. Claiming "not
+               listed" for every skill would be a new lie in place of the old. */
+            return { label: '', cls: '', title: '' };
+        }
+        if (s.advertised === null) {
             return {
                 label: 'not listed', cls: 'muted',
                 title: 'An HTTP catalog: OpenCode fetches it itself, so its contents cannot be listed here.',
@@ -118,9 +123,11 @@
         let hidden = 0;
         let archived = 0;
         for (const row of list) {
-            if (row && row.archived) archived += 1;
-            else if (row && row.advertised === true) available += 1;
-            else if (row && row.advertised === null) continue;
+            if (!row) continue;
+            if (row.archived) archived += 1;
+            /* `undefined` is a row from an older service: neither claim holds. */
+            else if (row.advertised === null) continue;
+            else if (row.advertised === undefined || row.advertised === true) available += 1;
             else hidden += 1;
         }
         return { available, hidden, archived, total: available + hidden + archived };
@@ -137,7 +144,11 @@
 
     /** Only an advertised skill can be named by a task and resolved by OpenCode. */
     function selectable(skill) {
-        return !!(skill && skill.advertised === true && !skill.archived);
+        if (!skill || skill.archived) return false;
+        /* A row from a service that predates the advertised flag carries no
+           claim either way; keep it selectable rather than emptying the picker. */
+        if (skill.advertised === undefined) return true;
+        return skill.advertised === true;
     }
 
     /** Label for a task's skill picker: the id is what gets emitted, so show it. */

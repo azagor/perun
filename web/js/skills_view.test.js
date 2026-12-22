@@ -24,6 +24,19 @@ test('availability names the reason a skill is hidden', () => {
     assert.equal(view.availability(catalog).label, 'not listed');
 });
 
+test('a row from an older service makes no availability claim', () => {
+    /* Before 0.22.5 the API had no advertised/source fields. Labelling every
+       such row "not listed" would be a fresh lie while the service is stale. */
+    const legacy = { name: 'audit', description: 'x', project_local: false };
+    assert.equal(view.availability(legacy).label, '');
+    assert.equal(view.selectable(legacy), true);
+    assert.equal(view.summarise([legacy]).available, 1);
+});
+
+test('summarise ignores a catalog row when counting skills', () => {
+    assert.deepEqual(view.summarise([catalog]), { available: 0, hidden: 0, archived: 0, total: 0 });
+});
+
 test('only advertised skills are selectable for a task', () => {
     assert.equal(view.selectable(available), true);
     for (const row of [archived, hidden, denied, bare, catalog, null]) {
