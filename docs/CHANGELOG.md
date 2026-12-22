@@ -19,6 +19,14 @@ All notable changes are recorded here. Single source of truth for release notes.
 * **A skill is invoked as `@id`, not `/id`.** The `skill` tool loads a skill by
   its path-derived id, and a prompt names it as `@id`. The page, CODEMAP and the
   module docstring said `/id`, which is the command syntax, not the skill one.
+* **The release refuses an empty `## Unreleased` before it writes anything.**
+  The 0.22.7 guard fired *after* the version sources and the changelog had been
+  rewritten, so a refusal left a tree a rerun could not clear: the promoted empty
+  `## vX.Y.Z` section made the promotion skip itself and the bundle refuse again,
+  and only a manual `git checkout --` got past it. `preflight_release_notes()`
+  runs first, shares the split-section check with the promotion
+  (`changelog_promotion()`), and asserts the body is non-empty before a single
+  file changes.
 * **The skill preview's file list is stable and says when it is partial.**
   `Path.rglob` yields in filesystem order, so two requests for the same skill
   could list different files, and past the scan cap they were dropped silently —

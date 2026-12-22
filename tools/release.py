@@ -182,19 +182,14 @@ UNRELEASED_HEADER = "## Unreleased"
 UNRELEASED_PLACEHOLDER = "_No unreleased changes yet._"
 
 
-def changelog_unreleased_to_version(version: str) -> None:
-    """Promote the current ``## Unreleased`` body into a new version section.
+def changelog_promotion(text: str) -> tuple[int, int, int, str]:
+    """Where the Unreleased body of *text* sits, validated.
 
-    The previous implementation replaced only the header, which left the
-    unreleased entries below a *new* empty ``## Unreleased`` section and buried
-    the actual release notes. This version moves the body into the new version
-    section and starts a fresh, empty Unreleased section above it.
+    Returns ``(header_start, body_start, body_end, suffix)``. Refuses a file with
+    no Unreleased section, and one with two of them in a row — the shape that
+    shipped v0.22.6 with empty notes: the body is promoted from the first, which
+    held the placeholder, and the real entries stay in the section below.
     """
-    path = PUBLIC / "docs" / "CHANGELOG.md"
-    text = read_file(path)
-    if f"## v{version}" in text:
-        print(f"[WARN] Changelog already has ## v{version}; skipping")
-        return
     header_start = text.find(UNRELEASED_HEADER)
     if header_start == -1:
         raise SystemExit("[ERR] docs/CHANGELOG.md has no ## Unreleased section")
@@ -208,15 +203,47 @@ def changelog_unreleased_to_version(version: str) -> None:
         body_end = body_start + next_match.start()
         suffix = text[body_end:]
 
-    # The shape that shipped v0.22.6 with empty notes: a second Unreleased
-    # heading immediately after the first, so the promoted body is the
-    # placeholder and the real entries sit in the section below. A duplicate
-    # heading anywhere else in the file is history, not ambiguity.
+    # A duplicate heading anywhere else in the file is history, not ambiguity.
     if suffix.lstrip("\n").startswith(UNRELEASED_HEADER):
         raise SystemExit(
             "[ERR] docs/CHANGELOG.md has two '## Unreleased' sections in a row; "
             "the body to promote is ambiguous"
         )
+    return header_start, body_start, body_end, suffix
+
+
+def preflight_release_notes() -> None:
+    """Refuse a release with nothing to promote, before a single file is written.
+
+    The promotion and bundling guards fire *after* the version sources and the
+    changelog have been rewritten. That leaves a tree a rerun cannot clear: the
+    promoted ``## v<version>`` section makes the promotion skip itself, and the
+    bundle refuses again, so only a manual revert gets past it.
+    """
+    text = read_file(PUBLIC / "docs" / "CHANGELOG.md")
+    _header, body_start, body_end, _suffix = changelog_promotion(text)
+    body = text[body_start:body_end].strip()
+    if body in ("", UNRELEASED_PLACEHOLDER):
+        raise SystemExit(
+            "[ERR] docs/CHANGELOG.md has no unreleased notes; refusing to start a "
+            "release with nothing to promote"
+        )
+
+
+def changelog_unreleased_to_version(version: str) -> None:
+    """Promote the current ``## Unreleased`` body into a new version section.
+
+    The previous implementation replaced only the header, which left the
+    unreleased entries below a *new* empty ``## Unreleased`` section and buried
+    the actual release notes. This version moves the body into the new version
+    section and starts a fresh, empty Unreleased section above it.
+    """
+    path = PUBLIC / "docs" / "CHANGELOG.md"
+    text = read_file(path)
+    if f"## v{version}" in text:
+        print(f"[WARN] Changelog already has ## v{version}; skipping")
+        return
+    header_start, body_start, body_end, suffix = changelog_promotion(text)
 
     body = text[body_start:body_end].strip()
     if body == UNRELEASED_PLACEHOLDER:
@@ -431,6 +458,10 @@ def main() -> int:
             else:
                 print("Non-interactive mode: aborting due to uncommitted changes.", file=sys.stderr)
                 return 1
+
+    # 1c. Nothing to promote? Say so before a single file is rewritten.
+    if not args.dry_run:
+        preflight_release_notes()
 
     if not args.skip_tests and not args.dry_run:
         run_tests()

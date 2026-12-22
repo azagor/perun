@@ -2348,7 +2348,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `tools/release.py` - release pipeline: validates both repos, **refuses to run
   without the private `.perun/owner-workspace` marker and re-verifies it after
   the reverse sync** (it keeps the hidden control project listed on the owner's
-  dashboard), runs the test suite and the docs gate (`docs audit perun` +
+  dashboard), refuses a release with nothing to promote **before it writes
+  anything** (`preflight_release_notes()`; otherwise the guard fires after the
+  version sources and changelog are rewritten and a rerun cannot clear the tree),
+  runs the test suite and the docs gate (`docs audit perun` +
   `validate-docs perun`) before it touches a file — a tag is immutable, so
   traceability drift cannot be repaired afterwards — echoing their output into the
   log (`run(echo=True)`; without it `run()` captures stdout and shows it only on

@@ -376,3 +376,92 @@ def test_bundling_writes_notes_for_the_released_version(tmp_path, monkeypatch):
     data = json.loads((tmp_path / "perun" / "release_notes.json").read_text(encoding="utf-8"))
     assert data["releases"][0]["version"] == "0.9.0"
     assert "A real note" in data["releases"][0]["body"]
+
+def test_an_empty_unreleased_section_blocks_the_release_before_any_write(tmp_path, monkeypatch):
+    """A rerun cannot clear a half-written release, so refuse up front.
+
+    v0.22.7's guard fired after the version sources and the changelog had been
+    rewritten; the promoted empty `## v0.22.7` section then made every rerun skip
+    the promotion and fail at bundling, so the tree needed a manual revert.
+    """
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    path = _write_changelog(tmp_path, """# Perun - Changelog
+
+## Unreleased
+
+_No unreleased changes yet._
+
+## v0.8.0
+
+- old note
+""")
+    before = path.read_bytes()
+
+    with pytest.raises(SystemExit) as exc:
+        release.preflight_release_notes()
+
+    assert "nothing to promote" in str(exc.value)
+    assert path.read_bytes() == before
+
+
+def test_the_preflight_accepts_a_real_unreleased_body(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    _write_changelog(tmp_path, """# Perun - Changelog
+
+## Unreleased
+
+### Fixed
+
+- A real note
+
+## v0.8.0
+
+- old note
+""")
+
+    assert release.preflight_release_notes() is None
+
+
+def test_the_preflight_refuses_a_split_unreleased_section(tmp_path, monkeypatch):
+    """The same shape the promotion guard refuses, caught before any write."""
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    _write_changelog(tmp_path, """# Perun - Changelog
+
+## Unreleased
+
+_No unreleased changes yet._
+
+## Unreleased
+
+- real entry
+""")
+
+    with pytest.raises(SystemExit) as exc:
+        release.preflight_release_notes()
+
+    assert "two '## Unreleased' sections in a row" in str(exc.value)
+
+def test_main_refuses_before_bumping_the_version(tmp_path, monkeypatch):
+    """The ordering is the point: a refusal must not leave a half-written tree."""
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    monkeypatch.setattr(release, "INTERNAL", tmp_path / "internal")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "internal" / ".git").mkdir(parents=True)
+    _write_changelog(tmp_path, """# Perun - Changelog
+
+## Unreleased
+
+_No unreleased changes yet._
+""")
+    monkeypatch.setattr(release, "_require_monotonic", lambda version: None)
+    monkeypatch.setattr(release, "check_owner_marker", lambda: True)
+    monkeypatch.setattr(release, "repo_is_clean", lambda repo: True)
+
+    bumped = []
+    monkeypatch.setattr(release, "bump_version_sources", lambda version: bumped.append(version))
+    monkeypatch.setattr(sys, "argv", ["release.py", "0.9.0", "a summary"])
+
+    with pytest.raises(SystemExit):
+        release.main()
+
+    assert bumped == []
