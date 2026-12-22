@@ -18,6 +18,7 @@ import asyncio
 import getpass
 import hmac
 import ipaddress
+import itertools
 import json
 import logging
 import os
@@ -1166,6 +1167,13 @@ def _catalog_project(project: str) -> str:
     return str(target.get("path") or "")
 
 
+# Caps for the skill preview: a manifest is user-written text, so neither the
+# read nor the neighbour walk is trusted to be small.
+_SKILL_MANIFEST_READ_LIMIT = 1_000_000  # characters read from one manifest
+_SKILL_BODY_LIMIT = 65_536              # characters returned to the dashboard
+_SKILL_NEIGHBOUR_SCAN = 200             # entries walked before the top ten
+
+
 @app.get("/api/skills")
 def api_list_skills(project: str = "") -> dict[str, Any]:
     """OpenCode agent skills available globally and (optionally) for a project."""
@@ -1207,7 +1215,10 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
     if source_path:
         md = Path(source_path)
         try:
-            text = md.read_text(encoding="utf-8", errors="replace")
+            # A manifest is a text file a user wrote, so it is read with a cap
+            # rather than trusting it to be small.
+            with md.open("r", encoding="utf-8", errors="replace") as handle:
+                text = handle.read(_SKILL_MANIFEST_READ_LIMIT)
         except OSError as exc:
             text = ""
             note = f"could not read the skill file: {exc}"
@@ -1217,16 +1228,24 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
             parts = text.split("\n---", 1)
             if len(parts) == 2:
                 body = parts[1].lstrip("-\n")
-        try:
-            siblings = sorted(p for p in md.parent.rglob("*") if p.is_file() and p != md)
-            files = [str(p.relative_to(md.parent)).replace("\\", "/") for p in siblings[:10]]
-        except OSError:
-            files = []
+        # Only a directory-shaped skill has neighbours: OpenCode gives a flat
+        # Markdown skill no file sample, and its parent is the source root — where
+        # every *other* skill lives.
+        if md.name == "SKILL.md":
+            try:
+                found = [
+                    p for p in itertools.islice(md.parent.rglob("*"), _SKILL_NEIGHBOUR_SCAN)
+                    if p.is_file() and p != md
+                ]
+                files = sorted(
+                    str(p.relative_to(md.parent)).replace("\\", "/") for p in found
+                )[:10]
+            except OSError:
+                files = []
     else:
         note = "Bundled with OpenCode: its instructions are not on disk."
 
-    return _ok(skill={**match, "body": body[:65536], "files": files, "note": note})
-
+    return _ok(skill={**match, "body": body[:_SKILL_BODY_LIMIT], "files": files, "note": note})
 
 
 @app.get("/api/tools")

@@ -6,6 +6,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The skill preview stops attributing another skill's files to a flat skill.**
+  `GET /api/skills/{id}` built the neighbour list from the manifest's parent
+  directory, which for a flat `skills/review.md` is the source root: every other
+  skill's manifest was listed as a file beside it. OpenCode gives a flat skill no
+  file sample, so the list is empty for one. The manifest read and the neighbour
+  walk are now capped as well, because both walk user-written files.
 * **The skill inventory no longer hides skills OpenCode can see.** Three
   documented behaviours were missing: project sources and project configs are
   searched from the filesystem root down to the project (a skill or a `skills`

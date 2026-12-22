@@ -2069,6 +2069,30 @@ def test_skill_detail_marks_a_bundled_skill_without_inventing_a_body(client, mon
     assert "Bundled" in r.json()["skill"]["note"]
 
 
+def test_skill_detail_gives_a_flat_skill_no_neighbour_list(client, tmp_path, monkeypatch):
+    """A flat skill's parent is the source root, where every other skill lives.
+
+    OpenCode gives a flat Markdown skill no file sample; listing its siblings as
+    "files beside it" claimed another skill's manifest belonged to this one.
+    """
+    from perun import skills
+
+    root = tmp_path / "skills"
+    root.mkdir()
+    flat = root / "review.md"
+    flat.write_text("---\nname: Review\ndescription: x\n---\nbody\n", encoding="utf-8")
+    other = root / "git-release"
+    other.mkdir()
+    (other / "SKILL.md").write_text("---\nname: Git Release\ndescription: y\n---\n", encoding="utf-8")
+
+    monkeypatch.setattr(skills, "discover_skills",
+                        lambda project_path=None: [_fake_skill(id="review", path=str(flat))])
+    r = client.get("/api/skills/review")
+    assert r.status_code == 200
+    assert r.json()["skill"]["files"] == []
+    assert "SKILL.md" not in r.text
+
+
 
 def _create_claimable_project(client, tmp_path, monkeypatch, *, owner_agent="perun-local", rw_participant="rw-bot"):
     """Create a shared project and approved proposal for claim/revoke tests.
