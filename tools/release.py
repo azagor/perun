@@ -195,14 +195,6 @@ def changelog_unreleased_to_version(version: str) -> None:
     if f"## v{version}" in text:
         print(f"[WARN] Changelog already has ## v{version}; skipping")
         return
-    # A second Unreleased section is the shape that shipped v0.22.6 with empty
-    # notes: the body is promoted from the *first* one, which held the
-    # placeholder, and the real entries stay stranded below a duplicate heading.
-    if len(re.findall(r"^## Unreleased\s*$", text, re.MULTILINE)) > 1:
-        raise SystemExit(
-            "[ERR] docs/CHANGELOG.md has more than one '## Unreleased' section; "
-            "the body to promote is ambiguous"
-        )
     header_start = text.find(UNRELEASED_HEADER)
     if header_start == -1:
         raise SystemExit("[ERR] docs/CHANGELOG.md has no ## Unreleased section")
@@ -215,6 +207,16 @@ def changelog_unreleased_to_version(version: str) -> None:
     else:
         body_end = body_start + next_match.start()
         suffix = text[body_end:]
+
+    # The shape that shipped v0.22.6 with empty notes: a second Unreleased
+    # heading immediately after the first, so the promoted body is the
+    # placeholder and the real entries sit in the section below. A duplicate
+    # heading anywhere else in the file is history, not ambiguity.
+    if suffix.lstrip("\n").startswith(UNRELEASED_HEADER):
+        raise SystemExit(
+            "[ERR] docs/CHANGELOG.md has two '## Unreleased' sections in a row; "
+            "the body to promote is ambiguous"
+        )
 
     body = text[body_start:body_end].strip()
     if body == UNRELEASED_PLACEHOLDER:

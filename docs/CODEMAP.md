@@ -2347,8 +2347,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   — bumps every
   shipped version source (`perun/__init__.py`, `pyproject.toml`,
   `installer/PerunSetup.iss`, CODEMAP `__version__`), promotes `## Unreleased`
-  entries into the new `## vX.Y.Z` section (refusing a file with **two**
-  `## Unreleased` headings, whose body would be promoted from the placeholder),
+  entries into the new `## vX.Y.Z` section (refusing an Unreleased section that is
+  immediately followed by a second one, whose body would otherwise be promoted
+  from the placeholder),
   updates the technical-doc
   latest-release/revision lines, bundles `perun/release_notes.json` (refusing a
   release whose own section has no notes), syncs internal project content, then

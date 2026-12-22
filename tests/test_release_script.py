@@ -300,8 +300,43 @@ _No unreleased changes yet._
     with pytest.raises(SystemExit) as exc:
         release.changelog_unreleased_to_version("0.9.0")
 
-    assert "more than one" in str(exc.value)
+    assert "two '## Unreleased' sections in a row" in str(exc.value)
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_a_historical_stray_unreleased_heading_does_not_block_a_release(tmp_path, monkeypatch):
+    """The real changelog carries an empty ## Unreleased from the v0.7 era.
+
+    Only a *split* section is ambiguous; a duplicate far below it is history and
+    must not stop every future release.
+    """
+    monkeypatch.setattr(release, "PUBLIC", tmp_path)
+    path = _write_changelog(tmp_path, """# Perun - Changelog
+
+## Unreleased
+
+### Fixed
+
+- New note
+
+## v0.8.34
+
+*Released 2026-10-29.*
+
+## Unreleased
+
+## v0.7.20 - 2026-10-21
+
+- Ancient note
+""")
+
+    release.changelog_unreleased_to_version("0.9.0")
+
+    text = path.read_text(encoding="utf-8")
+    unreleased, version = text.split("## v0.9.0", 1)
+    assert "New note" not in unreleased
+    assert "New note" in version
+    assert "Ancient note" in text
 
 
 def test_bundling_refuses_a_release_that_has_no_notes(tmp_path, monkeypatch):
