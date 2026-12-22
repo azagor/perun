@@ -6,6 +6,13 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The Skills page no longer counts a row it cannot verify as available.** A row
+  from a service older than the `advertised` flag shows no badge, and the header
+  now says *unverified* instead of claiming it; a skill denied by a `skill`
+  permission rule is never offered to a task even when the flag is missing. The
+  page also states that availability reflects the top-level rules, so a per-agent
+  `agents.<id>.permissions` denial is not what the badge means. Source groups are
+  real headings for a screen reader and sort by id, falling back to name for tools.
 * **A config Perun cannot parse is named on the Skills page instead of quietly
   shrinking the inventory.** An `opencode.jsonc` with a trailing comment after a
   value used to parse to nothing, so the skills, permissions and MCP servers it

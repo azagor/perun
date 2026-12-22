@@ -24,17 +24,28 @@ test('availability names the reason a skill is hidden', () => {
     assert.equal(view.availability(catalog).label, 'not listed');
 });
 
-test('a row from an older service makes no availability claim', () => {
+test('a row from an older service is counted as unverified, not available', () => {
     /* Before 0.22.5 the API had no advertised/source fields. Labelling every
-       such row "not listed" would be a fresh lie while the service is stale. */
+       such row "not listed" would be a fresh lie while the service is stale; so
+       would counting it as available, which the header used to do. */
     const legacy = { name: 'audit', description: 'x', project_local: false };
     assert.equal(view.availability(legacy).label, '');
     assert.equal(view.selectable(legacy), true);
-    assert.equal(view.summarise([legacy]).available, 1);
+    const c = view.summarise([legacy]);
+    assert.equal(c.available, 0);
+    assert.equal(c.unverified, 1);
+    assert.equal(c.total, 1);
+    assert.equal(view.summaryLine([legacy]), '0 available · 1 unverified');
 });
 
 test('summarise ignores a catalog row when counting skills', () => {
-    assert.deepEqual(view.summarise([catalog]), { available: 0, hidden: 0, archived: 0, total: 0 });
+    assert.deepEqual(view.summarise([catalog]),
+        { available: 0, hidden: 0, archived: 0, unverified: 0, total: 0 });
+});
+
+test('a denied skill is not selectable even without the advertised flag', () => {
+    assert.equal(view.selectable({ id: 'x', permission: 'deny' }), false);
+    assert.equal(view.selectable({ id: 'x', permission: 'deny', advertised: true }), false);
 });
 
 test('only advertised skills are selectable for a task', () => {
@@ -46,8 +57,16 @@ test('only advertised skills are selectable for a task', () => {
 
 test('summarise counts available, hidden and archived separately', () => {
     const c = view.summarise([available, archived, hidden, denied, catalog]);
-    assert.deepEqual(c, { available: 1, hidden: 2, archived: 1, total: 4 });
+    assert.deepEqual(c, { available: 1, hidden: 2, archived: 1, unverified: 0, total: 4 });
     assert.equal(view.summaryLine([available, archived]), '1 available · 1 archived');
+});
+
+test('tools group and sort by name, because they have no id', () => {
+    const groups = view.groupBySource([
+        { name: 'read', source: 'builtin' },
+        { name: 'glob', source: 'builtin' },
+    ]);
+    assert.deepEqual(groups[0].items.map((r) => r.name), ['glob', 'read']);
 });
 
 test('groups follow the fixed source order and sort by id', () => {

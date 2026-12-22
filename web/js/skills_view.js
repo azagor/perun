@@ -109,28 +109,39 @@
         }
         const order = SOURCE_ORDER.filter((s) => buckets.has(s))
             .concat([...buckets.keys()].filter((s) => !SOURCE_ORDER.includes(s)).sort());
+        const label = (row) => String((row && (row.id || row.name)) || '');
         return order.map((source) => ({
             source,
             label: SOURCE_LABELS[source] || source,
-            items: buckets.get(source).slice().sort((a, b) => String(a.id).localeCompare(String(b.id))),
+            items: buckets.get(source).slice().sort((a, b) => label(a).localeCompare(label(b))),
         }));
     }
 
-    /** Counts for the page header. `advertised === null` is a catalog, not a skill. */
+    /**
+     * Counts for the page header.
+     *
+     * `advertised === null` is a catalog rather than a skill, and `undefined` is
+     * a row from a service that predates the flag: it is counted as
+     * *unverified*, not as available, because nothing here knows either way.
+     */
     function summarise(rows) {
         const list = rows || [];
         let available = 0;
         let hidden = 0;
         let archived = 0;
+        let unverified = 0;
         for (const row of list) {
             if (!row) continue;
             if (row.archived) archived += 1;
-            /* `undefined` is a row from an older service: neither claim holds. */
             else if (row.advertised === null) continue;
-            else if (row.advertised === undefined || row.advertised === true) available += 1;
+            else if (row.advertised === undefined) unverified += 1;
+            else if (row.advertised) available += 1;
             else hidden += 1;
         }
-        return { available, hidden, archived, total: available + hidden + archived };
+        return {
+            available, hidden, archived, unverified,
+            total: available + hidden + archived + unverified,
+        };
     }
 
     /** One-line description of the inventory, for the section header. */
@@ -139,12 +150,14 @@
         const parts = [`${c.available} available`];
         if (c.hidden) parts.push(`${c.hidden} hidden`);
         if (c.archived) parts.push(`${c.archived} archived`);
+        if (c.unverified) parts.push(`${c.unverified} unverified`);
         return parts.join(' · ');
     }
 
-    /** Only an advertised skill can be named by a task and resolved by OpenCode. */
+    /** Only an advertised, permitted skill can be named by a task. */
     function selectable(skill) {
         if (!skill || skill.archived) return false;
+        if (skill.permission === 'deny') return false;
         /* A row from a service that predates the advertised flag carries no
            claim either way; keep it selectable rather than emptying the picker. */
         if (skill.advertised === undefined) return true;

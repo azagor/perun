@@ -1506,9 +1506,12 @@ async function viewSkillsTools() {
         const card = el('div', { class: 'card mb' },
             `<div class="card-head"><h4>Available skills</h4><span class="muted">${esc(summary)}</span></div>
              <p class="secondary">OpenCode advertises a permitted skill (id + description) and loads its body on demand
-             with the <span class="mono">skill</span> tool. A task names one as <span class="mono">/id</span>.</p>`);
+             with the <span class="mono">skill</span> tool. A task names one as <span class="mono">/id</span>.
+             Availability here means the id is advertised and the <b>top-level</b> <span class="mono">skill</span>
+             permission allows it: a rule under <span class="mono">agents.&lt;id&gt;.permissions</span> can still deny
+             it for one agent, and a skill only some agents may use is not shown differently.</p>`);
         for (const group of groups) {
-            const head = el('div', { class: 'skill-group-head' },
+            const head = el('h5', { class: 'skill-group-head' },
                 `<span class="badge ${esc((typeof SkillsView.sourceBadge === 'function'
                     ? SkillsView.sourceBadge(group.items[0] || { source: group.source }).cls : 'muted'))}">${esc(group.label)}</span>
                  <span class="muted">${group.items.length}</span>`);
@@ -1552,7 +1555,7 @@ async function viewSkillsTools() {
              MCP server (Perun's search tools appear only when its server is configured), and <span class="mono">project</span>
              / <span class="mono">global</span> tools from files beside your config.</p>`);
         for (const group of groups) {
-            card.appendChild(el('div', { class: 'skill-group-head' },
+            card.appendChild(el('h5', { class: 'skill-group-head' },
                 `<span class="badge ${esc((typeof SkillsView.sourceBadge === 'function'
                     ? SkillsView.sourceBadge(group.items[0] || { source: group.source }).cls : 'muted'))}">${esc(group.label)}</span>
                  <span class="muted">${group.items.length}</span>`));
