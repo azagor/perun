@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.5
+
+*Released 2026-12-22.*
+
 ### Added
 
 * **A Skills & Tools page (`#/skills`) shows what an agent is actually told**: the

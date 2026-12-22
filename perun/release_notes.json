@@ -1,6 +1,11 @@
 {
-  "generated": "2026-12-21T22:48:09+00:00",
+  "generated": "2026-12-22T12:04:35+00:00",
   "releases": [
+    {
+      "version": "0.22.5",
+      "date": "2026-12-22",
+      "body": "### Added\n\n* **A Skills & Tools page (`#/skills`) shows what an agent is actually told**: the\n  instruction files at both scopes, every skill with the reason it does or does\n  not reach the model, and every tool with where it comes from. Global instruction\n  files had a manager buried in Settings and project files one inside a project's\n  Config tab; skills had no page at all, only a multi-select inside a task editor.\n  One `instructionsManager()` now serves both surfaces so they cannot drift apart\n  again, and a skill can be previewed through `GET /api/skills/{id}`, which only\n  ever reads a path the same scan already returned.\n* **`GET /api/skills/{id}`** returns one skill's body and the files beside it. A\n  bundled skill reports that it has no file instead of inventing a body.\n\n### Fixed\n\n* **The skill inventory stopped inventing skills.** `perun/skills.py` asserted\n  `code-audit`, `android-design-guidelines` and `find-skills` as \"builtin\"; all\n  three had been moved to `skills_archive`, which OpenCode does not scan, so a\n  task that emitted `/find-skills` did nothing at all. Meanwhile the two skills\n  OpenCode really ships (`opencode`, `report`) were missing. Discovery is now\n  measured: the documented sources in precedence order (bundled, the `~/.claude`\n  and `~/.agents` compatibility directories, `~/.config/opencode/skills`, the\n  project's own sources, then the `skills` array of each `opencode.json`), a\n  path-derived id, and an `advertised` flag that accounts for the autoinvoke\n  frontmatter and for `skill` permission rules. Archived skills are still listed,\n  as archived, so it stays visible where they went.\n* **The task skill picker only offers skills OpenCode can resolve**, and shows the\n  id before the display name, because the id is what the task emits.\n* **Tool names match the current OpenCode.** `bash`, `lsp` and `apply_patch` are\n  no longer listed (`shell` and `patch` are the current names), and Perun's own\n  `perun_*` search tools appear only when a `perun` MCP server is configured."
+    },
     {
       "version": "0.22.4",
       "date": "2026-12-21",
@@ -45,11 +50,6 @@
       "version": "0.19.1",
       "date": "2026-11-22",
       "body": "### Global instructions: memory is an input\n\nThe Perun kernel (injected into every project) now says what a stale-fact incident\ntaught us:\n\n* **Memory is an input, not a summary.** Call `perun_context(<intent>)` and\n  `perun recall \"<topic>\"` before starting; when a fact points at a plan or resume\n  file, open it instead of re-deriving the state.\n* **Supersede, don't stack.** An event that invalidates a stored fact replaces it\n  with `perun_memory_supersede`, so the stale version cannot rank first.\n* **Missing MCP tools are not a reason to skip memory.** Fall back to the CLI\n  (`perun recall|remember|supersede`) and say so."
-    },
-    {
-      "version": "0.20.1",
-      "date": "2026-11-18",
-      "body": "### Owner workspace: azagor-only push rule\n\n* The git instructions now state that only the `azagor` GitHub account may push\n  to `azagor/perun`, `azagor/perun_chat` and `azagor/perun_internal`, and\n  document the per-repo credential helper that supplies the azagor token. A\n  machine whose active `gh` account belongs to someone else no longer produces\n  an avoidable 403 on release."
     }
   ]
 }

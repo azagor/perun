@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.22.4 (see §15). A closed terminal no longer shows as WORKING
+**Latest release:** v0.22.5 (see §15). Skills page tells the truth about what agents get
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3232,6 +3232,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-22 — v0.22.5: Skills page tells the truth about what agents get
+
 ### 2026-12-21 — v0.22.4: A closed terminal no longer shows as WORKING
 
 ### 2026-12-21 — v0.22.3: Pickers that open, an honest stop, a header that fits
