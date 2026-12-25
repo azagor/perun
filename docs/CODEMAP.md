@@ -1007,6 +1007,28 @@ and the document that holds it decides the scope.
   the page says it. A tracked file is not ignored (a rule does not apply to it),
   so an ordinary committed `opencode.json` stays quiet.
 
+### `perun/skill_create.py`
+The one write path that *makes* a skill: block, archive and restore all assume
+one exists, and the `catalog` rows are HTTP catalogs OpenCode fetches itself. This
+writes the manifest OpenCode reads -- `SKILL` Markdown inside a new `<id>`
+directory -- into a directory `skills.py` already scans, so a new skill appears in
+the same inventory as everything else.
+* `ID_PATTERN` - lowercase letters, digits, dot, dash, underscore, starting with a
+  letter or digit, at most 64 characters. An id is a directory name *and* an
+  `@mention`, so anything that could escape the skills directory is refused, and
+  the message says which rule was broken.
+* A description is required: OpenCode does not advertise a skill without one, so
+  a skill the model never sees would look broken. A multi-line description is
+  collapsed to one line rather than silently truncated.
+* `_held()` refuses an id that already exists **live or archived, in either
+  scope**, and names the file: a project skill shadows a global one, and an
+  archived skill returns on Restore, so two rows would fight over one name.
+* The write is a temp file plus `replace` inside a directory Perun creates, and
+  that directory (and the skills root) is removed again when the write fails, so a
+  failure leaves no half-skill on a scanned path.
+* `git.is_ignored()` on the new file returns `ignored` plus a `warning` - the skill
+  then works on this machine only, and a fresh clone will not have it.
+
 ### `perun/skill_archive.py`
 Archiving: the switch that needs no config rule and no edit to a skill body. The
 skill leaves every path OpenCode scans and stays on disk.
@@ -1878,7 +1900,11 @@ FastAPI app + SSE + static dashboard.
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
   — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`, plus `warnings` for a config that could not be parsed), `/api/skills/{id}` (one skill's body and a stable, sorted sample of at most ten
   neighbour files, readable only for a path discovery already returned; a flat
-  skill gets none, and a partial sample says so), `POST /api/skills/{id}/permission`
+  skill gets none, and a partial sample says so), `POST /api/skills` (create a new
+  skill: the manifest OpenCode reads, written under a new id directory in the
+  project's or the global skills directory through
+  `skill_create`; a refusal carries `{reason, message}` so the form can point at
+  the field that is wrong), `POST /api/skills/{id}/permission`
   (block or unblock in the global config or this project's, through
   `skill_permissions`), `POST /api/skills/{id}/archive|restore` (move a skill out
   of every scanned path and back again, through `skill_archive`),
@@ -2256,7 +2282,13 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `permissionScopes()` normalises the per-scope decision the service reports, so
   `availability()` can say **blocked globally** or **blocked here** and name the
   config file, and `overrideBadge()` marks a skill blocked globally but allowed
-  by this project instead of leaving it looking normal.
+  by this project instead of leaving it looking normal. `permissionNotice()`
+  surfaces the local-only warning for a config git ignores (only when the write
+  actually changed something). The create form's rules live here too:
+  `skillIdProblem()` and `descriptionProblem()` are the same refusals the service
+  makes, checked before a round trip, `newSkillRequest()` collapses a description
+  exactly as the service stores it, and `createNotice()` repeats the local-only
+  warning for a skill written into an ignored folder.
 * `web/js/card_controls.js` - the project card's run-control decision, moved out
   of `perun.js` so `node --test` can cover it: `runControlSpec(run)` returns
   **Run** for no run and **Stop** for any active run (a headless cancel, or closing
@@ -2593,6 +2625,13 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   MCP tools appearing only when its server is configured, and both `tool`/
   `tools` spellings. The regression it locks down: three archived skills were
   asserted as built-in and advertised, while the two OpenCode ships were missed.
+* `test_skill_create.py` - the one path that makes a skill: project versus global
+  placement, the id rules that keep it inside the skills directory (`../evil`,
+  spaces, uppercase, a separator, a leading dot or dash), the required
+  description, a live *and* an archived id holding its name, no cross-scope
+  shadowing, cleanup after a failed write, quotes and colons surviving the YAML
+  front matter, a multi-line description collapsing to one line, and the
+  git-ignored warning.
 * `test_telegram_lock.py` — mutex namespacing, side-effect-free `is_held()`, and
   the second-acquire-is-refused guarantee (the bridge can never multiply).
 * `test_telegram_routing.py` - `_current_project` routing (single-project
@@ -2746,8 +2785,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `test_js_skills_view.py` - runs `node --test web/js/skills_view.test.js`, asserts
   the module loads before `perun.js`, that `#/skills` is routed and in the nav,
   that the task picker only offers what the module marks selectable, that one
-  `instructionsManager()` serves Settings and the page, and that preview goes
-  through `/api/skills/{id}`; skips when `node` is unavailable.
+  `instructionsManager()` serves Settings and the page, that preview goes
+  through `/api/skills/{id}`, and that the create form posts through
+  `SkillsView.newSkillRequest` with the id/description rules checked first and
+  the scope list following the page; skips when `node` is unavailable.
 * `test_js_orchestrator_chat.py` - runs `node --test web/js/orchestrator_chat.test.js`,
   asserts the chat module loads before `perun.js`, that `viewOrchestrator` mounts
   it (and keeps no `acc += ev.text` / `log.scrollTop = log.scrollHeight` of its

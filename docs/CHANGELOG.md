@@ -58,6 +58,19 @@ All notable changes are recorded here. Single source of truth for release notes.
   `ignored` with a warning the page shows, while a tracked config stays quiet.
   A document Perun cannot check (no git on PATH, or not a repository) is not
   called ignored on a guess.
+* **Create a skill from the dashboard.** Block, archive and restore all assumed a
+  skill already existed somewhere on a scanned path, and the only other way in was
+  to hand-write a `SKILL.md`. The Skills page now has a **New skill** form that
+  writes a real `<id>/SKILL.md` into the project's `.opencode/skills` or the global
+  skills directory, so it appears in the same inventory as everything else. An id
+  is a directory name *and* an `@mention`, so it must be lowercase without
+  separators and start with a letter or digit; a description is required, because
+  OpenCode does not advertise a skill without one; and an id already used by a
+  live **or archived** skill in either scope is refused with the file named,
+  since a project skill shadows a global one and Restore would collide. The write
+  is atomic and removes the directory it created when it fails, so a failure
+  leaves no half-skill on a scanned path, and a path git ignores is reported as
+  local-only.
 
 ### Fixed
 
@@ -74,6 +87,25 @@ All notable changes are recorded here. Single source of truth for release notes.
   project's feed, but a global one — the rule that affects every project — left
   no trace at all, so "who blocked that" had no answer. Global changes now write
   to the machine-wide feed (`project_id = 0`, the same row a memory import uses).
+
+* **The test suite no longer connects your live PerunChat bridge.** The bridge is
+  built from this machine's key at import, so every `TestClient` the suite started
+  also started the real bridge: a WebSocket to the gateway, a room worker per
+  joined room, and replies posted as the operator's agent — visible in
+  `perunchat_bridge.log` as `connected as <agent>` at test times. The suite now
+  runs with no bridge attached, and a test that needs one injects a stub. The
+  workers those starts left behind also accumulated: a worker still blocked on a
+  reply outlives `stop()`'s short join, and teardown waits on it again.
+
+* **`get_bridge()` answers `None` instead of raising.** `_BRIDGE` only existed once
+  the server had attached a bridge, so any module that asked for it first — or
+  called `redact_for_room()`, which reads it — crashed with `NameError`. Both now
+  see `None` and degrade.
+
+* **A hung test fails instead of stalling the release gate in silence.** The suite
+  had `pytest-timeout` installed but unconfigured, so a single stuck test printed
+  nothing after its progress marker and ran until it was killed by hand. One test
+  is now bounded at five minutes, and the failure names it.
 
 ## v0.22.8
 
