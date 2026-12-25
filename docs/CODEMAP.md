@@ -922,7 +922,7 @@ Measured discovery of the skills and tools an agent actually receives.
 * `discover_skills()` - scans in the order OpenCode registers sources: bundled,
   then every `.claude/skills`, then every `.agents/skills`, then
   `~/.config/opencode/skills`, then the project's own `.opencode/skills`, then
-  the `skills` array of each `opencode.json`; a later source wins on a duplicate
+  the `skills` array of each config document; a later source wins on a duplicate
   id. The two compatibility groups are **sequential, not one tier**: each covers
   the home directory and then every ancestor of the project farthest-first, so a
   global `.agents` skill outranks a project-local `.claude` one and both sit
@@ -947,6 +947,13 @@ Measured discovery of the skills and tools an agent actually receives.
   shrinking the inventory they would have contributed (`_parse_config()` /
   `_read_config()` keep the status). The list and its warnings share that one
   read, so `/api/skills` parses each file once instead of three times.
+  Documents are ordered as OpenCode resolves them, which is **measured, not
+  documented**: the global file, then a pass over every ancestor's direct
+  `opencode.json(c)` from the root down, then a second pass over
+  `.opencode/opencode.json(c)` in the same order, so a far ancestor's
+  `.opencode` file outranks a nearer direct one (`OPENCODE_CONFIG`, when set, is
+  appended after the global file because OpenCode reads it in addition rather
+  than instead).
 * `discover_tools()` - built-ins first, then the `tool` and `tools` directories
   (both spellings) under the project's `.opencode` and the global config, with
   named exports expanded to `<file>_<export>`.

@@ -26,6 +26,9 @@ def _isolate(monkeypatch, tmp_path, *, config_dir: Path | None = None) -> None:
     cfg.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(config, "OPENCODE_CONFIG_DIR", cfg)
     monkeypatch.setattr(config, "GLOBAL_SKILLS_DIR", cfg / "skills")
+    # A developer with OPENCODE_CONFIG exported would otherwise change what the
+    # inventory reads (and break the read-counting test).
+    monkeypatch.delenv("OPENCODE_CONFIG", raising=False)
     monkeypatch.setattr(skills, "_home", lambda: tmp_path / "home")
     (tmp_path / "home").mkdir(exist_ok=True)
     # Ancestor scanning is real behaviour, but the real ancestors of a temp dir
@@ -351,6 +354,111 @@ def test_one_inventory_reads_each_config_once(tmp_path, monkeypatch):
     expected = {str(tmp_path / "opencode.json"), str(config.OPENCODE_CONFIG_DIR / "opencode.json")}
     assert len(reads) == len(expected), reads
     assert set(reads) == expected
+
+
+def test_a_rule_in_the_dot_opencode_config_is_applied(tmp_path, monkeypatch):
+    """The highest-precedence project config was not read at all before this.
+
+    A rule written there decided nothing in the inventory, so the page could
+    report a skill as available while OpenCode refused to load it.
+    """
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    (project / ".opencode").mkdir(parents=True)
+    (project / ".opencode" / "opencode.json").write_text(
+        '{"permissions": [{"action": "skill", "resource": "noisy", "effect": "deny"}]}',
+        encoding="utf-8",
+    )
+    _skill_md(project / ".opencode" / "skills" / "noisy")
+
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["noisy"]["permission"] == "deny"
+    assert rows["noisy"]["advertised"] is False
+
+
+def test_a_far_ancestor_dot_opencode_config_outranks_a_nearer_direct_one(tmp_path, monkeypatch):
+    """Measured, not documented: the two config groups are sequential.
+
+    OpenCode resolves every direct ``opencode.json(c)`` first and every
+    ``.opencode/opencode.json(c)`` second, so an ancestor's ``.opencode`` file
+    beats the project's own direct file. Reading them as one per-directory tier
+    would report the opposite permission.
+    """
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "a" / "proj"
+    project.mkdir(parents=True)
+    (tmp_path / "a" / ".opencode").mkdir(parents=True)
+    (tmp_path / "a" / ".opencode" / "opencode.json").write_text(
+        '{"permissions": [{"action": "skill", "resource": "dup", "effect": "allow"}]}',
+        encoding="utf-8",
+    )
+    (project / "opencode.json").write_text(
+        '{"permissions": [{"action": "skill", "resource": "dup", "effect": "deny"}]}',
+        encoding="utf-8",
+    )
+    _skill_md(project / ".opencode" / "skills" / "dup")
+
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["dup"]["permission"] == "allow"
+    assert rows["dup"]["advertised"] is True
+
+
+def test_a_dot_opencode_config_contributes_skill_directories(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    (project / ".opencode").mkdir(parents=True)
+    catalog = tmp_path / "team-skills"
+    _skill_md(catalog / "team-one")
+    (project / ".opencode" / "opencode.json").write_text(
+        json.dumps({"skills": [str(catalog)]}), encoding="utf-8"
+    )
+
+    rows = {s["id"]: s for s in skills.discover_skills(project)}
+    assert rows["team-one"]["source"] == "config"
+
+
+def test_a_dot_opencode_config_can_declare_the_perun_mcp_server(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    (project / ".opencode").mkdir(parents=True)
+    (project / ".opencode" / "opencode.json").write_text(
+        '{"mcp": {"servers": {"perun": {"type": "local"}}}}', encoding="utf-8"
+    )
+
+    names = {t["name"] for t in skills.discover_tools(project_path=project)}
+    assert "perun_grep" in names
+
+
+def test_a_broken_dot_opencode_config_is_reported(tmp_path, monkeypatch):
+    """It hides just as much as a broken direct config, and now it says so."""
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    (project / ".opencode").mkdir(parents=True)
+    (project / ".opencode" / "opencode.json").write_text("{oops", encoding="utf-8")
+
+    warnings = skills.config_warnings(project)
+    assert len(warnings) == 1
+    assert ".opencode" in warnings[0]
+
+
+def test_the_opencode_config_environment_path_is_read(tmp_path, monkeypatch):
+    """OpenCode reads OPENCODE_CONFIG *in addition* to the global config.
+
+    Perun writes a global block through that file when the variable is set, so
+    the reader has to see it or the badge contradicts the file it just wrote.
+    """
+    _isolate(monkeypatch, tmp_path)
+    override = tmp_path / "override.json"
+    override.write_text(
+        '{"permissions": [{"action": "skill", "resource": "envblocked", "effect": "deny"}]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OPENCODE_CONFIG", str(override))
+    _skill_md(tmp_path / ".opencode" / "skills" / "envblocked")
+
+    rows = {s["id"]: s for s in skills.discover_skills(tmp_path)}
+    assert rows["envblocked"]["permission"] == "deny"
+    assert rows["envblocked"]["advertised"] is False
 
 
 def test_perun_mcp_tools_appear_only_when_the_server_is_configured(tmp_path, monkeypatch):

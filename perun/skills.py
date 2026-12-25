@@ -16,6 +16,12 @@ project-local ``.claude`` one, and both sit below ``~/.config/opencode/skills``.
 That is the order OpenCode documents, and it is not the intuitive one, so the
 tests pin it rather than trusting this paragraph.
 
+Config documents are read the same way -- measured, not assumed: the global
+file, then a pass over every ancestor's direct ``opencode.json(c)`` from the
+filesystem root down, then a second pass over ``.opencode/opencode.json(c)`` in
+that order. So a far ancestor's ``.opencode`` file outranks a nearer direct one,
+and the project's own ``.opencode`` config is the highest project source.
+
 Everything the old module claimed from a hardcoded list is derived from a file
 path here, or reported as ``bundled``/``archived`` with no path at all. That
 matters: it used to advertise three skills that had been moved to
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Iterable
@@ -134,14 +141,39 @@ def _project_roots(project_path: str | Path | None) -> list[Path]:
 
 
 def _config_documents(project_path: str | Path | None) -> list[Path]:
-    """opencode.json(c) files that can contribute skills, lowest priority first."""
+    """opencode.json(c) files that can contribute skills, lowest priority first.
+
+    The order is measured against OpenCode's resolver, and it is not the obvious
+    one: the global config comes first, then a pass over every ancestor's direct
+    ``opencode.json(c)`` from the filesystem root down, and only then a second
+    pass over ``.opencode/opencode.json(c)`` in the same order. A later document
+    wins on a conflict, so a **far ancestor's** ``.opencode`` config outranks a
+    **nearer direct** one -- the two groups are sequential, not one tier.
+
+    ``OPENCODE_CONFIG`` is appended after the global file rather than replacing
+    it, because that is what OpenCode does; reading it here is what keeps a
+    global block written there visible to the inventory.
+    """
     out: list[Path] = []
-    roots = [config.OPENCODE_CONFIG_DIR, *_project_roots(project_path)]
-    for base in roots:
+
+    def _add(base: Path) -> None:
         for name in ("opencode.json", "opencode.jsonc"):
             path = base / name
             if path.is_file() and path not in out:
                 out.append(path)
+
+    _add(config.OPENCODE_CONFIG_DIR)
+    override = (os.environ.get("OPENCODE_CONFIG") or "").strip()
+    if override:
+        path = Path(override).expanduser().resolve()
+        if path.is_file() and all(path != seen.resolve() for seen in out):
+            out.append(path)
+    chain = _project_roots(project_path)
+    for root in chain:  # direct configs, farthest ancestor first
+        _add(root)
+    project_dir = config.PROJECT_SKILLS_DIR.parent
+    for root in chain:  # then .opencode configs, farthest ancestor first
+        _add(root / project_dir)
     return out
 
 

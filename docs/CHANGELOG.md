@@ -6,6 +6,18 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **A skill or permission rule in `.opencode/opencode.json` is read at last.**
+  Perun only looked at `<root>/opencode.json(c)`. Measured against OpenCode's
+  own resolver, the real order is the global file, then every ancestor's direct
+  `opencode.json(c)` from the root down, then `.opencode/opencode.json(c)` in
+  the same order — so a far ancestor's `.opencode` file outranks a nearer direct
+  one, and the project's own `.opencode` config is the highest project source.
+  Everything written there — a `skill` deny rule, a `skills` array entry, the
+  `perun` MCP server — decided nothing in the inventory, so the page could call
+  a skill available while OpenCode refused to load it. `OPENCODE_CONFIG` is read
+  too: OpenCode appends it to the global config rather than replacing it, so a
+  block written there was invisible to the badge that wrote it.
+
 * **The documented skill precedence now matches what OpenCode actually does.**
   Both the module docstring and CODEMAP described `~/.claude` and `~/.agents` as
   one tier, and put project compatibility sources above
