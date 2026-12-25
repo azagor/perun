@@ -8,7 +8,7 @@
  * `metadata.opencode/autoinvoke: false`, when a `skill` permission rule denies
  * the id, or when it has no `description` to advertise — and a skill moved into
  * `skills_archive` is not on any scanned path at all. So "available" is
- * `advertised === true` and nothing else: a task that emits `/archived-skill`
+ * `advertised === true` and nothing else: a task that emits `@archived-skill`
  * looks fine in the picker and does nothing in the TUI.
  */
 (function (root, factory) {
@@ -52,6 +52,30 @@
     }
 
     /**
+     * The per-scope permission state, or null when the service does not report it.
+     *
+     * `effect` is '' when that scope has no matching rule. `permission` remains
+     * the resolved answer; this explains it, so a block can be attributed to the
+     * global config or to this project instead of appearing from nowhere.
+     */
+    function permissionScopes(skill) {
+        const scopes = (skill && skill.permission_scopes) || null;
+        if (!scopes) return null;
+        const read = (scope) => ({
+            effect: String((scope && scope.effect) || ''),
+            file: String((scope && scope.file) || ''),
+        });
+        return { global: read(scopes.global), project: read(scopes.project) };
+    }
+
+    /** "in your global config (C:/x/opencode.json)", for a blocker's tooltip. */
+    function blockerText(where, scope) {
+        return 'A skill permission rule in ' + where
+            + (scope.file ? ' (' + scope.file + ')' : '')
+            + ' denies this id';
+    }
+
+    /**
      * Whether the model is told this skill exists.
      *
      * @returns {{label: string, cls: string, title: string}}
@@ -61,13 +85,23 @@
         if (s.archived) {
             return {
                 label: 'archived', cls: 'muted',
-                title: 'Moved to skills_archive: OpenCode does not scan it, so /' + (s.id || '') + ' does nothing.',
+                title: 'Moved to skills_archive: OpenCode does not scan it, so @' + (s.id || '') + ' does nothing.',
             };
         }
         if (s.permission === 'deny') {
+            const scopes = permissionScopes(s);
+            let label = 'blocked';
+            let reason = 'A skill permission rule denies this id';
+            if (scopes && scopes.project.effect === 'deny') {
+                label = 'blocked here';
+                reason = blockerText('this project\'s config', scopes.project);
+            } else if (scopes && scopes.global.effect === 'deny') {
+                label = 'blocked globally';
+                reason = blockerText('your global config', scopes.global);
+            }
             return {
-                label: 'blocked', cls: 'red',
-                title: 'A skill permission rule denies this id: hidden from the model and refused if loaded.',
+                label, cls: 'red',
+                title: reason + ': hidden from the model and refused if loaded.',
             };
         }
         if (s.autoinvoke === false) {
@@ -95,7 +129,27 @@
         }
         return {
             label: 'available', cls: 'green',
-            title: 'Advertised to the model and loadable as /' + (s.id || '') + '.',
+            title: 'Advertised to the model and loadable as @' + (s.id || '') + '.',
+        };
+    }
+
+    /**
+     * A badge for a skill blocked globally but allowed by this project.
+     *
+     * The row is legitimately available, so nothing else would say why the
+     * global config does not appear to apply. Null when there is no override.
+     */
+    function overrideBadge(skill) {
+        const scopes = permissionScopes(skill);
+        if (!scopes) return null;
+        if (scopes.global.effect !== 'deny' || scopes.project.effect !== 'allow') return null;
+        if ((skill && skill.permission) !== 'allow') return null;
+        return {
+            label: 'override', cls: 'blue',
+            title: blockerText('your global config', scopes.global)
+                + ', but this project\'s config'
+                + (scopes.project.file ? ' (' + scopes.project.file + ')' : '')
+                + ' allows it. That decision wins here.',
         };
     }
 
@@ -185,6 +239,8 @@
         SOURCE_ORDER,
         sourceBadge,
         availability,
+        permissionScopes,
+        overrideBadge,
         groupBySource,
         summarise,
         summaryLine,

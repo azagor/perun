@@ -140,6 +140,27 @@ def _project_roots(project_path: str | Path | None) -> list[Path]:
     return chain
 
 
+def _env_config_path() -> Path | None:
+    """The ``OPENCODE_CONFIG`` document, when OpenCode would read one."""
+    override = (os.environ.get("OPENCODE_CONFIG") or "").strip()
+    if not override:
+        return None
+    path = Path(override).expanduser().resolve()
+    return path if path.is_file() else None
+
+
+def _global_document_paths() -> set[Path]:
+    """Documents that come from the user's global config rather than the project."""
+    paths = {
+        (config.OPENCODE_CONFIG_DIR / name).resolve()
+        for name in ("opencode.json", "opencode.jsonc")
+    }
+    env = _env_config_path()
+    if env is not None:
+        paths.add(env)
+    return paths
+
+
 def _config_documents(project_path: str | Path | None) -> list[Path]:
     """opencode.json(c) files that can contribute skills, lowest priority first.
 
@@ -163,11 +184,9 @@ def _config_documents(project_path: str | Path | None) -> list[Path]:
                 out.append(path)
 
     _add(config.OPENCODE_CONFIG_DIR)
-    override = (os.environ.get("OPENCODE_CONFIG") or "").strip()
-    if override:
-        path = Path(override).expanduser().resolve()
-        if path.is_file() and all(path != seen.resolve() for seen in out):
-            out.append(path)
+    override = _env_config_path()
+    if override is not None and all(override != seen.resolve() for seen in out):
+        out.append(override)
     chain = _project_roots(project_path)
     for root in chain:  # direct configs, farthest ancestor first
         _add(root)
@@ -352,26 +371,55 @@ def _resolve_skill_source(entry: str, project_path: str | Path | None) -> tuple[
     return path, "config"
 
 
-def _permission_rules(documents: list[ConfigDocument]) -> list[tuple[str, str]]:
-    """``skill`` permission rules in evaluation order (last match wins)."""
-    rules: list[tuple[str, str]] = []
-    for _doc, data, _status in documents:
+def _permission_rules(documents: list[ConfigDocument]) -> list[tuple[str, str, Path]]:
+    """``skill`` permission rules in evaluation order (last match wins).
+
+    Each rule keeps the document it came from, so the page can say which config
+    decided a skill instead of only that some rule did.
+    """
+    rules: list[tuple[str, str, Path]] = []
+    for doc, data, _status in documents:
         for rule in data.get("permissions") or []:
             if not isinstance(rule, dict) or rule.get("action") != "skill":
                 continue
             resource = str(rule.get("resource") or "*")
             effect = str(rule.get("effect") or "").lower()
             if effect in ("allow", "ask", "deny"):
-                rules.append((resource, effect))
+                rules.append((resource, effect, doc))
     return rules
 
 
-def _permission_effect(rules: Iterable[tuple[str, str]], skill_id: str) -> str:
+def _permission_effect(rules: Iterable[tuple[str, str, Path]], skill_id: str) -> str:
     effect = ""
-    for pattern, value in rules:
+    for pattern, value, _doc in rules:
         if fnmatch.fnmatchcase(skill_id, pattern):
             effect = value
     return effect
+
+
+def _empty_scopes() -> dict[str, dict[str, str]]:
+    return {"global": {"effect": "", "file": ""}, "project": {"effect": "", "file": ""}}
+
+
+def _permission_scopes(
+    rules: Iterable[tuple[str, str, Path]],
+    skill_id: str,
+    global_paths: set[Path],
+) -> dict[str, dict[str, str]]:
+    """The deciding rule in each config scope, and the file it lives in.
+
+    An empty ``effect`` means that scope has no matching rule. The resolved
+    ``permission`` stays the last match across both scopes, which is what
+    OpenCode applies; this only explains where it came from, so "blocked
+    globally, allowed here" can be shown instead of a bare boolean.
+    """
+    scopes = _empty_scopes()
+    for pattern, value, doc in rules:
+        if not fnmatch.fnmatchcase(skill_id, pattern):
+            continue
+        scope = "global" if doc.resolve() in global_paths else "project"
+        scopes[scope] = {"effect": value, "file": str(doc)}
+    return scopes
 
 
 def _bundled_entry(row: dict[str, Any]) -> dict[str, Any]:
@@ -452,17 +500,23 @@ def discover_skills(
                 _add(_scan_root(root, source="config", project_local=bool(project_path)))
 
     rules = _permission_rules(documents)
+    global_paths = _global_document_paths()
     live = []
     for entry in found.values():
         effect = _permission_effect(rules, entry["id"])
         advertised = bool(entry["description"]) and entry["autoinvoke"] and effect != "deny"
-        live.append({**entry, "permission": effect, "advertised": advertised})
+        live.append({
+            **entry,
+            "permission": effect,
+            "permission_scopes": _permission_scopes(rules, entry["id"], global_paths),
+            "advertised": advertised,
+        })
 
     # Archived skills are listed after the live ones and are never advertised;
     # a live skill with the same id wins, because that is what OpenCode loads.
     archived = [a for a in _archived_entries() if a["id"] not in found]
     for entry in archived:
-        entry.update({"permission": "", "advertised": False})
+        entry.update({"permission": "", "advertised": False, "permission_scopes": _empty_scopes()})
 
     rows = sorted(live, key=lambda e: (e["id"], e["source"])) + sorted(archived, key=lambda e: e["id"])
     if catalogs:
@@ -480,6 +534,7 @@ def discover_skills(
             "archived": False,
             "autoinvoke": True,
             "permission": "",
+            "permission_scopes": _empty_scopes(),
             "advertised": None,
             "catalogs": catalogs,
         })

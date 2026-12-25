@@ -937,7 +937,12 @@ Measured discovery of the skills and tools an agent actually receives.
   `opencode/autoinvoke` wins over `disable-model-invocation` when both are set,
   which is the documented precedence (`_autoinvoke()`).
 * `_permission_rules()` and `_permission_effect()` - `skill` permission rules in
-  config order, last match wins, matched with `fnmatch` against the id.
+  config order, last match wins, matched with `fnmatch` against the id. Each rule
+  keeps the document it came from, so `_permission_scopes()` reports the deciding
+  rule per scope (`global` / `project`) with its file -- an empty effect means
+  that scope has no matching rule, which is not the same claim as "allowed". A
+  row therefore carries `permission_scopes` beside the resolved `permission`, and
+  the page can attribute a block instead of showing a bare one.
 * `ARCHIVE_DIRNAME` - `skills_archive/` beside the global skills: a switched-off
   skill is moved there, so it stays on disk but on no scanned path. Those rows
   are reported as `archived` and never as available.
@@ -2182,6 +2187,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   enumerated), `selectable()` is what a task picker may offer, `groupBySource()`
   and `summarise()` order and count the inventory, `optionLabel()` shows the id
   before the display name, and `locationText()` explains a row with no file.
+  `permissionScopes()` normalises the per-scope decision the service reports, so
+  `availability()` can say **blocked globally** or **blocked here** and name the
+  config file, and `overrideBadge()` marks a skill blocked globally but allowed
+  by this project instead of leaving it looking normal.
 * `web/js/card_controls.js` - the project card's run-control decision, moved out
   of `perun.js` so `node --test` can cover it: `runControlSpec(run)` returns
   **Run** for no run and **Stop** for any active run (a headless cancel, or closing

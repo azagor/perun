@@ -1253,6 +1253,15 @@ function skillStateBadge(row) {
     return `<span class="badge ${esc(state.cls)}" title="${esc(state.title)}">${esc(state.label)}</span>`;
 }
 
+/* Says why a globally blocked skill is still available here, when it is. */
+function skillOverrideBadge(row) {
+    const badge = typeof SkillsView.overrideBadge === 'function'
+        ? SkillsView.overrideBadge(row)
+        : null;
+    if (!badge || !badge.label) return '';
+    return `<span class="badge ${esc(badge.cls)}" title="${esc(badge.title)}">${esc(badge.label)}</span>`;
+}
+
 function skillLocation(row) {
     return typeof SkillsView.locationText === 'function'
         ? SkillsView.locationText(row)
@@ -1408,6 +1417,7 @@ function skillRow(row, scopeSlug, onPreview) {
            <b class="mono">${esc(row.id || row.display_name || '')}</b>
            ${skillSourceBadge(row)}
            ${skillStateBadge(row)}
+           ${skillOverrideBadge(row)}
          </span>
          <span class="secondary skill-desc">${esc(row.description || '')}</span>
          <span class="row" style="gap:6px;align-items:center">

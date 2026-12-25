@@ -461,6 +461,49 @@ def test_the_opencode_config_environment_path_is_read(tmp_path, monkeypatch):
     assert rows["envblocked"]["advertised"] is False
 
 
+def test_permission_scopes_name_the_config_that_decided(tmp_path, monkeypatch):
+    """A block is attributable: the page can say global or this project.
+
+    It also pins the order once more -- the project's own config is applied
+    after the global one, so its allow wins here.
+    """
+    _isolate(monkeypatch, tmp_path)
+    (config.OPENCODE_CONFIG_DIR / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "skill", "resource": "both", "effect": "deny"}]}),
+        encoding="utf-8",
+    )
+    project = tmp_path / "proj"
+    (project / ".opencode").mkdir(parents=True)
+    (project / ".opencode" / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "skill", "resource": "both", "effect": "allow"}]}),
+        encoding="utf-8",
+    )
+    _skill_md(project / ".opencode" / "skills" / "both")
+
+    row = {s["id"]: s for s in skills.discover_skills(project)}["both"]
+    assert row["permission"] == "allow"
+    assert row["permission_scopes"]["global"]["effect"] == "deny"
+    assert str(config.OPENCODE_CONFIG_DIR) in row["permission_scopes"]["global"]["file"]
+    assert row["permission_scopes"]["project"]["effect"] == "allow"
+    assert str(project) in row["permission_scopes"]["project"]["file"]
+
+
+def test_a_global_block_leaves_the_project_scope_empty(tmp_path, monkeypatch):
+    """Empty means "no rule here", which is not the same claim as "allowed"."""
+    _isolate(monkeypatch, tmp_path)
+    (config.OPENCODE_CONFIG_DIR / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "skill", "resource": "noisy", "effect": "deny"}]}),
+        encoding="utf-8",
+    )
+    project = tmp_path / "proj"
+    _skill_md(project / ".opencode" / "skills" / "noisy")
+
+    row = {s["id"]: s for s in skills.discover_skills(project)}["noisy"]
+    assert row["permission"] == "deny"
+    assert row["permission_scopes"]["global"]["effect"] == "deny"
+    assert row["permission_scopes"]["project"] == {"effect": "", "file": ""}
+
+
 def test_perun_mcp_tools_appear_only_when_the_server_is_configured(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     names = {t["name"] for t in skills.discover_tools(project_path=tmp_path)}

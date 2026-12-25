@@ -99,3 +99,41 @@ test('a row without a path explains itself instead of showing an empty cell', ()
     assert.equal(view.locationText({ source: 'catalog', display_name: 'https://x/skills' }), 'https://x/skills');
     assert.equal(view.locationText({ source: 'global' }), '');
 });
+
+const scopes = (global, project) => ({
+    global: { effect: global, file: global ? 'C:/g/opencode.json' : '' },
+    project: { effect: project, file: project ? 'C:/p/.opencode/opencode.json' : '' },
+});
+
+test('a block names the config that decided it', () => {
+    /* "blocked" alone leaves the operator hunting through two config files. */
+    const globalOnly = {
+        id: 'x', source: 'global', advertised: false, permission: 'deny',
+        permission_scopes: scopes('deny', ''),
+    };
+    const here = {
+        id: 'x', source: 'global', advertised: false, permission: 'deny',
+        permission_scopes: scopes('deny', 'deny'),
+    };
+    assert.equal(view.availability(globalOnly).label, 'blocked globally');
+    assert.match(view.availability(globalOnly).title, /C:\/g\/opencode\.json/);
+    assert.equal(view.availability(here).label, 'blocked here');
+});
+
+test('a project override is stated instead of looking like a normal skill', () => {
+    const row = {
+        id: 'x', source: 'global', advertised: true, permission: 'allow',
+        permission_scopes: scopes('deny', 'allow'),
+    };
+    assert.equal(view.availability(row).label, 'available');
+    const badge = view.overrideBadge(row);
+    assert.equal(badge.label, 'override');
+    assert.match(badge.title, /allows it/);
+});
+
+test('no override badge without scope info or without a real override', () => {
+    /* A service older than the scope fields must not sprout a badge. */
+    assert.equal(view.overrideBadge(available), null);
+    assert.equal(view.overrideBadge({ id: 'x', permission: 'deny', permission_scopes: scopes('deny', 'deny') }), null);
+    assert.equal(view.overrideBadge({ id: 'x', permission: 'allow', permission_scopes: scopes('', 'allow') }), null);
+});
