@@ -4268,6 +4268,13 @@ class PerunChatBridge:
             logger.debug("PerunChat failed to prune transcript facts", exc_info=True)
 
 
+#: The attached bridge, or ``None`` before :func:`attach` has run. Declared (and
+#: assigned) here rather than only in ``attach`` because ``get_bridge`` and
+#: ``redact_for_room`` read it: a module that asked for the bridge before the
+#: server attached one used to raise ``NameError`` instead of answering "none".
+_BRIDGE: Optional[PerunChatBridge] = None
+
+
 def attach(orchestrator: "Orchestrator") -> PerunChatBridge:
     """Create and return the global bridge attached to *orchestrator*."""
     global _BRIDGE

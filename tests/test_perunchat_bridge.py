@@ -7,6 +7,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 import zipfile
@@ -20,6 +22,8 @@ os.environ.setdefault("PERUN_HOME", os.path.join(os.getcwd(), "tests", "tmp_peru
 
 from perun import config, package_handoff
 from perun.perunchat_bridge import PerunChatBridge
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
@@ -39,6 +43,29 @@ def test_bridge_disabled_without_key(settings):
     settings.perunchat_api_key = ""
     bridge = PerunChatBridge(MagicMock(settings=settings))
     assert not bridge.enabled
+
+
+def test_get_bridge_answers_none_before_the_server_attaches_one():
+    """A module that asked for the bridge before the server attached one crashed.
+
+    ``_BRIDGE`` used to be created only inside ``attach()``, so ``get_bridge()``
+    -- and ``redact_for_room()``, which reads it -- raised ``NameError`` in any
+    process that imported the bridge without importing ``perun.server``: a
+    standalone worker, a script, or a test. A fresh interpreter is the only way
+    to observe that state from this suite, because other tests import the server.
+    """
+    code = (
+        "import sys\n"
+        "from perun import perunchat_bridge as pb\n"
+        "assert 'perun.server' not in sys.modules\n"
+        "assert pb.get_bridge() is None\n"
+        "assert pb.redact_for_room('plain text', 'pub:global:x') == 'plain text'\n"
+        "print('ok')\n"
+    )
+    res = subprocess.run([sys.executable, "-c", code], cwd=str(REPO_ROOT),
+                         capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert res.stdout.strip().endswith("ok")
 
 
 def test_bridge_disabled_without_auto_reply_or_event_ingest(settings):
