@@ -153,6 +153,41 @@
         };
     }
 
+    /**
+     * The block/unblock action for one row at one scope.
+     *
+     * Null when there is nothing to target (a catalog row has no id). The label
+     * follows the scope's own state, not the resolved one: a skill blocked
+     * globally but allowed here still offers "Block here", and offers "Allow
+     * globally" because the global rule is what would be removed.
+     */
+    function blockAction(skill, scope) {
+        const s = skill || {};
+        if (!s.id || s.source === 'catalog') return null;
+        const where = scope === 'global' ? 'globally' : 'here';
+        const scopes = permissionScopes(s);
+        const here = scopes ? scopes[scope] : null;
+        const blockedHere = here ? here.effect === 'deny' : s.permission === 'deny';
+        if (blockedHere) {
+            return {
+                label: 'Allow ' + where,
+                effect: 'allow',
+                scope,
+                confirmText: here && here.file
+                    ? 'Remove the skill deny rule for ' + s.id + ' from ' + here.file + '?'
+                    : '',
+                title: 'Removes this scope\'s deny rule, or adds an allow when the block lives in the other config.',
+            };
+        }
+        return {
+            label: 'Block ' + where,
+            effect: 'deny',
+            scope,
+            confirmText: '',
+            title: 'Adds a skill deny rule for ' + s.id + '. OpenCode then hides it from the model and refuses to load it.',
+        };
+    }
+
     /** Group skills by source, in display order; empty sources are dropped. */
     function groupBySource(rows) {
         const buckets = new Map();
@@ -241,6 +276,7 @@
         availability,
         permissionScopes,
         overrideBadge,
+        blockAction,
         groupBySource,
         summarise,
         summaryLine,

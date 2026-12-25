@@ -1289,6 +1289,52 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
     return _ok(skill={**match, "body": body[:_SKILL_BODY_LIMIT], "files": files, "note": note})
 
 
+@app.post("/api/skills/{skill_id}/permission")
+def api_skill_permission(
+    skill_id: str,
+    payload: dict[str, Any] = Body(...),
+    project: str = "",
+) -> dict[str, Any]:
+    """Block or unblock one skill, in the global config or this project's.
+
+    The write itself belongs to ``skill_permissions``: it owns the target
+    document, the backup and the refusals. A 409 carries a structured reason so
+    the page can offer to convert a commented JSONC file instead of failing
+    flatly, and the fresh per-scope state comes back with the result.
+    """
+    from . import skill_permissions, skills
+
+    project_row = _project_or_404(project) if project else None
+    path = project_row["path"] if project_row else None
+
+    known = {str(s.get("id") or "") for s in skills.discover_skills(path)}
+    if skill_id not in known:
+        raise HTTPException(status_code=404, detail=f"unknown skill: {skill_id}")
+
+    scope = str(payload.get("scope") or ("project" if path else "global")).strip().lower()
+    try:
+        result = skill_permissions.write_permission(
+            path,
+            skill_id,
+            effect=str(payload.get("effect") or ""),
+            scope=scope,
+            force=bool(payload.get("force")),
+        )
+    except skill_permissions.PermissionWriteError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.detail, "message": str(exc)},
+        ) from exc
+
+    if project_row:
+        registry.log_activity(
+            project_row["id"],
+            "config",
+            f"Skill {skill_id} {result.get('summary')} ({scope})",
+        )
+    return _ok(**result)
+
+
 @app.get("/api/tools")
 def api_list_tools(project: str = "") -> dict[str, Any]:
     """Tools available to OpenCode: built-ins plus custom project/global tools."""

@@ -137,3 +137,32 @@ test('no override badge without scope info or without a real override', () => {
     assert.equal(view.overrideBadge({ id: 'x', permission: 'deny', permission_scopes: scopes('deny', 'deny') }), null);
     assert.equal(view.overrideBadge({ id: 'x', permission: 'allow', permission_scopes: scopes('', 'allow') }), null);
 });
+
+test('the row action follows the scope being changed, not the resolved answer', () => {
+    /* Blocked globally, allowed here: the global action removes that rule, and
+       the project action is "Block here" because this scope has no rule yet. */
+    const override = {
+        id: 'x', source: 'global', advertised: true, permission: 'allow',
+        permission_scopes: scopes('deny', 'allow'),
+    };
+    const global = view.blockAction(override, 'global');
+    assert.equal(global.effect, 'allow');
+    assert.equal(global.label, 'Allow globally');
+    assert.match(global.confirmText, /Remove the skill deny rule/);
+    assert.equal(view.blockAction(override, 'project').label, 'Block here');
+});
+
+test('a row blocked in one scope offers allow there and block in the other', () => {
+    const row = {
+        id: 'x', source: 'global', advertised: false, permission: 'deny',
+        permission_scopes: scopes('deny', ''),
+    };
+    assert.equal(view.blockAction(row, 'global').label, 'Allow globally');
+    assert.equal(view.blockAction(row, 'project').label, 'Block here');
+});
+
+test('a row with nothing to target gets no action', () => {
+    assert.equal(view.blockAction(catalog, 'global'), null);
+    assert.equal(view.blockAction({ id: '' }, 'project'), null);
+    assert.equal(view.blockAction(null, 'global'), null);
+});

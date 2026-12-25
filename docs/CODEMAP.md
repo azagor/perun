@@ -962,7 +962,29 @@ Measured discovery of the skills and tools an agent actually receives.
 * `discover_tools()` - built-ins first, then the `tool` and `tools` directories
   (both spellings) under the project's `.opencode` and the global config, with
   named exports expanded to `<file>_<export>`.
-* Used by `/api/skills`, `/api/skills/{id}` and `/api/tools`.
+* Used by `/api/skills`, `/api/skills/{id}` and `/api/tools`. Writing a rule is
+  `skill_permissions`' job, not this module's.
+
+### `perun/skill_permissions.py`
+The write side of a skill permission. Blocking a skill is a `skill` deny rule,
+and the document that holds it decides the scope.
+* `target_document()` - a global write goes to `opencode_config.config_file()`,
+  which honours `OPENCODE_CONFIG`; a project write goes into the
+  highest-precedence config the project already has, or creates
+  `.opencode/opencode.json` with a `$schema`, because that file is resolved last
+  among project sources and leaves a hand-written `opencode.json` alone.
+* `write_permission()` - idempotent add or remove; touches only the `permissions`
+  array and copies every unrelated entry through; returns the fresh per-scope
+  state. A backup goes to `PERUN_HOME/backups`, never beside a config that may be
+  a tracked repository file, and a JSONC file with comments is refused unless
+  `force` is set because the rewrite is plain JSON. One process-wide lock
+  serialises the read-modify-write.
+* `_plan()` / `_resolved()` - the decision. A block is a no-op when that scope
+  already denies. An unblock removes this scope's deny rule and, when a block
+  survives, writes an `allow` into the highest document of the scope, which is
+  how a project overrides a global block. Unblocking globally while a project
+  still denies is **refused**: a project rule is applied last, so the write would
+  change nothing and the page must not report a fix that did not happen.
 
 ### `perun/opencode_config.py`
 Safe read/write helpers for the user-level OpenCode config (``opencode.json[c]``).
@@ -1817,7 +1839,9 @@ FastAPI app + SSE + static dashboard.
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
   — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`, plus `warnings` for a config that could not be parsed), `/api/skills/{id}` (one skill's body and a stable, sorted sample of at most ten
   neighbour files, readable only for a path discovery already returned; a flat
-  skill gets none, and a partial sample says so), `/api/tools`),
+  skill gets none, and a partial sample says so), `POST /api/skills/{id}/permission`
+  (block or unblock in the global config or this project's, through
+  `skill_permissions`), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
   and `POST /api/agent-catalog/{install,adopt,accept,forget,remove,promote,backup,limit,assign,unassign}`
   — `install` writes the pinned snapshot into the global or a project agent dir;

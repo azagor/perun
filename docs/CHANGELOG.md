@@ -10,6 +10,23 @@ _No unreleased changes yet._
 
 *Released 2026-12-25.*
 
+### Added
+
+* **Block or unblock a skill, globally or for one project.** OpenCode has no
+  enable/disable switch — it has `skill` permission rules — so the Skills page
+  now writes one: `deny` hides the skill from the model and refuses to load it,
+  `allow` removes that scope's block or overrides one from the other scope.
+  Global rules go to your global config (honouring `OPENCODE_CONFIG`); a project
+  rule goes into the highest-precedence config the project already has, or
+  creates `.opencode/opencode.json`, which is the file OpenCode resolves last
+  among project sources and leaves a hand-written `opencode.json` alone. The
+  write is idempotent, touches only the `permissions` array, backs up to
+  `PERUN_HOME/backups` rather than beside a config that may be committed, and
+  refuses a JSONC file with comments unless you confirm converting it to plain
+  JSON. Unblocking globally while a project still denies is refused with the
+  file named, because a project rule is applied last and the write would change
+  nothing.
+
 ### Fixed
 
 * **A skill or permission rule in `.opencode/opencode.json` is read at last.**

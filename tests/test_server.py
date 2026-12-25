@@ -3241,3 +3241,72 @@ def test_a_deep_directory_does_not_hide_the_siblings_beside_it(client, tmp_path,
     body = client.get("/api/skills/deep").json()["skill"]
     assert body["files"] == ["a.md"]
     assert "partial" in body["note"]
+
+def test_skill_permission_endpoint_writes_the_rule(client, monkeypatch):
+    from perun import skill_permissions, skills
+
+    monkeypatch.setattr(skills, "discover_skills", lambda path=None, **_: [{"id": "noisy"}])
+    calls = []
+
+    def fake_write(path, skill_id, **kwargs):
+        calls.append((path, skill_id, kwargs))
+        return {"skill": skill_id, "changed": True, "summary": "blocked",
+                "scope": kwargs["scope"], "path": "C:/cfg/opencode.json", "scopes": {}}
+
+    monkeypatch.setattr(skill_permissions, "write_permission", fake_write)
+
+    r = client.post("/api/skills/noisy/permission", json={"effect": "deny"})
+
+    assert r.status_code == 200
+    assert r.json()["summary"] == "blocked"
+    assert calls == [(None, "noisy", {"effect": "deny", "scope": "global", "force": False})]
+
+
+def test_skill_permission_endpoint_rejects_an_unknown_skill(client, monkeypatch):
+    from perun import skills
+
+    monkeypatch.setattr(skills, "discover_skills", lambda path=None, **_: [])
+
+    r = client.post("/api/skills/nope/permission", json={"effect": "deny"})
+
+    assert r.status_code == 404
+
+
+def test_skill_permission_endpoint_maps_a_refusal_to_a_named_reason(client, monkeypatch):
+    """The page needs the reason, not a sentence it has to pattern-match."""
+    from perun import skill_permissions, skills
+
+    monkeypatch.setattr(skills, "discover_skills", lambda path=None, **_: [{"id": "noisy"}])
+
+    def refuse(*args, **kwargs):
+        raise skill_permissions.PermissionWriteError(
+            "has comments", status=409, detail="comments")
+
+    monkeypatch.setattr(skill_permissions, "write_permission", refuse)
+
+    r = client.post("/api/skills/noisy/permission", json={"effect": "deny"})
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"reason": "comments", "message": "has comments"}
+
+
+def test_skill_permission_endpoint_defaults_to_the_project_scope(client, monkeypatch, tmp_path):
+    from perun import server as server_module, skill_permissions, skills
+
+    monkeypatch.setattr(server_module, "_project_or_404",
+                        lambda slug: {"id": 1, "path": str(tmp_path)})
+    monkeypatch.setattr(server_module.registry, "log_activity", lambda *a, **k: None)
+    monkeypatch.setattr(skills, "discover_skills", lambda path=None, **_: [{"id": "noisy"}])
+    seen = {}
+
+    def fake_write(path, skill_id, **kwargs):
+        seen.update({"path": path, "scope": kwargs["scope"]})
+        return {"skill": skill_id, "changed": True, "summary": "blocked",
+                "scope": kwargs["scope"], "path": "x", "scopes": {}}
+
+    monkeypatch.setattr(skill_permissions, "write_permission", fake_write)
+
+    r = client.post("/api/skills/noisy/permission?project=demo", json={"effect": "deny"})
+
+    assert r.status_code == 200
+    assert seen == {"path": str(tmp_path), "scope": "project"}

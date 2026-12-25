@@ -201,12 +201,27 @@ def load_config(path: Path | None = None) -> tuple[dict[str, Any], Path, bool]:
         raise RuntimeError(f"Cannot read OpenCode config {target}: {exc}") from exc
 
 
-def save_config(data: dict[str, Any], path: Path | None = None) -> Path:
-    """Write *data* back to the user's OpenCode config, backing up first."""
+def save_config(data: dict[str, Any], path: Path | None = None, *, backup: bool = True) -> Path:
+    """Write *data* back to the user's OpenCode config, backing up first.
+
+    ``backup=False`` is for a caller that already copied the file somewhere
+    better: a backup beside the config lands in the repository that config lives
+    in, so project-level writes copy to ``PERUN_HOME/backups`` instead.
+    """
     path = path or _config_file()
-    _backup(path)
+    if backup:
+        _backup(path)
     _write_json(path, data)
     return path
+
+
+def config_file() -> Path:
+    """The config file Perun writes for user-level settings.
+
+    Honours ``OPENCODE_CONFIG`` so an edit and the running OpenCode instance
+    cannot disagree about which file is authoritative.
+    """
+    return _config_file()
 
 
 def providers_section(data: dict[str, Any]) -> dict[str, Any] | list[Any]:

@@ -422,6 +422,50 @@ def _permission_scopes(
     return scopes
 
 
+def permission_rules(project_path: str | Path | None = None) -> list[tuple[str, str, Path]]:
+    """Every ``skill`` rule that could apply, in evaluation order (last match wins).
+
+    Public because the dashboard writes rules as well as reading them, and a
+    decision about *where* a rule went must come from the same order the
+    inventory reports.
+    """
+    return _permission_rules(read_config_documents(project_path))
+
+
+def config_scope(document: str | Path) -> str:
+    """``"global"`` for a user-level config document, ``"project"`` otherwise."""
+    return "global" if Path(document).resolve() in _global_document_paths() else "project"
+
+
+def skill_permission_scopes(
+    project_path: str | Path | None,
+    skill_id: str,
+) -> dict[str, dict[str, str]]:
+    """The per-scope permission state for one id, read fresh from disk."""
+    return _permission_scopes(
+        permission_rules(project_path), str(skill_id), _global_document_paths()
+    )
+
+
+def project_config_documents(project_path: str | Path | None) -> list[Path]:
+    """The project's own config documents, lowest to highest precedence."""
+    if not project_path:
+        return []
+    global_paths = _global_document_paths()
+    return [p for p in _config_documents(project_path) if p.resolve() not in global_paths]
+
+
+def project_config_path(project_path: str | Path) -> Path:
+    """Where a project config should be created when it has none.
+
+    ``.opencode/opencode.json`` rather than the repository root: it is the
+    highest-precedence project config OpenCode resolves, so a rule written there
+    is not overridden by a direct file, and it leaves a hand-written
+    ``opencode.json`` alone.
+    """
+    return Path(project_path).expanduser().resolve() / config.PROJECT_SKILLS_DIR.parent / "opencode.json"
+
+
 def _bundled_entry(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],

@@ -83,8 +83,12 @@ async function api(path, opts = {}) {
     try { data = await res.json(); } catch (_) { /* no body */ }
     if (!res.ok) {
         const detail = (data && (data.detail || data.reason)) || res.statusText;
-        const err = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+        // A structured detail carries a machine-readable reason the caller can act
+        // on (the comment warning) plus a message fit for a toast.
+        const message = (detail && typeof detail === 'object' && detail.message) ? detail.message : detail;
+        const err = new Error(typeof message === 'string' ? message : JSON.stringify(message));
         err.status = res.status;
+        err.detail = detail;
         throw err;
     }
     return data;
@@ -1409,9 +1413,12 @@ function instructionsManager(opts) {
 }
 
 /* One skill row: what it is, whether it reaches the model, and where it lives. */
-function skillRow(row, scopeSlug, onPreview) {
+function skillRow(row, scopeSlug, onPreview, onPermission) {
     const location = skillLocation(row);
     const canPreview = !!row.path || row.source === 'bundled';
+    const action = typeof SkillsView.blockAction === 'function'
+        ? SkillsView.blockAction(row, scopeSlug ? 'project' : 'global')
+        : null;
     const wrap = el('div', { class: 'skill-row' },
         `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
            <b class="mono">${esc(row.id || row.display_name || '')}</b>
@@ -1423,10 +1430,19 @@ function skillRow(row, scopeSlug, onPreview) {
          <span class="row" style="gap:6px;align-items:center">
            <span class="muted mono skill-path" title="${esc(location)}">${esc(location)}</span>
            ${canPreview ? `<button class="btn ghost sm" data-preview>Preview</button>` : ''}
+           ${action ? `<button class="btn ghost sm" data-permission title="${esc(action.title)}">${esc(action.label)}</button>` : ''}
            ${row.path ? `<a class="btn ghost sm" href="${esc(safeUrl(vscodeFileUrl(row.path)))}">Open</a>` : ''}
          </span>`);
     const btn = wrap.querySelector('[data-preview]');
     if (btn) btn.addEventListener('click', () => onPreview(row, scopeSlug, wrap));
+    const act = wrap.querySelector('[data-permission]');
+    if (act) {
+        act.addEventListener('click', async () => {
+            if (!onPermission) return;
+            act.disabled = true;
+            try { await onPermission(row, scopeSlug, action); } finally { act.disabled = false; }
+        });
+    }
     return wrap;
 }
 
@@ -1495,6 +1511,35 @@ async function viewSkillsTools() {
         }
     }
 
+    /* Block or unblock one skill, then reload the list so every badge reflects
+       the file that changed rather than the intent we sent. */
+    async function setSkillPermission(row, scopeSlug, spec) {
+        if (!spec) return;
+        if (spec.confirmText && !confirm(spec.confirmText)) return;
+        const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
+        const send = (force) => api(
+            `/api/skills/${encodeURIComponent(row.id)}/permission${slugQuery}`,
+            { method: 'POST', body: { effect: spec.effect, scope: spec.scope, force } });
+        try {
+            await send(false);
+        } catch (e) {
+            const comments = e.status === 409 && e.detail && e.detail.reason === 'comments';
+            if (!comments
+                || !confirm(`${e.message}\n\nConvert it to plain JSON and write the rule?`)) {
+                toast(e.message, 'err');
+                return;
+            }
+            try {
+                await send(true);
+            } catch (retry) {
+                toast(retry.message, 'err');
+                return;
+            }
+        }
+        toast(`Skill ${row.id} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`, 'ok');
+        await renderSkills(scopeSlug);
+    }
+
     async function renderSkills(slug) {
         skillsHost.innerHTML = '<div class="card mb"><div class="empty"><span class="spinner"></span> loading skills…</div></div>';
         let rows = [];
@@ -1533,7 +1578,7 @@ async function viewSkillsTools() {
                          <span class="muted mono skill-path">${esc(row.display_name || '')}</span>`));
                     continue;
                 }
-                card.appendChild(skillRow(row, slug, preview));
+                card.appendChild(skillRow(row, slug, preview, setSkillPermission));
             }
         }
         skillsHost.innerHTML = '';
