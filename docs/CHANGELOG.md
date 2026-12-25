@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.8
+
+*Released 2026-12-25.*
+
 ### Fixed
 
 * **A skill or permission rule in `.opencode/opencode.json` is read at last.**
