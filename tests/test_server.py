@@ -3402,3 +3402,22 @@ def test_a_project_permission_change_stays_on_the_project_feed(client):
     rows = [row for row in registry.list_activity(4242, limit=5)
             if row["message"] == "project feed probe"]
     assert rows and rows[0]["project_id"] == 4242
+
+def test_model_warnings_name_the_field_and_the_id(client, monkeypatch):
+    from perun import providers, server as server_module
+
+    monkeypatch.setattr(
+        providers, "unadvertised_models",
+        lambda model, agents, **kw: [{"field": "model", "model": model}])
+
+    rows = server_module._model_warnings({"model": "opencode/x", "path": "C:/p"})
+
+    assert rows == ["model 'opencode/x' is not listed by `opencode models` here"]
+
+
+def test_model_warnings_are_empty_without_a_model(client):
+    """An empty project must not warn about a model it does not have."""
+    from perun import server as server_module
+
+    assert server_module._model_warnings({"model": "", "agent_models": {}}) == []
+    assert server_module._model_warnings(None) == []

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from . import config, opencode_config
@@ -416,16 +417,25 @@ _MODELS_TTL = 60.0
 _MODELS_LOCK = threading.Lock()
 
 
-def _available_models(*, refresh: bool = False, timeout: float = 10.0) -> frozenset[str]:
-    """Return the set of ``provider/model`` IDs OpenCode currently exposes."""
+def _available_models(*, refresh: bool = False, timeout: float = 10.0,
+                      cwd: str | Path | None = None) -> frozenset[str]:
+    """Return the set of ``provider/model`` IDs OpenCode currently exposes.
+
+    *cwd* asks the question the way that directory's config answers it — a
+    provider declared only in a project's own ``opencode.json`` is then
+    included — and bypasses the cache, because the cache holds one directory's
+    answer.
+    """
     now = time.time()
-    with _MODELS_LOCK:
-        if (not refresh and _MODELS_CACHE["data"] is not None
-                and now - _MODELS_CACHE["ts"] < _MODELS_TTL):
-            return _MODELS_CACHE["data"]
+    if cwd is None:
+        with _MODELS_LOCK:
+            if (not refresh and _MODELS_CACHE["data"] is not None
+                    and now - _MODELS_CACHE["ts"] < _MODELS_TTL):
+                return _MODELS_CACHE["data"]
 
     models: set[str] = set()
     argv = _opencode_argv() + ["models"]
+    extra: dict[str, Any] = {"cwd": str(cwd)} if cwd is not None else {}
     try:
         proc = subprocess.run(
             argv,
@@ -435,6 +445,7 @@ def _available_models(*, refresh: bool = False, timeout: float = 10.0) -> frozen
             encoding="utf-8",
             errors="replace",
             creationflags=_creationflags(),
+            **extra,
         )
         if proc.returncode == 0:
             for line in (proc.stdout or "").splitlines():
@@ -446,14 +457,60 @@ def _available_models(*, refresh: bool = False, timeout: float = 10.0) -> frozen
 
     if proc is not None and proc.returncode == 0:
         data = frozenset(models)
-        with _MODELS_LOCK:
-            _MODELS_CACHE.update(ts=now, data=data)
+        if cwd is None:
+            with _MODELS_LOCK:
+                _MODELS_CACHE.update(ts=now, data=data)
         return data
 
+    if cwd is not None:
+        return frozenset()
     # Return the previous cache (or an empty set) without overwriting it.
     with _MODELS_LOCK:
         cached = _MODELS_CACHE["data"]
     return cached if cached is not None else frozenset()
+
+
+def unadvertised_models(
+    model: str = "",
+    agent_models: dict[str, str] | None = None,
+    *,
+    cwd: str | Path | None = None,
+    timeout: float = 4.0,
+) -> list[dict[str, str]]:
+    """Saved model ids that ``opencode models`` does not list, for a save to warn about.
+
+    A wrong id is not something a save can catch on its own: a provider route
+    that does not exist, or a one-letter typo, is accepted by the registry,
+    mirrored into ``opencode.json`` and only fails when a run starts.
+    ``opencode/deepseek-v4.1-flash`` cost days of silent failures that way.
+
+    * Empty when the listing cannot be read (no ``opencode``, a failed or empty
+      answer): a check that cannot tell must not invent a warning.
+    * A bare id without a provider prefix (``flash``) is a legitimate shorthand
+      and is not checked; ``provider/model#variant`` is judged by its base id,
+      because the listing omits variant suffixes.
+    * *cwd* is the project directory, so a provider declared only in that
+      project's own config counts as available.
+    """
+    if not (str(model or "").strip() or agent_models):
+        return []
+    known = _available_models(cwd=cwd, timeout=timeout)
+    if not known:
+        return []
+
+    checks: list[tuple[str, str]] = [("model", str(model or "").strip())]
+    for agent, value in (agent_models or {}).items():
+        checks.append((f"agent_models.{agent}", str(value or "").strip()))
+
+    out: list[dict[str, str]] = []
+    for field, value in checks:
+        if not value or "/" not in value:
+            continue
+        base = value.split("#", 1)[0]
+        if value in known or base in known:
+            continue
+        out.append({"field": field, "model": value})
+    return out
 
 
 def _local_provider_ids() -> set[str]:

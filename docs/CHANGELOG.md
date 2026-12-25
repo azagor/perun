@@ -41,6 +41,16 @@ All notable changes are recorded here. Single source of truth for release notes.
   Perun's own executor, docs updates and declared checks in that project, which
   the confirmation says before writing. The Tools tab also reports a config it
   could not parse now, instead of silently listing fewer tools.
+* **A model id is checked when a project saves.** `opencode/deepseek-v4.1-flash`
+  is a provider route that does not exist, and a one-letter typo in an
+  `agent_models` value looks identical in the picker; both were accepted, mirrored
+  into `opencode.json`, and only failed when a run started. A project save now
+  asks `opencode models` inside that project — so a provider declared only in the
+  project's own config counts — and returns every id it does not list in
+  `warnings`, which the page shows after the save. It never blocks the save: a
+  bad model must not make a project impossible to edit. No answer (no `opencode`,
+  a failed or empty listing) produces no warning, a bare id like `flash` is a
+  legitimate shorthand, and `#variant` is judged by its base id.
 * **A rule that will not travel says so.** A block or unblock can land in a
   config document git ignores — an `.opencode/` in a project's `.gitignore` is
   the common case — and then it applies here and a fresh clone never sees it.

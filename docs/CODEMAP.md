@@ -405,7 +405,14 @@ environment variables into the child ``opencode run`` process.
   honors the requested provider if authenticated, resolves known aliases such as
   the Kimi model id to its OpenCode Go counterpart, and falls back to active
   cloud providers before considering local providers.
-* `_available_models()` — cached wrapper around ``opencode models``.
+* `_available_models()` — cached wrapper around ``opencode models``. Passing
+  ``cwd`` asks the listing as that project answers it (a provider declared only in
+  the project's own config then counts) and skips the cache, which holds one
+  directory's answer.
+* `unadvertised_models()` — saved model ids that listing does not contain, for a
+  project save to warn about. Empty when the listing cannot be read; a bare id
+  without a provider prefix is a shorthand and is not checked; ``#variant`` is
+  judged by its base id.
 * `list_providers()` — ``GET /api/providers``; merges providers from
   ``opencode auth list --format json`` with providers configured in ``opencode.json[c]``,
   plus a ``catalog`` of providers not yet active. Returns ``config_had_comments`` so

@@ -3935,7 +3935,14 @@ function projectConfigForm(p) {
             model: mModel.getValue(), agent: mAgent.getValue(),
             agent_models: agent_models } });
         const cfg = res && res.opencode_config;
-        if (cfg && cfg.warning) {
+        // The save's own caveats come first: an agent_models value it could not
+        // parse, then any model id `opencode models` does not list here.
+        const notices = []
+            .concat(res && res.warning ? [res.warning] : [])
+            .concat((res && res.warnings) || []);
+        if (notices.length) {
+            toast('Saved — ' + notices.join('; '), 'err');
+        } else if (cfg && cfg.warning) {
             toast('Saved — ' + cfg.warning, 'err');
         } else if (cfg && (cfg.action === 'created' || cfg.action === 'updated')) {
             toast('Saved — opencode.json updated', 'ok');

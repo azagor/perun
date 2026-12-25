@@ -495,3 +495,56 @@ def test_disconnect_provider_removes_config_when_auth_list_fails(monkeypatch, is
 
     data, _, _ = opencode_config.load_config()
     assert "ollama" not in opencode_config.providers_section(data)
+
+
+def test_unadvertised_models_names_the_field_and_skips_a_shorthand(monkeypatch):
+    """A bad save is the last cheap place to notice it; a bare id is a shorthand."""
+    monkeypatch.setattr(
+        providers, "_available_models",
+        lambda **kw: frozenset({"ollama-cloud/deepseek-v4.1-flash"}))
+
+    rows = providers.unadvertised_models(
+        "opencode/deepseek-v4.1-flash",
+        {"plan": "ollama-cloud/deepseek-v4.1-flash", "build": "flash"},
+    )
+
+    assert rows == [{"field": "model", "model": "opencode/deepseek-v4.1-flash"}]
+
+
+def test_unadvertised_models_is_silent_when_the_list_cannot_be_read(monkeypatch):
+    """No opencode, a failed listing or an empty answer must not invent a warning."""
+    monkeypatch.setattr(providers, "_available_models", lambda **kw: frozenset())
+    assert providers.unadvertised_models("opencode/x", {"plan": "a/b"}) == []
+
+
+def test_unadvertised_models_judges_a_variant_by_its_base(monkeypatch):
+    monkeypatch.setattr(
+        providers, "_available_models",
+        lambda **kw: frozenset({"ollama-cloud/deepseek-v4.1-flash"}))
+    assert providers.unadvertised_models("ollama-cloud/deepseek-v4.1-flash#thinking") == []
+
+
+def test_no_listing_is_fetched_when_nothing_is_saved(monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        providers, "_available_models", lambda **kw: called.append(1) or frozenset())
+    assert providers.unadvertised_models() == []
+    assert called == []
+
+
+def test_the_listing_runs_in_the_directory_it_is_asked_about(monkeypatch, tmp_path):
+    seen = {}
+
+    class R:
+        returncode = 0
+        stdout = "ollama-cloud/x\n"
+        stderr = ""
+
+    def fake_run(argv, **kwargs):
+        seen.update(kwargs)
+        return R()
+
+    monkeypatch.setattr(providers.subprocess, "run", fake_run)
+
+    assert "ollama-cloud/x" in providers._available_models(cwd=tmp_path)
+    assert seen["cwd"] == str(tmp_path)

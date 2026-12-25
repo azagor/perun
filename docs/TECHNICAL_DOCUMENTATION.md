@@ -1048,7 +1048,7 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 | GET | `/api/projects` | list projects |
 | POST | `/api/projects` | wizard: register / create / clone `{method,path,…}`; also accepts `clone_url`, `root`, `bootstrap`, `description`, `kind`, `tags`, `color`, `instructions`, `sort_order` |
 | GET | `/api/projects/{slug}` | detail + sessions + runs + activity + memory + manifest body |
-| PATCH | `/api/projects/{slug}` | update fields; when `model`/`agent`/`agent_models` change, also mirrors them into the project's `opencode.json[c]` and returns the result in `opencode_config` |
+| PATCH | `/api/projects/{slug}` | update fields; when `model`/`agent`/`agent_models` change, also mirrors them into the project's `opencode.json[c]` and returns the result in `opencode_config`. A model that `opencode models` does not list **in that project** comes back in `warnings` (the save still succeeds): a bad id otherwise only fails when a run starts |
 | DELETE | `/api/projects/{slug}` | unregister (refuses the control project) |
 | POST | `/api/projects/{slug}/index` | sync manifest, then index docs |
 | GET | `/api/projects/{slug}/sessions` | sessions, each with `tui` (`true` = the first run was a TUI launch, `false` = headless-only, `null` = no run evidence/manual); the dashboard never auto-resumes `false` |

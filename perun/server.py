@@ -1901,6 +1901,9 @@ def api_add_project(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
                     result["chat_sync"] = chat_result
                 except Exception:  # pragma: no cover - best-effort sync
                     pass
+    created_rows = _model_warnings(result.get("project"))
+    if created_rows:
+        result["warnings"] = created_rows
     return {"ok": True, **result}
 
 
@@ -1962,6 +1965,29 @@ def _normalize_agent_models(payload: dict[str, Any],
     return merged, ""
 
 
+def _model_warnings(project: dict[str, Any] | None) -> list[str]:
+    """Saved model ids OpenCode does not list, as sentences the page can show.
+
+    A project's model is mirrored into its ``opencode.json`` and only fails when
+    a run starts, so the save is the last place to notice a provider route that
+    does not exist. The listing runs inside the project so a provider declared
+    only there counts; an unreadable listing produces no warning at all.
+    """
+    from . import providers
+
+    row = project or {}
+    agents = row.get("agent_models")
+    missing = providers.unadvertised_models(
+        str(row.get("model") or ""),
+        agents if isinstance(agents, dict) else {},
+        cwd=row.get("path") or None,
+    )
+    return [
+        f"{m['field']} {m['model']!r} is not listed by `opencode models` here"
+        for m in missing
+    ]
+
+
 @app.patch("/api/projects/{slug}")
 def api_update_project(slug: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     project = _project_or_404(slug)
@@ -1984,6 +2010,12 @@ def api_update_project(slug: str, payload: dict[str, Any] = Body(...)) -> dict[s
     result: dict[str, Any] = {"project": project, "opencode_config": opencode_config}
     if warning:
         result["warning"] = warning
+    if model_agent_changed and project:
+        # Only when a model was actually touched: the check runs `opencode models`
+        # inside the project, and a rename should not pay for that.
+        warnings = _model_warnings(project)
+        if warnings:
+            result["warnings"] = warnings
     return _ok(**result)
 
 
