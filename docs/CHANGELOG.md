@@ -4,12 +4,6 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
-
-## v0.22.8
-
-*Released 2026-12-25.*
-
 ### Added
 
 * **Block or unblock a skill, globally or for one project.** OpenCode has no
@@ -50,6 +44,21 @@ _No unreleased changes yet._
 
 ### Fixed
 
+* **A block now says which config decided it.** `permission` was one resolved
+  string, so "blocked" sent you hunting through two files, and a skill blocked
+  globally but allowed by this project looked exactly like an ordinary one. Each
+  rule keeps its document: rows carry `permission_scopes` (`global` / `project`,
+  each with the deciding file, empty when that scope has no rule), the badge
+  reads **blocked globally** or **blocked here**, and an **override** badge
+  explains the project that re-allows it. The Skills & Tools copy also said a
+  skill is loaded as `/id`; it is `@id`.
+
+## v0.22.8
+
+*Released 2026-12-25.*
+
+### Fixed
+
 * **A skill or permission rule in `.opencode/opencode.json` is read at last.**
   Perun only looked at `<root>/opencode.json(c)`. Measured against OpenCode's
   own resolver, the real order is the global file, then every ancestor's direct
@@ -61,14 +70,6 @@ _No unreleased changes yet._
   a skill available while OpenCode refused to load it. `OPENCODE_CONFIG` is read
   too: OpenCode appends it to the global config rather than replacing it, so a
   block written there was invisible to the badge that wrote it.
-* **A block now says which config decided it.** `permission` was one resolved
-  string, so "blocked" sent you hunting through two files, and a skill blocked
-  globally but allowed by this project looked exactly like an ordinary one. Each
-  rule keeps its document: rows carry `permission_scopes` (`global` / `project`,
-  each with the deciding file, empty when that scope has no rule), the badge
-  reads **blocked globally** or **blocked here**, and an **override** badge
-  explains the project that re-allows it. The Skills & Tools copy also said a
-  skill is loaded as `/id`; it is `@id`.
 
 * **The documented skill precedence now matches what OpenCode actually does.**
   Both the module docstring and CODEMAP described `~/.claude` and `~/.agents` as
