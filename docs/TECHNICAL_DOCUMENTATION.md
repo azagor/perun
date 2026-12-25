@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.22.8 (see §15). Skills inventory reads the project config OpenCode actually resolves
+**Latest release:** v0.22.9 (see §15). Create a skill from the dashboard, and a test suite that stays off your live PerunChat bridge
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3238,6 +3238,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-25 — v0.22.9: Create a skill from the dashboard, and a test suite that stays off your live PerunChat bridge
+
 ### 2026-12-25 — v0.22.8: Skills inventory reads the project config OpenCode actually resolves
 
 ### 2026-12-22 — v0.22.7: Skills stops hiding what OpenCode can see

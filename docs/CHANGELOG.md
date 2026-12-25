@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.9
+
+*Released 2026-12-25.*
+
 ### Added
 
 * **Block or unblock a skill, globally or for one project.** OpenCode has no
