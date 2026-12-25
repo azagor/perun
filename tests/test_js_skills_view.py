@@ -77,3 +77,18 @@ def test_the_project_config_tab_uses_the_shared_manager():
 def test_the_page_previews_a_skill_through_the_guarded_endpoint():
     src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
     assert "api(`/api/skills/${encodeURIComponent(row.id)}`" in src
+
+
+def test_the_page_can_create_a_skill_with_the_same_rules_the_service_applies():
+    """A form that posts an id the service must refuse wastes a round trip."""
+    src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
+    assert "SkillsView.newSkillRequest" in src
+    assert "SkillsView.skillIdProblem" in src
+    assert "SkillsView.descriptionProblem" in src
+    assert "api(`/api/skills${query}`, { method: 'POST', body: request })" in src
+    # The scope list follows the page: a project skill needs a project.
+    assert "function syncCreateScope(" in src
+    assert "syncCreateScope(slug);" in src
+    # A git-ignored skill is local-only, which is exactly what a teammate must hear.
+    assert "SkillsView.createNotice" in src
+

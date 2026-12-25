@@ -370,6 +370,60 @@
         return '';
     }
 
+    /* The same rule as `skill_create.ID_PATTERN`, kept in step with the service:
+       an id is a directory name *and* an @mention, so it may not contain a
+       separator, a space, or start with a dot or a dash. */
+    const SKILL_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+    const MAX_DESCRIPTION = 1024;
+
+    /** Why this id cannot be a skill folder, or '' when it can. */
+    function skillIdProblem(id) {
+        const value = String(id || '').trim();
+        if (!value) return 'an id is required — it is also the @mention that names the skill';
+        if (/[\\/]/.test(value)) return 'an id cannot contain a path separator';
+        if (/\s/.test(value)) return 'an id cannot contain spaces; use a dash instead';
+        if (/[A-Z]/.test(value)) return 'use lowercase letters: OpenCode matches the id exactly';
+        if (SKILL_ID.test(value)) return '';
+        if (value.length > 64) return 'keep the id to 64 characters';
+        return 'start with a letter or digit, then letters, digits, dot, dash or underscore';
+    }
+
+    /** Why this description will not do, or '' when it will. */
+    function descriptionProblem(text) {
+        const description = String(text || '').split(/\s+/).filter(Boolean).join(' ');
+        if (!description) {
+            return 'a description is required — OpenCode does not advertise a skill without one';
+        }
+        if (description.length > MAX_DESCRIPTION) {
+            return `keep the description to ${MAX_DESCRIPTION} characters`;
+        }
+        return '';
+    }
+
+    /**
+     * The POST body for a new skill, normalized the way the service will store it.
+     *
+     * A description collapses to one line here as well as in the service: the
+     * form previews it, and showing a two-line value that gets stored as one
+     * would make the saved skill look different for no reason.
+     */
+    function newSkillRequest(form) {
+        const f = form || {};
+        return {
+            id: String(f.id || '').trim(),
+            description: String(f.description || '').split(/\s+/).filter(Boolean).join(' '),
+            body: String(f.body || ''),
+            scope: f.scope === 'global' ? 'global' : 'project',
+        };
+    }
+
+    /** What to say after a create, or '' when there is nothing to add. */
+    function createNotice(result) {
+        const r = result || {};
+        if (!r.created || !r.warning) return '';
+        return String(r.warning);
+    }
+
     return {
         SOURCE_ORDER,
         sourceBadge,
@@ -387,5 +441,9 @@
         selectable,
         optionLabel,
         locationText,
+        skillIdProblem,
+        descriptionProblem,
+        newSkillRequest,
+        createNotice,
     };
 });

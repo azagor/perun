@@ -214,3 +214,41 @@ test('a write into a git-ignored config says so, once', () => {
     assert.equal(view.permissionNotice({ changed: true, warning: '' }), '');
     assert.equal(view.permissionNotice(null), '');
 });
+
+test('a new skill id is a directory name and an @mention, so the rule is strict', () => {
+    assert.equal(view.skillIdProblem('release-notes'), '');
+    assert.equal(view.skillIdProblem('a'), '');
+    for (const bad of ['', '  ', '../evil', 'Has Space', 'UPPER', 'a/b', 'a\\b', '-dash', '.dot']) {
+        assert.notEqual(view.skillIdProblem(bad), '', `expected ${JSON.stringify(bad)} to be refused`);
+    }
+    assert.match(view.skillIdProblem('UPPER'), /lowercase/);
+    assert.match(view.skillIdProblem('a/b'), /path separator/);
+    assert.match(view.skillIdProblem(''), /required/);
+    assert.notEqual(view.skillIdProblem('x'.repeat(65)), '');
+});
+
+test('a description is required, because OpenCode will not advertise one without it', () => {
+    assert.equal(view.descriptionProblem('Writes release notes'), '');
+    assert.match(view.descriptionProblem('   '), /required/);
+    assert.equal(view.descriptionProblem('d'.repeat(1024)), '');
+    assert.match(view.descriptionProblem('d'.repeat(1025)), /1024/);
+});
+
+test('the create request collapses a multi-line description, like the service does', () => {
+    assert.deepEqual(
+        view.newSkillRequest({ id: '  notes  ', description: '  first line\nsecond  ', body: 'steps\n' }),
+        { id: 'notes', description: 'first line second', body: 'steps\n', scope: 'project' },
+    );
+    assert.equal(view.newSkillRequest({ id: 'g', scope: 'global' }).scope, 'global');
+    /* An unrecognised scope falls back to the one that is safe on any machine. */
+    assert.equal(view.newSkillRequest({ id: 'x', scope: 'machine' }).scope, 'project');
+    assert.deepEqual(view.newSkillRequest(null).id, '');
+});
+
+test('a created skill in a git-ignored folder says so, once', () => {
+    const created = { created: true, ignored: true, warning: 'C:/p/.opencode/skills/x/SKILL.md is ignored by git' };
+    assert.match(view.createNotice(created), /ignored by git/);
+    assert.equal(view.createNotice({ created: false, warning: 'x' }), '');
+    assert.equal(view.createNotice({ created: true, warning: '' }), '');
+    assert.equal(view.createNotice(null), '');
+});

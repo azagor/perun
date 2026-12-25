@@ -1493,6 +1493,25 @@ async function viewSkillsTools() {
     v.appendChild(projectInstrHost);
 
     v.appendChild(sectionTitle('Skills'));
+    /* A new skill is a folder on a path OpenCode scans, so the form asks for
+       exactly what a scanned SKILL.md needs. It sits outside skillsHost: a
+       reload after Create must not wipe a half-typed body. */
+    const createCard = el('details', { class: 'card mb' },
+        `<summary><b>New skill</b> <span class="muted">writes <span class="mono">&lt;id&gt;/SKILL.md</span>
+          where OpenCode already looks</span></summary>
+         <div class="form-row" style="margin-top:12px">
+           <label class="field"><span class="lab">Id — also the @mention</span>
+             <input id="st-new-id" type="text" placeholder="release-notes" autocomplete="off" spellcheck="false"></label>
+           <label class="field"><span class="lab">Where</span>
+             <select id="st-new-scope"></select></label>
+         </div>
+         <label class="field"><span class="lab">Description — the one line the model sees</span>
+           <input id="st-new-desc" type="text" placeholder="Draft release notes from the changelog" autocomplete="off"></label>
+         <label class="field"><span class="lab">Instructions (Markdown, optional)</span>
+           <textarea id="st-new-body" rows="6" placeholder="What to do when a task names this skill."></textarea></label>
+         <p class="secondary" id="st-new-hint"></p>
+         <div class="form-actions"><button class="btn" id="st-new-create">Create skill</button></div>`);
+    v.appendChild(createCard);
     const skillsHost = el('div');
     v.appendChild(skillsHost);
     const detailHost = el('div', { class: 'card skill-detail', id: 'st-skill-detail' });
@@ -1597,6 +1616,73 @@ async function viewSkillsTools() {
         toast(`Skill ${row.id} ${spec.action === 'archive' ? 'archived' : 'restored'}`, 'ok');
         await renderSkills(scopeSlug);
     }
+
+    /* The create form: id and description are checked here with the same rules
+       the service applies, so a refusal is visible before a round trip. */
+    const newId = createCard.querySelector('#st-new-id');
+    const newDesc = createCard.querySelector('#st-new-desc');
+    const newBody = createCard.querySelector('#st-new-body');
+    const newScope = createCard.querySelector('#st-new-scope');
+    const newHint = createCard.querySelector('#st-new-hint');
+    const newBtn = createCard.querySelector('#st-new-create');
+
+    /* A project skill needs a project, so with Global selected the only
+       destination is the global skills directory. */
+    function syncCreateScope(slug) {
+        const wanted = newScope.value;
+        newScope.innerHTML = (slug ? '<option value="project">This project</option>' : '')
+            + '<option value="global">Global (all projects)</option>';
+        newScope.value = slug ? (wanted === 'global' ? 'global' : 'project') : 'global';
+    }
+
+    function setHint(text, bad) {
+        newHint.textContent = text || '';
+        newHint.style.color = bad ? 'var(--red)' : '';
+    }
+
+    async function createSkill(slug) {
+        if (typeof SkillsView !== 'object' || !SkillsView || typeof SkillsView.newSkillRequest !== 'function') {
+            setHint('Reload the page: the Skills view did not load.', true);
+            return;
+        }
+        const request = SkillsView.newSkillRequest({
+            id: newId.value, description: newDesc.value,
+            body: newBody.value, scope: newScope.value,
+        });
+        const problem = SkillsView.skillIdProblem(request.id)
+            || SkillsView.descriptionProblem(request.description);
+        if (problem) {
+            setHint(problem, true);
+            newId.focus();
+            return;
+        }
+        newBtn.disabled = true;
+        setHint('Writing…', false);
+        try {
+            const query = slug ? `?project=${encodeURIComponent(slug)}` : '';
+            const result = await api(`/api/skills${query}`, { method: 'POST', body: request });
+            toast(`Skill ${result.id} created`, 'ok');
+            // A config git ignores makes the skill local-only; that is the one
+            // thing a teammate needs to hear, so it is not folded into the toast.
+            const note = SkillsView.createNotice(result);
+            if (note) toast(note, '');
+            newId.value = '';
+            newDesc.value = '';
+            newBody.value = '';
+            setHint(`Wrote ${result.path || result.id}`, false);
+            await renderSkills(slug);
+            await preview(result, result.scope === 'project' ? slug : '');
+        } catch (e) {
+            setHint(e.message || 'could not create the skill', true);
+        } finally {
+            newBtn.disabled = false;
+        }
+    }
+
+    newBtn.addEventListener('click', () => createSkill(scopeSel.value));
+    newId.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); createSkill(scopeSel.value); }
+    });
 
     async function renderSkills(slug) {
         skillsHost.innerHTML = '<div class="card mb"><div class="empty"><span class="spinner"></span> loading skills…</div></div>';
@@ -1709,6 +1795,7 @@ async function viewSkillsTools() {
         const project = slug ? projectBySlug(slug) : null;
         projectInstrHost.innerHTML = '';
         if (project) projectInstrHost.appendChild(instructionsManager({ scope: 'project', project }));
+        syncCreateScope(slug);
         await Promise.all([renderSkills(slug), renderTools(slug)]);
     }
 
