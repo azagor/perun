@@ -90,3 +90,35 @@ def test_clone_local_repository(tmp_path):
     info = git.clone(str(src), dest)
     assert info["repo"] is True
     assert (dest / "file.txt").read_text(encoding="utf-8") == "data"
+
+
+def test_is_ignored_reads_the_rules_not_the_file(tmp_path):
+    """The question is which rules apply, so a file that does not exist has an answer."""
+    d = tmp_path / "proj"
+    (d / ".opencode").mkdir(parents=True)
+    git.init(d)
+    (d / ".gitignore").write_text(".opencode/\n", encoding="utf-8")
+
+    assert git.is_ignored(d / ".opencode" / "opencode.json") is True
+    assert git.is_ignored(d / "opencode.json") is False
+
+
+def test_a_tracked_file_is_not_ignored_however_the_rules_read(tmp_path):
+    """A rule does not apply to a file already in the index, so it will travel."""
+    d = tmp_path / "proj"
+    d.mkdir()
+    git.init(d)
+    (d / "secret.json").write_text("{}", encoding="utf-8")
+    git.commit(d, "track it first")
+    (d / ".gitignore").write_text("secret.json\n", encoding="utf-8")
+
+    assert git.is_ignored(d / "secret.json") is False
+
+
+def test_a_path_outside_any_repository_is_not_ignored(tmp_path):
+    assert git.is_ignored(tmp_path / "nothing.json") is False
+
+
+def test_without_git_the_answer_is_no(monkeypatch, tmp_path):
+    monkeypatch.setattr(git, "available", lambda: False)
+    assert git.is_ignored(tmp_path / "x.json") is False

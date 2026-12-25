@@ -106,6 +106,29 @@ def is_repo(path: str | Path) -> bool:
     return _run(p, ["rev-parse", "--is-inside-work-tree"]).returncode == 0
 
 
+def is_ignored(path: str | Path) -> bool:
+    """Whether git would ignore *path*, i.e. a write there stays on this machine.
+
+    The question is about the rules, not the file, so a path that does not exist
+    yet still has an answer. ``git check-ignore`` exits 0 for an ignored path, 1
+    for one that is not ignored -- including a **tracked** file, which a rule does
+    not apply to -- and 128 outside a work tree; only 0 means ignored. ``-C``
+    needs an existing directory, so a missing parent is walked up to the nearest
+    ancestor that does exist.
+    """
+    if not available():
+        return False
+    p = Path(path).absolute()
+    anchor = p if p.is_dir() else p.parent
+    while not anchor.exists() and anchor != anchor.parent:
+        anchor = anchor.parent
+    try:
+        proc = _run(anchor, ["check-ignore", "-q", "--", str(p)], timeout=20)
+    except GitError:
+        return False
+    return proc.returncode == 0
+
+
 def _parse_branch(head_line: str) -> tuple[str, int, int]:
     """Parse ``## main...origin/main [ahead 1, behind 2]``."""
     rest = head_line[3:].strip() if head_line.startswith("## ") else head_line.strip()

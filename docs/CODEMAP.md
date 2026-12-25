@@ -778,6 +778,10 @@ Documentation-to-code traceability audit for `docs/CODEMAP.md`.
 Safe wrapper over the `git` CLI (per-project repositories).
 * `GitError`, `available()`, `is_repo()`, `info()`, `log()`, `validate_remote()`,
   `init()`, `set_remote()`, `commit()`, `push()`, `clone()`.
+* `is_ignored()` - whether git would ignore a path, which is how a config write
+  discovers that its rule is local-only. `git check-ignore` exits 0 only for an
+  ignored path; a **tracked** file answers no because a rule does not apply to it,
+  and a path outside a work tree answers no too.
 * All calls run non-interactively with explicit args; remote URLs are validated
   (`validate_remote()`), and branch names reject option-like/control values.
 
@@ -991,6 +995,10 @@ and the document that holds it decides the scope.
   how a project overrides a global block. Unblocking globally while a project
   still denies is **refused**: a project rule is applied last, so the write would
   change nothing and the page must not report a fix that did not happen.
+* `git.is_ignored(target)` is checked before the write: a document git ignores
+  makes the rule local-only, so the result carries `ignored` and a `warning` and
+  the page says it. A tracked file is not ignored (a rule does not apply to it),
+  so an ordinary committed `opencode.json` stays quiet.
 
 ### `perun/skill_archive.py`
 Archiving: the switch that needs no config rule and no edit to a skill body. The

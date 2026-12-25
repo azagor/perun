@@ -1289,6 +1289,17 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
     return _ok(skill={**match, "body": body[:_SKILL_BODY_LIMIT], "files": files, "note": note})
 
 
+def _log_config_change(project_row: dict[str, Any] | None, message: str) -> None:
+    """Record a config change where a reader will actually look for it.
+
+    A project change belongs on that project's feed. A global change has no
+    project, so it goes to the machine-wide feed (``project_id = 0``, the same
+    row ``memory`` writes) -- otherwise "who blocked this globally" is
+    unanswerable and a global block leaves no trace at all.
+    """
+    registry.log_activity(project_row["id"] if project_row else None, "config", message)
+
+
 @app.post("/api/skills/{skill_id}/permission")
 def api_skill_permission(
     skill_id: str,
@@ -1326,12 +1337,9 @@ def api_skill_permission(
             detail={"reason": exc.detail, "message": str(exc)},
         ) from exc
 
-    if project_row:
-        registry.log_activity(
-            project_row["id"],
-            "config",
-            f"Skill {skill_id} {result.get('summary')} ({scope})",
-        )
+    _log_config_change(
+        project_row, f"Skill {skill_id} {result.get('summary')} ({scope})"
+    )
     return _ok(**result)
 
 
@@ -1353,10 +1361,7 @@ def api_archive_skill(skill_id: str, project: str = "") -> dict[str, Any]:
             status_code=exc.status,
             detail={"reason": exc.detail, "message": str(exc)},
         ) from exc
-    if project_row:
-        registry.log_activity(
-            project_row["id"], "config", f"Skill {skill_id} archived to {result['path']}"
-        )
+    _log_config_change(project_row, f"Skill {skill_id} archived to {result['path']}")
     return _ok(**result)
 
 
@@ -1374,10 +1379,7 @@ def api_restore_skill(skill_id: str, project: str = "") -> dict[str, Any]:
             status_code=exc.status,
             detail={"reason": exc.detail, "message": str(exc)},
         ) from exc
-    if project_row:
-        registry.log_activity(
-            project_row["id"], "config", f"Skill {skill_id} restored to {result['path']}"
-        )
+    _log_config_change(project_row, f"Skill {skill_id} restored to {result['path']}")
     return _ok(**result)
 
 
@@ -1447,12 +1449,10 @@ def api_tool_permission(
             detail={"reason": exc.detail, "message": str(exc)},
         ) from exc
 
-    if project_row:
-        registry.log_activity(
-            project_row["id"],
-            "config",
-            f"Tool action {action} {result.get('summary')} ({scope})",
-        )
+    _log_config_change(
+        project_row,
+        f"Tool action {action} {result.get('summary')} ({scope})",
+    )
     return _ok(**result)
 
 

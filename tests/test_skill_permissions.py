@@ -267,3 +267,27 @@ def test_an_unmapped_action_is_refused(tmp_path, monkeypatch):
         skill_permissions.write_permission(
             None, "*", effect="deny", scope="global", action="mcp_thing", reload=False
         )
+
+def test_a_config_git_ignores_is_reported_as_local_only(tmp_path, monkeypatch):
+    """A rule in an ignored .opencode/ works here and a clone never sees it."""
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(skill_permissions.git, "is_ignored", lambda path: True)
+
+    result = skill_permissions.write_permission(
+        None, "noisy", effect="deny", scope="global", reload=False
+    )
+
+    assert result["ignored"] is True
+    assert "ignored by git" in result["warning"]
+
+
+def test_a_tracked_config_document_carries_no_warning(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(skill_permissions.git, "is_ignored", lambda path: False)
+
+    result = skill_permissions.write_permission(
+        None, "noisy", effect="deny", scope="global", reload=False
+    )
+
+    assert result["ignored"] is False
+    assert result["warning"] == ""

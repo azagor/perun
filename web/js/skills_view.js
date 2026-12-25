@@ -273,6 +273,21 @@
         return { label: '', cls: '', title: '' };
     }
 
+    /**
+     * What to say after a permission write succeeded, or '' when it is quiet.
+     *
+     * A config git ignores makes the rule local-only: it works on this machine
+     * and a fresh clone does not get it. The service reports that as `ignored`
+     * plus `warning`, and a page that toasted only "blocked" would hide the one
+     * part a teammate needs. Nothing was written when `changed` is false, so the
+     * warning would otherwise repeat on every click.
+     */
+    function permissionNotice(result) {
+        const r = result || {};
+        if (!r.changed || !r.warning) return '';
+        return String(r.warning);
+    }
+
     /** Group skills by source, in display order; empty sources are dropped. */
     function groupBySource(rows) {
         const buckets = new Map();
@@ -365,6 +380,7 @@
         archiveAction,
         toolAction,
         toolState,
+        permissionNotice,
         groupBySource,
         summarise,
         summaryLine,

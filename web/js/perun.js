@@ -1525,28 +1525,36 @@ async function viewSkillsTools() {
 
     /* Block or unblock one skill, then reload the list so every badge reflects
        the file that changed rather than the intent we sent. */
-    /* POST a permission change, offering the JSONC comment conversion once. */
+    /* POST a permission change, offering the JSONC comment conversion once.
+       Returns the response body, or null when nothing was written: the body
+       carries an `ignored` warning for a config git does not track. */
     async function sendPermission(url, body, confirmText) {
-        if (confirmText && !confirm(confirmText)) return false;
+        if (confirmText && !confirm(confirmText)) return null;
         const send = (force) => api(url, { method: 'POST', body: { ...body, force } });
         try {
-            await send(false);
-            return true;
+            return await send(false);
         } catch (e) {
             const comments = e.status === 409 && e.detail && e.detail.reason === 'comments';
             if (!comments
                 || !confirm(`${e.message}\n\nConvert it to plain JSON and write the rule?`)) {
                 toast(e.message, 'err');
-                return false;
+                return null;
             }
             try {
-                await send(true);
-                return true;
+                return await send(true);
             } catch (retry) {
                 toast(retry.message, 'err');
-                return false;
+                return null;
             }
         }
+    }
+
+    /* Say what changed, then any caveat the write itself reported. */
+    function permissionToast(result, done) {
+        toast(done, 'ok');
+        const notice = typeof SkillsView.permissionNotice === 'function'
+            ? SkillsView.permissionNotice(result) : '';
+        if (notice) toast(notice, 'err');
     }
 
     async function setSkillPermission(row, scopeSlug, spec) {
@@ -1554,8 +1562,10 @@ async function viewSkillsTools() {
         const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
         const url = `/api/skills/${encodeURIComponent(row.id)}/permission${slugQuery}`;
         const body = { effect: spec.effect, scope: spec.scope };
-        if (!(await sendPermission(url, body, spec.confirmText))) return;
-        toast(`Skill ${row.id} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`, 'ok');
+        const result = await sendPermission(url, body, spec.confirmText);
+        if (!result) return;
+        permissionToast(
+            result, `Skill ${row.id} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`);
         await renderSkills(scopeSlug);
     }
 
@@ -1564,8 +1574,10 @@ async function viewSkillsTools() {
         const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
         const url = `/api/tools/${encodeURIComponent(row.action)}/permission${slugQuery}`;
         const body = { effect: spec.effect, scope: spec.scope };
-        if (!(await sendPermission(url, body, spec.confirmText))) return;
-        toast(`Tool ${row.name} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`, 'ok');
+        const result = await sendPermission(url, body, spec.confirmText);
+        if (!result) return;
+        permissionToast(
+            result, `Tool ${row.name} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`);
         await renderTools(scopeSlug);
     }
 

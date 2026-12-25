@@ -18,7 +18,9 @@ The rules this keeps:
 * a backup goes to ``PERUN_HOME/backups``, never beside the file, which may live
   in a tracked repository;
 * a JSONC file with comments is refused unless ``force`` is set, because the
-  rewrite is plain JSON and those comments are lost.
+  rewrite is plain JSON and those comments are lost;
+* a document git ignores is reported as ``ignored`` with a ``warning``, because
+  the rule then applies on this machine only and a clone will not have it.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import backups, opencode_config, skills
+from . import backups, git, opencode_config, skills
 
 #: One write at a time: two toggles would otherwise interleave a read-modify-write
 #: and lose a rule.
@@ -195,6 +197,9 @@ def write_permission(
         raise PermissionWriteError("a project scope needs a project")
 
     target, creating = target_document(project_path, scope)
+    # Ask git once, before the write: a document git ignores makes this a
+    # local-only rule, and a page that showed only "blocked" would be hiding it.
+    ignored = git.is_ignored(target)
     with _LOCK:
         try:
             data, target, had_comments = opencode_config.load_config(target)
@@ -233,6 +238,11 @@ def write_permission(
             "changed": planned is not None,
             "summary": summary,
             "had_comments": had_comments,
+            "ignored": ignored,
+            "warning": (
+                f"{target} is ignored by git, so this rule applies on this machine "
+                "only and a fresh clone will not have it"
+            ) if ignored else "",
         }
         if planned is not None:
             backups.save_copy(target, label="opencode-config")

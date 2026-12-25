@@ -205,3 +205,12 @@ test('a tool with no verifiable action gets no switch', () => {
     assert.equal(view.toolAction({ name: 'perun_grep', action: '', blockable: false }, 'global'), null);
     assert.equal(view.toolState({ name: 'perun_grep', blockable: false, note: 'server id' }).label, 'no switch');
 });
+
+test('a write into a git-ignored config says so, once', () => {
+    const written = { changed: true, ignored: true, warning: 'C:/p/.opencode/opencode.json is ignored by git' };
+    assert.match(view.permissionNotice(written), /ignored by git/);
+    /* Nothing was written, so repeating the warning on every click is noise. */
+    assert.equal(view.permissionNotice({ ...written, changed: false }), '');
+    assert.equal(view.permissionNotice({ changed: true, warning: '' }), '');
+    assert.equal(view.permissionNotice(null), '');
+});

@@ -3375,3 +3375,30 @@ def test_tools_endpoint_reports_a_config_it_cannot_parse(client, monkeypatch):
 
     assert body["count"] == 0
     assert body["warnings"] == ["opencode.json could not be parsed; its skills are not applied"]
+
+def test_a_global_permission_change_is_recorded_on_the_machine_feed(client, monkeypatch):
+    """A global block has no project, and it used to leave no trace at all."""
+    from perun import registry, skill_permissions, skills
+
+    monkeypatch.setattr(skills, "discover_skills", lambda path=None, **_: [{"id": "feedtest"}])
+    monkeypatch.setattr(
+        skill_permissions, "write_permission",
+        lambda path, sid, **kw: {"skill": sid, "changed": True, "summary": "blocked",
+                                 "scopes": {}})
+
+    r = client.post("/api/skills/feedtest/permission", json={"effect": "deny"})
+
+    assert r.status_code == 200
+    rows = [row for row in registry.list_activity(limit=20)
+            if row["message"] == "Skill feedtest blocked (global)"]
+    assert rows and rows[0]["project_id"] == 0
+
+
+def test_a_project_permission_change_stays_on_the_project_feed(client):
+    from perun import registry, server as server_module
+
+    server_module._log_config_change({"id": 4242}, "project feed probe")
+
+    rows = [row for row in registry.list_activity(4242, limit=5)
+            if row["message"] == "project feed probe"]
+    assert rows and rows[0]["project_id"] == 4242

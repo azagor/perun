@@ -41,6 +41,13 @@ All notable changes are recorded here. Single source of truth for release notes.
   Perun's own executor, docs updates and declared checks in that project, which
   the confirmation says before writing. The Tools tab also reports a config it
   could not parse now, instead of silently listing fewer tools.
+* **A rule that will not travel says so.** A block or unblock can land in a
+  config document git ignores — an `.opencode/` in a project's `.gitignore` is
+  the common case — and then it applies here and a fresh clone never sees it.
+  The write now asks `git check-ignore` before it reports success and returns
+  `ignored` with a warning the page shows, while a tracked config stays quiet.
+  A document Perun cannot check (no git on PATH, or not a repository) is not
+  called ignored on a guess.
 
 ### Fixed
 
@@ -52,6 +59,11 @@ All notable changes are recorded here. Single source of truth for release notes.
   reads **blocked globally** or **blocked here**, and an **override** badge
   explains the project that re-allows it. The Skills & Tools copy also said a
   skill is loaded as `/id`; it is `@id`.
+
+* **A global permission change is recorded.** A project change went to that
+  project's feed, but a global one — the rule that affects every project — left
+  no trace at all, so "who blocked that" had no answer. Global changes now write
+  to the machine-wide feed (`project_id = 0`, the same row a memory import uses).
 
 ## v0.22.8
 
