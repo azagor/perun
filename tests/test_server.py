@@ -3354,6 +3354,86 @@ def test_skill_restore_endpoint_returns_the_restored_path(client, monkeypatch):
     assert r.json()["archived"] is False
     assert r.json()["path"] == "C:/skills/x"
 
+
+def test_create_skill_endpoint_passes_the_form_through(client, monkeypatch):
+    """The body is a skill the model will read, so it is not trimmed to a bullet."""
+    from perun import skill_create
+
+    calls = []
+
+    def fake_create(path, skill_id, description, body="", *, scope="project"):
+        calls.append({"path": path, "id": skill_id, "description": description,
+                      "body": body, "scope": scope})
+        return {"id": skill_id, "path": "C:/cfg/skills/new-one/SKILL.md",
+                "root": "C:/cfg/skills", "scope": scope, "created": True,
+                "advertised": True, "ignored": False, "warning": ""}
+
+    monkeypatch.setattr(skill_create, "create", fake_create)
+
+    r = client.post("/api/skills", json={
+        "id": "new-one", "description": "Does a thing", "body": "steps\n", "scope": "global",
+    })
+
+    assert r.status_code == 200, r.text
+    assert calls == [{"path": None, "id": "new-one", "description": "Does a thing",
+                      "body": "steps\n", "scope": "global"}]
+    assert r.json()["path"] == "C:/cfg/skills/new-one/SKILL.md"
+
+
+def test_create_skill_endpoint_defaults_to_the_project_scope(client, monkeypatch, tmp_path):
+    from perun import server as server_module, skill_create
+
+    monkeypatch.setattr(server_module, "_project_or_404",
+                        lambda slug: {"id": 1, "path": str(tmp_path)})
+    monkeypatch.setattr(server_module.registry, "log_activity", lambda *a, **k: None)
+    seen = {}
+
+    def fake_create(path, skill_id, description, body="", *, scope="project"):
+        seen.update({"path": path, "scope": scope})
+        return {"id": skill_id, "path": "x", "scope": scope, "created": True}
+
+    monkeypatch.setattr(skill_create, "create", fake_create)
+
+    r = client.post("/api/skills?project=demo", json={"id": "p", "description": "d"})
+
+    assert r.status_code == 200
+    assert seen == {"path": str(tmp_path), "scope": "project"}
+
+
+def test_create_skill_endpoint_maps_a_refusal_to_a_named_reason(client, monkeypatch):
+    """The form points at the field that is wrong, so the reason must survive."""
+    from perun import skill_create
+
+    def refuse(*args, **kwargs):
+        raise skill_create.SkillCreateError(
+            "a skill with id taken already exists at C:/x/SKILL.md",
+            status=409, detail="already-exists")
+
+    monkeypatch.setattr(skill_create, "create", refuse)
+
+    r = client.post("/api/skills", json={"id": "taken", "description": "d"})
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["reason"] == "already-exists"
+    assert "already exists" in r.json()["detail"]["message"]
+
+
+def test_a_created_global_skill_is_recorded_on_the_machine_feed(client, monkeypatch):
+    from perun import registry, skill_create
+
+    monkeypatch.setattr(
+        skill_create, "create",
+        lambda *a, **kw: {"id": "feed-new", "path": "C:/cfg/skills/feed-new/SKILL.md",
+                          "scope": "global", "created": True})
+
+    r = client.post("/api/skills", json={"id": "feed-new", "description": "d", "scope": "global"})
+
+    assert r.status_code == 200
+    rows = [row for row in registry.list_activity(limit=20)
+            if row["message"].startswith("Skill feed-new created at ")]
+    assert rows and rows[0]["project_id"] == 0
+
+
 def test_tool_permission_endpoint_rejects_an_unmapped_action(client):
     r = client.post("/api/tools/mcp_thing/permission", json={"effect": "deny"})
     assert r.status_code == 400

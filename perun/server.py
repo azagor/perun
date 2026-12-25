@@ -1300,6 +1300,43 @@ def _log_config_change(project_row: dict[str, Any] | None, message: str) -> None
     registry.log_activity(project_row["id"] if project_row else None, "config", message)
 
 
+@app.post("/api/skills")
+def api_create_skill(
+    payload: dict[str, Any] = Body(...),
+    project: str = "",
+) -> dict[str, Any]:
+    """Write a new ``<id>/SKILL.md`` where OpenCode already scans.
+
+    Block, archive and restore all need a skill that exists; this is the one
+    path that creates one. The id, the description and the scope are validated
+    by ``skill_create`` before anything touches the disk, and every refusal
+    carries a reason so the form can point at the field that is wrong.
+    """
+    from . import skill_create
+
+    project_row = _project_or_404(project) if project else None
+    path = project_row["path"] if project_row else None
+    try:
+        result = skill_create.create(
+            path,
+            str(payload.get("id") or ""),
+            str(payload.get("description") or ""),
+            str(payload.get("body") or ""),
+            scope=str(payload.get("scope") or ("project" if path else "global")),
+        )
+    except skill_create.SkillCreateError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.detail, "message": str(exc)},
+        ) from exc
+
+    _log_config_change(
+        project_row,
+        f"Skill {result['id']} created at {result['path']} ({result['scope']})",
+    )
+    return _ok(**result)
+
+
 @app.post("/api/skills/{skill_id}/permission")
 def api_skill_permission(
     skill_id: str,
