@@ -36,6 +36,17 @@ _No unreleased changes yet._
   origin, or an origin that is no longer a scanned directory. A config-declared
   directory may be shared, so a skill living there is refused instead of being
   moved out from under everyone; a symlink is never followed.
+* **Block a tool by the permission action that gates it.** The Tools tab can now
+  write a blanket `deny` (or `allow`) for a built-in tool. It is labelled
+  **blocked**, never "off": a deny blocks every call, it does not remove the tool
+  from the model's list. One rule can cover several tools — `write`, `edit` and
+  `patch` are all the `edit` action — so the confirmation names them. MCP and
+  plugin tools get no switch at all: their action is derived from a server id
+  Perun cannot verify, or owned by the plugin itself, and a switch that did
+  nothing would be worse than none. Blocking `read`/`edit`/`shell` also stops
+  Perun's own executor, docs updates and declared checks in that project, which
+  the confirmation says before writing. The Tools tab also reports a config it
+  could not parse now, instead of silently listing fewer tools.
 
 ### Fixed
 

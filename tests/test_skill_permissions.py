@@ -226,3 +226,44 @@ def test_the_backup_goes_to_the_perun_home_tree(tmp_path, monkeypatch):
     copies = list((backups_dir / "opencode-config").glob("*"))
     assert copies, "no backup was taken"
     assert not list(cfg.glob("*perun-backup*"))
+
+
+def test_a_tool_action_writes_one_blanket_rule(tmp_path, monkeypatch):
+    cfg = _isolate(monkeypatch, tmp_path)
+
+    result = skill_permissions.write_permission(
+        None, "*", effect="deny", scope="global", action="shell", reload=False
+    )
+
+    assert result["changed"] is True
+    assert result["action"] == "shell"
+    assert _rules(cfg / "opencode.json") == [
+        {"action": "shell", "resource": "*", "effect": "deny"}
+    ]
+    assert result["scopes"]["global"]["effect"] == "deny"
+
+
+def test_a_tool_rule_leaves_skill_rules_alone(tmp_path, monkeypatch):
+    cfg = _isolate(monkeypatch, tmp_path)
+    skill_permissions.write_permission(None, "noisy", effect="deny", scope="global", reload=False)
+    skill_permissions.write_permission(
+        None, "*", effect="deny", scope="global", action="shell", reload=False
+    )
+
+    skills_rule = {"action": "skill", "resource": "noisy", "effect": "deny"}
+    assert skills_rule in _rules(cfg / "opencode.json")
+
+    skill_permissions.write_permission(
+        None, "*", effect="allow", scope="global", action="shell", reload=False
+    )
+    rules = _rules(cfg / "opencode.json")
+    assert skills_rule in rules
+    assert not [r for r in rules if isinstance(r, dict) and r.get("action") == "shell"]
+
+
+def test_an_unmapped_action_is_refused(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    with pytest.raises(skill_permissions.PermissionWriteError):
+        skill_permissions.write_permission(
+            None, "*", effect="deny", scope="global", action="mcp_thing", reload=False
+        )

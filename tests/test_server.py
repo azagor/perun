@@ -1989,7 +1989,7 @@ def test_skills_and_tools_endpoints(client, tmp_path, monkeypatch):
     def fake_discover_skills(project_path=None, **_):
         return [{"name": "audit", "description": "x", "project_local": False}]
 
-    def fake_discover_tools(project_path=None):
+    def fake_discover_tools(project_path=None, **_):
         return [
             {"name": "bash", "description": "shell", "project_local": False, "builtin": True},
             {"name": "custom", "description": "c", "project_local": True, "builtin": False},
@@ -3338,3 +3338,40 @@ def test_skill_restore_endpoint_returns_the_restored_path(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["archived"] is False
     assert r.json()["path"] == "C:/skills/x"
+
+def test_tool_permission_endpoint_rejects_an_unmapped_action(client):
+    r = client.post("/api/tools/mcp_thing/permission", json={"effect": "deny"})
+    assert r.status_code == 400
+
+
+def test_tool_permission_endpoint_writes_a_blanket_rule(client, monkeypatch):
+    from perun import skill_permissions, skills
+
+    monkeypatch.setattr(skills, "discover_tools", lambda path=None, **_:
+                        [{"name": "shell", "action": "shell", "blockable": True}])
+    calls = []
+
+    def fake_write(path, resource, **kwargs):
+        calls.append((resource, kwargs))
+        return {"action": kwargs["action"], "resource": resource, "changed": True,
+                "summary": "blocked", "scope": kwargs["scope"], "path": "x", "scopes": {}}
+
+    monkeypatch.setattr(skill_permissions, "write_permission", fake_write)
+
+    r = client.post("/api/tools/shell/permission", json={"effect": "deny"})
+
+    assert r.status_code == 200
+    assert calls == [("*", {"effect": "deny", "scope": "global", "action": "shell", "force": False})]
+
+
+def test_tools_endpoint_reports_a_config_it_cannot_parse(client, monkeypatch):
+    from perun import skills
+
+    monkeypatch.setattr(skills, "discover_tools", lambda path=None, **_: [])
+    monkeypatch.setattr(skills, "config_warnings", lambda path=None, **_:
+                        ["opencode.json could not be parsed; its skills are not applied"])
+
+    body = client.get("/api/tools").json()
+
+    assert body["count"] == 0
+    assert body["warnings"] == ["opencode.json could not be parsed; its skills are not applied"]

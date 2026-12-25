@@ -961,7 +961,13 @@ Measured discovery of the skills and tools an agent actually receives.
   than instead).
 * `discover_tools()` - built-ins first, then the `tool` and `tools` directories
   (both spellings) under the project's `.opencode` and the global config, with
-  named exports expanded to `<file>_<export>`.
+  named exports expanded to `<file>_<export>`. A built-in also carries the
+  permission `action` that gates it (`TOOL_ACTIONS`; write, edit and patch are
+  all `edit`, and `shared_with` names the others so one rule is not read as three
+  switches), whether Perun will write a rule for it, and the effect that resolves
+  today from a blanket rule. MCP and plugin tools carry `action: ""` and a `note`
+  instead: their action is derived from a server id Perun cannot verify, or owned
+  by the plugin that asserts it.
 * Used by `/api/skills`, `/api/skills/{id}` and `/api/tools`. Writing a rule is
   `skill_permissions`' job, not this module's.
 
@@ -1860,7 +1866,9 @@ FastAPI app + SSE + static dashboard.
   skill gets none, and a partial sample says so), `POST /api/skills/{id}/permission`
   (block or unblock in the global config or this project's, through
   `skill_permissions`), `POST /api/skills/{id}/archive|restore` (move a skill out
-  of every scanned path and back again, through `skill_archive`), `/api/tools`),
+  of every scanned path and back again, through `skill_archive`),
+  `POST /api/tools/{action}/permission` (block or unblock a built-in tool by the
+  permission action that gates it), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
   and `POST /api/agent-catalog/{install,adopt,accept,forget,remove,promote,backup,limit,assign,unassign}`
   — `install` writes the pinned snapshot into the global or a project agent dir;

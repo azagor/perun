@@ -560,3 +560,62 @@ def test_discover_tools_multiple_exports(tmp_path, monkeypatch):
     names = {t["name"] for t in skills.discover_tools(project_path=str(tmp_path))}
     assert "math_add" in names
     assert "math_multiply" in names
+
+
+def test_builtin_tools_name_the_action_that_gates_them(tmp_path, monkeypatch):
+    """write/edit/patch share one action, so the page can say so."""
+    _isolate(monkeypatch, tmp_path)
+    rows = {t["name"]: t for t in skills.discover_tools(project_path=tmp_path)}
+
+    assert rows["write"]["action"] == "edit"
+    assert rows["edit"]["action"] == "edit"
+    assert rows["patch"]["action"] == "edit"
+    assert set(rows["write"]["shared_with"]) == {"edit", "patch"}
+    assert rows["shell"]["blockable"] is True
+    # The Skills tab owns the skill action; a blanket rule there would disable
+    # every skill rather than one tool.
+    assert rows["skill"]["blockable"] is False
+
+
+def test_a_blanket_tool_deny_is_reported_on_the_row(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    (config.OPENCODE_CONFIG_DIR / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "shell", "resource": "*", "effect": "deny"}]}),
+        encoding="utf-8",
+    )
+
+    rows = {t["name"]: t for t in skills.discover_tools(project_path=tmp_path)}
+
+    assert rows["shell"]["permission"] == "deny"
+    assert rows["read"]["permission"] == ""
+
+
+def test_a_narrow_rule_does_not_read_as_a_disabled_tool(tmp_path, monkeypatch):
+    """`shell: git push *` restricts one command; it does not switch shell off."""
+    _isolate(monkeypatch, tmp_path)
+    (config.OPENCODE_CONFIG_DIR / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "shell", "resource": "git push *", "effect": "deny"}]}),
+        encoding="utf-8",
+    )
+
+    rows = {t["name"]: t for t in skills.discover_tools(project_path=tmp_path)}
+
+    assert rows["shell"]["permission"] == ""
+
+
+def test_mcp_and_plugin_tools_carry_no_switch(tmp_path, monkeypatch):
+    """Their action is unverifiable or owned by the plugin, so no switch."""
+    _isolate(monkeypatch, tmp_path)
+    (config.OPENCODE_CONFIG_DIR / "opencode.json").write_text(
+        json.dumps({"mcp": {"servers": {"perun": {"type": "local"}}}}), encoding="utf-8"
+    )
+    tool_dir = config.OPENCODE_CONFIG_DIR / "tool"
+    tool_dir.mkdir(parents=True)
+    (tool_dir / "custom.ts").write_text("export default tool({})", encoding="utf-8")
+
+    rows = {t["name"]: t for t in skills.discover_tools(project_path=tmp_path)}
+
+    assert rows["perun_grep"]["blockable"] is False
+    assert rows["perun_grep"]["action"] == ""
+    assert rows["perun_grep"]["note"]
+    assert rows["custom"]["blockable"] is False

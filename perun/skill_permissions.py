@@ -1,10 +1,10 @@
-"""Write the permission rule that switches a skill off, and take it back out.
+"""Write the permission rule that switches a skill or a tool off, and take it back out.
 
-OpenCode has no enable/disable switch for a skill: it has ``skill`` permission
-rules. A ``deny`` hides the skill from the model and refuses to load it, and the
-document that holds the rule decides the scope. This module owns that write;
-``skills`` owns which documents count and in what order, so no path is invented
-here.
+OpenCode has no enable/disable switch: it has permission rules. A ``deny`` hides
+a skill from the model and refuses to load it, and for a tool it blocks every
+call. The document that holds the rule decides the scope. This module owns that
+write; ``skills`` owns which documents count and in what order, so no path is
+invented here.
 
 The rules this keeps:
 
@@ -66,20 +66,20 @@ def _matches_id(resource: str, skill_id: str) -> bool:
     return fnmatch.fnmatchcase(skill_id, resource or "")
 
 
-def _skill_rules(rules: Iterable[Any]) -> list[tuple[str, str]]:
-    """``(resource, effect)`` for the skill rules in one document's array."""
+def _rules_for(rules: Iterable[Any], action: str) -> list[tuple[str, str]]:
+    """``(resource, effect)`` for one action's rules in a document's array."""
     out: list[tuple[str, str]] = []
     for rule in rules:
-        if isinstance(rule, dict) and rule.get("action") == RULE_ACTION:
+        if isinstance(rule, dict) and rule.get("action") == action:
             out.append((str(rule.get("resource") or ""), str(rule.get("effect") or "").lower()))
     return out
 
 
-def _is_deny_for(rule: Any, skill_id: str) -> bool:
+def _is_deny_for(rule: Any, action: str, resource: str) -> bool:
     return (
         isinstance(rule, dict)
-        and rule.get("action") == RULE_ACTION
-        and _matches_id(str(rule.get("resource") or ""), skill_id)
+        and rule.get("action") == action
+        and _matches_id(str(rule.get("resource") or ""), resource)
         and str(rule.get("effect") or "").lower() == "deny"
     )
 
@@ -126,34 +126,36 @@ def _scope_effect(
 def _plan(
     rules: list[Any],
     before: list[tuple[str, str, Path]],
-    skill_id: str,
+    action: str,
+    resource: str,
     effect: str,
     scope: str,
     target: Path,
 ) -> tuple[list[Any] | None, str]:
     """``(new array, summary)``; ``None`` means the file should not be rewritten."""
     if effect == "deny":
-        if _scope_effect(before, skill_id, scope) == "deny":
+        if _scope_effect(before, resource, scope) == "deny":
             return None, "already blocked"
         return list(rules) + [
-            {"action": RULE_ACTION, "resource": skill_id, "effect": "deny"}
+            {"action": action, "resource": resource, "effect": "deny"}
         ], "blocked"
 
-    without_deny = [rule for rule in rules if not _is_deny_for(rule, skill_id)]
+    without_deny = [rule for rule in rules if not _is_deny_for(rule, action, resource)]
     removed = len(rules) - len(without_deny)
-    after = _resolved(before, skill_id, exclude=target, extra=_skill_rules(without_deny))
+    after = _resolved(before, resource, exclude=target, extra=_rules_for(without_deny, action))
     if after != "deny":
         return (without_deny, "removed the block") if removed else (None, "not blocked")
 
-    if any(effect_name == "allow" for _r, effect_name in _skill_rules(without_deny) if _matches_id(_r, skill_id)):
+    if any(effect_name == "allow"
+           for _r, effect_name in _rules_for(without_deny, action) if _matches_id(_r, resource)):
         return (without_deny, "removed the block") if removed else (None, "already allowed here")
 
     allowed = without_deny + [
-        {"action": RULE_ACTION, "resource": skill_id, "effect": "allow"}
+        {"action": action, "resource": resource, "effect": "allow"}
     ]
-    if _resolved(before, skill_id, exclude=target, extra=_skill_rules(allowed)) == "deny":
+    if _resolved(before, resource, exclude=target, extra=_rules_for(allowed, action)) == "deny":
         raise PermissionWriteError(
-            "a project config still denies this skill, and a project rule is applied "
+            "a project config still denies this, and a project rule is applied "
             "after a global one; unblock it in that project",
             status=409,
             detail="still-blocked",
@@ -163,23 +165,32 @@ def _plan(
 
 def write_permission(
     project_path: str | Path | None,
-    skill_id: str,
+    resource: str,
     *,
     effect: str,
     scope: str,
+    action: str = RULE_ACTION,
     force: bool = False,
     reload: bool = True,
 ) -> dict[str, Any]:
-    """Add or remove a ``skill`` rule for *skill_id*, returning the new state."""
-    sid = str(skill_id or "").strip()
+    """Add or remove a ``<action>`` rule for *resource*, returning the new state.
+
+    A skill is the common case (``action="skill"``, resource = its id). A tool
+    uses the permission action that gates it and ``resource="*"``, because a tool
+    rule has to apply to every call.
+    """
+    target_resource = str(resource or "").strip()
     effect = str(effect or "").strip().lower()
     scope = str(scope or "").strip().lower()
+    action = str(action or "").strip()
     if effect not in ("deny", "allow"):
         raise PermissionWriteError("effect must be 'deny' or 'allow'")
     if scope not in ("global", "project"):
         raise PermissionWriteError("scope must be 'global' or 'project'")
-    if not sid:
-        raise PermissionWriteError("a skill id is required")
+    if not target_resource:
+        raise PermissionWriteError("a resource is required")
+    if action != RULE_ACTION and action not in skills.BLOCKABLE_ACTIONS:
+        raise PermissionWriteError(f"Perun will not write a rule for action {action!r}")
     if scope == "project" and not project_path:
         raise PermissionWriteError("a project scope needs a project")
 
@@ -208,11 +219,13 @@ def write_permission(
                 detail="comments",
             )
 
-        before = skills.permission_rules(project_path)
-        planned, summary = _plan(rules, before, sid, effect, scope, target)
+        before = skills.permission_rules(project_path, action=action)
+        planned, summary = _plan(rules, before, action, target_resource, effect, scope, target)
 
         result: dict[str, Any] = {
-            "skill": sid,
+            "skill": target_resource if action == RULE_ACTION else "",
+            "action": action,
+            "resource": target_resource,
             "effect": effect,
             "scope": scope,
             "path": str(target),
@@ -230,5 +243,7 @@ def write_permission(
             result["created"] = creating
             if reload:
                 result["reloaded"] = bool(opencode_config.reload_opencode().get("ok"))
-        result["scopes"] = skills.skill_permission_scopes(project_path, sid)
+        result["scopes"] = skills.permission_scopes(
+            project_path, target_resource, action=action
+        )
         return result

@@ -1525,31 +1525,48 @@ async function viewSkillsTools() {
 
     /* Block or unblock one skill, then reload the list so every badge reflects
        the file that changed rather than the intent we sent. */
-    async function setSkillPermission(row, scopeSlug, spec) {
-        if (!spec) return;
-        if (spec.confirmText && !confirm(spec.confirmText)) return;
-        const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
-        const send = (force) => api(
-            `/api/skills/${encodeURIComponent(row.id)}/permission${slugQuery}`,
-            { method: 'POST', body: { effect: spec.effect, scope: spec.scope, force } });
+    /* POST a permission change, offering the JSONC comment conversion once. */
+    async function sendPermission(url, body, confirmText) {
+        if (confirmText && !confirm(confirmText)) return false;
+        const send = (force) => api(url, { method: 'POST', body: { ...body, force } });
         try {
             await send(false);
+            return true;
         } catch (e) {
             const comments = e.status === 409 && e.detail && e.detail.reason === 'comments';
             if (!comments
                 || !confirm(`${e.message}\n\nConvert it to plain JSON and write the rule?`)) {
                 toast(e.message, 'err');
-                return;
+                return false;
             }
             try {
                 await send(true);
+                return true;
             } catch (retry) {
                 toast(retry.message, 'err');
-                return;
+                return false;
             }
         }
+    }
+
+    async function setSkillPermission(row, scopeSlug, spec) {
+        if (!spec) return;
+        const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
+        const url = `/api/skills/${encodeURIComponent(row.id)}/permission${slugQuery}`;
+        const body = { effect: spec.effect, scope: spec.scope };
+        if (!(await sendPermission(url, body, spec.confirmText))) return;
         toast(`Skill ${row.id} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`, 'ok');
         await renderSkills(scopeSlug);
+    }
+
+    async function setToolPermission(row, scopeSlug, spec) {
+        if (!spec) return;
+        const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
+        const url = `/api/tools/${encodeURIComponent(row.action)}/permission${slugQuery}`;
+        const body = { effect: spec.effect, scope: spec.scope };
+        if (!(await sendPermission(url, body, spec.confirmText))) return;
+        toast(`Tool ${row.name} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`, 'ok');
+        await renderTools(scopeSlug);
     }
 
     /* Archive or restore one skill, then reload so the row reflects the disk. */
@@ -1645,12 +1662,30 @@ async function viewSkillsTools() {
                  <span class="muted">${group.items.length}</span>`));
             for (const row of group.items) {
                 const path = String(row.path || '');
-                card.appendChild(el('div', { class: 'skill-row' },
+                const action = typeof SkillsView.toolAction === 'function'
+                    ? SkillsView.toolAction(row, slug ? 'project' : 'global')
+                    : null;
+                const state = typeof SkillsView.toolState === 'function'
+                    ? SkillsView.toolState(row)
+                    : { label: '', cls: '', title: '' };
+                const node = el('div', { class: 'skill-row' },
                     `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
                        <b class="mono">${esc(row.name)}</b>${skillSourceBadge(row)}
+                       ${state.label ? `<span class="badge ${esc(state.cls)}" title="${esc(state.title)}">${esc(state.label)}</span>` : ''}
                      </span>
                      <span class="secondary skill-desc">${esc(row.description || '')}</span>
-                     <span class="muted mono skill-path" title="${esc(path)}">${esc(path)}</span>`));
+                     <span class="row" style="gap:6px;align-items:center">
+                       <span class="muted mono skill-path" title="${esc(path)}">${esc(path)}</span>
+                       ${action ? `<button class="btn ghost sm" data-tool-permission title="${esc(action.title)}">${esc(action.label)}</button>` : ''}
+                     </span>`);
+                const btn = node.querySelector('[data-tool-permission]');
+                if (btn) {
+                    btn.addEventListener('click', async () => {
+                        btn.disabled = true;
+                        try { await setToolPermission(row, slug, action); } finally { btn.disabled = false; }
+                    });
+                }
+                card.appendChild(node);
             }
         }
         toolsHost.innerHTML = '';

@@ -185,3 +185,23 @@ test('an archived row offers Restore, even without a recorded origin', () => {
     assert.equal(view.archiveAction(unknown).label, 'Restore');
     assert.match(view.archiveAction(unknown).title, /will refuse/);
 });
+
+test('a built-in tool offers Block, and a blocked one offers Allow', () => {
+    const tool = { name: 'shell', action: 'shell', blockable: true, permission: '', shared_with: [] };
+    assert.equal(view.toolAction(tool, 'global').label, 'Block globally');
+    assert.equal(view.toolAction({ ...tool, permission: 'deny' }, 'project').label, 'Allow here');
+    assert.equal(view.toolState({ ...tool, permission: 'deny' }).label, 'blocked');
+    assert.equal(view.toolState(tool).label, '');
+});
+
+test('one edit rule names the tools it also blocks, and perun-critical ones warn', () => {
+    const edit = { name: 'write', action: 'edit', blockable: true, permission: '', shared_with: ['edit', 'patch'] };
+    assert.match(view.toolAction(edit, 'project').title, /also blocks edit, patch/);
+    const read = { name: 'read', action: 'read', blockable: true, permission: '', shared_with: [] };
+    assert.match(view.toolAction(read, 'project').confirmText, /proposal executor/);
+});
+
+test('a tool with no verifiable action gets no switch', () => {
+    assert.equal(view.toolAction({ name: 'perun_grep', action: '', blockable: false }, 'global'), null);
+    assert.equal(view.toolState({ name: 'perun_grep', blockable: false, note: 'server id' }).label, 'no switch');
+});

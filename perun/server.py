@@ -1383,7 +1383,12 @@ def api_restore_skill(skill_id: str, project: str = "") -> dict[str, Any]:
 
 @app.get("/api/tools")
 def api_list_tools(project: str = "") -> dict[str, Any]:
-    """Tools available to OpenCode: built-ins plus custom project/global tools."""
+    """Tools available to OpenCode: built-ins plus custom project/global tools.
+
+    The config documents are read once and shared with the warnings: a config
+    Perun cannot read also hides the tools it declares, and the page must not
+    look complete when it is not.
+    """
     from . import skills
 
     path = None
@@ -1391,8 +1396,64 @@ def api_list_tools(project: str = "") -> dict[str, Any]:
         p = registry.get_project(project)
         if p:
             path = p["path"]
-    tools_list = skills.discover_tools(path)
-    return _ok(tools=tools_list, count=len(tools_list))
+    documents = skills.read_config_documents(path)
+    tools_list = skills.discover_tools(path, documents=documents)
+    return _ok(tools=tools_list, count=len(tools_list),
+               warnings=skills.config_warnings(path, documents=documents))
+
+
+@app.post("/api/tools/{action}/permission")
+def api_tool_permission(
+    action: str,
+    payload: dict[str, Any] = Body(...),
+    project: str = "",
+) -> dict[str, Any]:
+    """Block or unblock one built-in tool by its permission action.
+
+    A deny blocks every call; it does not hide the tool. Only an action Perun
+    maps to a built-in is accepted, so a plugin or MCP tool with no verifiable
+    action cannot be given a switch that would do nothing.
+    """
+    from . import skill_permissions, skills
+
+    if action == "skill" or action not in skills.BLOCKABLE_ACTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Perun will not write a permission rule for action {action!r}",
+        )
+
+    project_row = _project_or_404(project) if project else None
+    path = project_row["path"] if project_row else None
+    offered = any(
+        row.get("action") == action and row.get("blockable")
+        for row in skills.discover_tools(path)
+    )
+    if not offered:
+        raise HTTPException(status_code=404, detail=f"no blockable tool for action {action}")
+
+    scope = str(payload.get("scope") or ("project" if path else "global")).strip().lower()
+    try:
+        result = skill_permissions.write_permission(
+            path,
+            "*",
+            effect=str(payload.get("effect") or ""),
+            scope=scope,
+            action=action,
+            force=bool(payload.get("force")),
+        )
+    except skill_permissions.PermissionWriteError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.detail, "message": str(exc)},
+        ) from exc
+
+    if project_row:
+        registry.log_activity(
+            project_row["id"],
+            "config",
+            f"Tool action {action} {result.get('summary')} ({scope})",
+        )
+    return _ok(**result)
 
 
 @app.get("/api/terminals")

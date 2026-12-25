@@ -373,22 +373,51 @@ def _resolve_skill_source(entry: str, project_path: str | Path | None) -> tuple[
     return path, "config"
 
 
+def _all_permission_rules(
+    documents: list[ConfigDocument],
+) -> list[tuple[str, str, str, Path]]:
+    """``(action, resource, effect, document)`` for every rule, in order."""
+    rules: list[tuple[str, str, str, Path]] = []
+    for doc, data, _status in documents:
+        for rule in data.get("permissions") or []:
+            if not isinstance(rule, dict):
+                continue
+            effect = str(rule.get("effect") or "").lower()
+            if effect not in ("allow", "ask", "deny"):
+                continue
+            rules.append((
+                str(rule.get("action") or ""),
+                str(rule.get("resource") or "*"),
+                effect,
+                doc,
+            ))
+    return rules
+
+
+def _action_effects(documents: list[ConfigDocument]) -> dict[str, str]:
+    """The last blanket (``resource: "*"``) effect per action.
+
+    A tool's rule is written with ``*`` so it applies to every call, so that is
+    what the inventory reads back. A narrower rule (``shell: git push *``) is a
+    real restriction but not a disabled tool, and is deliberately not shown as
+    one.
+    """
+    effects: dict[str, str] = {}
+    for action, resource, effect, _doc in _all_permission_rules(documents):
+        if resource == "*":
+            effects[action] = effect
+    return effects
+
+
 def _permission_rules(documents: list[ConfigDocument]) -> list[tuple[str, str, Path]]:
     """``skill`` permission rules in evaluation order (last match wins).
 
     Each rule keeps the document it came from, so the page can say which config
     decided a skill instead of only that some rule did.
     """
-    rules: list[tuple[str, str, Path]] = []
-    for doc, data, _status in documents:
-        for rule in data.get("permissions") or []:
-            if not isinstance(rule, dict) or rule.get("action") != "skill":
-                continue
-            resource = str(rule.get("resource") or "*")
-            effect = str(rule.get("effect") or "").lower()
-            if effect in ("allow", "ask", "deny"):
-                rules.append((resource, effect, doc))
-    return rules
+    return [(resource, effect, doc)
+            for action, resource, effect, doc in _all_permission_rules(documents)
+            if action == "skill"]
 
 
 def _permission_effect(rules: Iterable[tuple[str, str, Path]], skill_id: str) -> str:
@@ -424,14 +453,21 @@ def _permission_scopes(
     return scopes
 
 
-def permission_rules(project_path: str | Path | None = None) -> list[tuple[str, str, Path]]:
-    """Every ``skill`` rule that could apply, in evaluation order (last match wins).
+def permission_rules(
+    project_path: str | Path | None = None,
+    *,
+    action: str = "skill",
+) -> list[tuple[str, str, Path]]:
+    """Every rule for one permission action, in evaluation order (last match wins).
 
     Public because the dashboard writes rules as well as reading them, and a
     decision about *where* a rule went must come from the same order the
     inventory reports.
     """
-    return _permission_rules(read_config_documents(project_path))
+    documents = read_config_documents(project_path)
+    return [(resource, effect, doc)
+            for name, resource, effect, doc in _all_permission_rules(documents)
+            if name == action]
 
 
 def config_scope(document: str | Path) -> str:
@@ -444,8 +480,20 @@ def skill_permission_scopes(
     skill_id: str,
 ) -> dict[str, dict[str, str]]:
     """The per-scope permission state for one id, read fresh from disk."""
+    return permission_scopes(project_path, skill_id)
+
+
+def permission_scopes(
+    project_path: str | Path | None,
+    resource: str,
+    *,
+    action: str = "skill",
+) -> dict[str, dict[str, str]]:
+    """The per-scope decision for one action and resource, read fresh from disk."""
     return _permission_scopes(
-        permission_rules(project_path), str(skill_id), _global_document_paths()
+        permission_rules(project_path, action=action),
+        str(resource),
+        _global_document_paths(),
     )
 
 
@@ -687,9 +735,14 @@ def _export_names(text: str) -> list[str]:
     return names
 
 
-def perun_mcp_configured(project_path: str | Path | None = None) -> bool:
+def perun_mcp_configured(
+    project_path: str | Path | None = None,
+    *,
+    documents: list[ConfigDocument] | None = None,
+) -> bool:
     """Whether a ``perun`` MCP server is declared in any config we can read."""
-    for _doc, data, _status in read_config_documents(project_path):
+    docs = read_config_documents(project_path) if documents is None else documents
+    for _doc, data, _status in docs:
         mcp = data.get("mcp") or {}
         if isinstance(mcp, dict):
             servers = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else mcp
@@ -698,29 +751,91 @@ def perun_mcp_configured(project_path: str | Path | None = None) -> bool:
     return False
 
 
-def discover_tools(project_path: str | Path | None = None) -> list[dict[str, Any]]:
+#: Which permission action gates each built-in tool. Several tools share one
+#: action, so blocking "write" is really blocking `edit`, and the page must say
+#: so instead of implying three independent switches. `skill` is deliberately
+#: absent: the Skills tab owns that action, and a `*` rule there would disable
+#: every skill rather than one tool.
+TOOL_ACTIONS: dict[str, str] = {
+    "read": "read",
+    "write": "edit",
+    "edit": "edit",
+    "patch": "edit",
+    "glob": "glob",
+    "grep": "grep",
+    "shell": "shell",
+    "webfetch": "webfetch",
+    "websearch": "websearch",
+    "generate_image": "generate_image",
+    "question": "question",
+    "subagent": "subagent",
+    "execute": "execute",
+    "browser": "browser",
+}
+
+#: Actions Perun will write a blanket rule for, from the Tools tab.
+BLOCKABLE_ACTIONS: tuple[str, ...] = tuple(sorted(set(TOOL_ACTIONS.values())))
+
+
+def discover_tools(
+    project_path: str | Path | None = None,
+    *,
+    documents: list[ConfigDocument] | None = None,
+) -> list[dict[str, Any]]:
     """Every tool an agent can be offered, with where it comes from.
 
     Built-ins are the documented name set, Perun's search tools appear only when
     its MCP server is actually configured, and custom tools are found under the
     project and global ``tool``/``tools`` directories — both spellings, because
     builds have shipped with each.
+
+    A built-in also carries the permission ``action`` that gates it, whether
+    Perun will write a rule for it, and the effect that resolves today. MCP and
+    plugin tools carry none of that: their action names are either derived from a
+    server id Perun cannot verify, or owned by the plugin that asserts them, so
+    the page must not offer a switch that would do nothing.
     """
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
+
+    docs = read_config_documents(project_path) if documents is None else documents
+    effects = _action_effects(docs)
+
+    def _entry(tool: dict[str, Any], source: str, builtin: bool, project_local: bool) -> dict[str, Any]:
+        action = TOOL_ACTIONS.get(tool["name"], "") if builtin else ""
+        if not action:
+            if not builtin:
+                why = ("an MCP tool's action is derived from its server id, which Perun cannot "
+                       "verify" if source == "mcp" else
+                       "a plugin tool enforces the permissions it asserts")
+            else:
+                why = ("Perun controls this action per skill on the Skills tab, not with a "
+                       "blanket rule that would disable every skill")
+            return {
+                **tool, "source": source, "builtin": builtin, "project_local": project_local,
+                "action": "", "blockable": False, "permission": "", "note": why,
+                "shared_with": [],
+            }
+        shared = [name for name, act in TOOL_ACTIONS.items()
+                  if act == action and name != tool["name"]]
+        return {
+            **tool, "source": source, "builtin": True, "project_local": project_local,
+            "action": action, "blockable": True,
+            "permission": effects.get(action, ""), "note": "", "shared_with": shared,
+        }
 
     for t in BUILTIN_TOOLS:
         if t["name"] in seen:
             continue
         seen.add(t["name"])
-        out.append({**t, "source": "builtin", "builtin": True, "project_local": False})
+        out.append(_entry(t, "builtin", True, False))
 
-    if perun_mcp_configured(project_path):
+    if perun_mcp_configured(project_path, documents=docs):
         for t in PERUN_MCP_TOOLS:
             if t["name"] in seen:
                 continue
             seen.add(t["name"])
-            out.append({**t, "source": "mcp", "builtin": False, "project_local": False})
+            out.append(_entry(t, "mcp", False, False))
 
     def _collect(root: Path, *, project_local: bool) -> None:
         if not root.is_dir():
@@ -749,14 +864,11 @@ def discover_tools(project_path: str | Path | None = None) -> list[dict[str, Any
                 if name in seen:
                     continue
                 seen.add(name)
-                out.append({
+                out.append(_entry({
                     "name": name,
                     "description": f"Custom tool from {path.name}.",
                     "path": str(path),
-                    "source": "project" if project_local else "global",
-                    "project_local": project_local,
-                    "builtin": False,
-                })
+                }, "project" if project_local else "global", False, project_local))
 
     if project_path:
         for dirname in ("tool", "tools"):

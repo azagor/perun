@@ -218,6 +218,61 @@
         };
     }
 
+    /**
+     * The block/unblock action for a tool at one scope, or null when Perun has
+     * no rule it could write for it.
+     *
+     * A deny blocks every call; it does not hide the tool, so the badge says
+     * "blocked" and never "off". Several tools share one action (write, edit and
+     * patch are all `edit`), and the confirmation names them so one rule is not
+     * read as three independent switches.
+     */
+    function toolAction(tool, scope) {
+        const t = tool || {};
+        if (!t.blockable || !t.action) return null;
+        const where = scope === 'global' ? 'globally' : 'here';
+        const shared = (t.shared_with || []).filter(Boolean);
+        if (t.permission === 'deny') {
+            return {
+                label: 'Allow ' + where,
+                effect: 'allow',
+                scope,
+                confirmText: '',
+                title: 'Removes the blanket ' + t.action + ' deny rule for this scope.',
+            };
+        }
+        const alsoEdit = t.action === 'edit' && shared.length
+            ? ' The same rule also blocks ' + shared.join(', ') + '.'
+            : '';
+        const perun = ['read', 'edit', 'shell'].indexOf(t.action) >= 0
+            ? ' It also stops Perun\'s proposal executor, docs updates and declared checks in this project.'
+            : '';
+        return {
+            label: 'Block ' + where,
+            effect: 'deny',
+            scope,
+            confirmText: perun
+                ? 'Blocking ' + t.action + ' blocks every call to it, not only risky ones.' + perun
+                : '',
+            title: 'Writes a blanket ' + t.action + ' deny rule (resource *).' + alsoEdit + perun,
+        };
+    }
+
+    /** Badge for a tool: blocked, or an explanation of why it has no switch. */
+    function toolState(tool) {
+        const t = tool || {};
+        if (t.permission === 'deny') {
+            return {
+                label: 'blocked', cls: 'red',
+                title: 'A blanket ' + t.action + ' deny rule blocks every call to this tool.',
+            };
+        }
+        if (!t.blockable && t.note) {
+            return { label: 'no switch', cls: 'muted', title: t.note };
+        }
+        return { label: '', cls: '', title: '' };
+    }
+
     /** Group skills by source, in display order; empty sources are dropped. */
     function groupBySource(rows) {
         const buckets = new Map();
@@ -308,6 +363,8 @@
         overrideBadge,
         blockAction,
         archiveAction,
+        toolAction,
+        toolState,
         groupBySource,
         summarise,
         summaryLine,
