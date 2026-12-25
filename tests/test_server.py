@@ -581,6 +581,7 @@ def test_post_proposal_rejected_notifies_project_chat(client, tmp_path, monkeypa
 
 def test_post_proposal_digest_redacts_paths_and_remains_json(client, tmp_path, monkeypatch):
     from perun import registry, server
+    from perun.perunchat_bridge import PerunChatBridge
 
     monkeypatch.setattr(server.SETTINGS, "perunchat_trusted", ["digest-bot"])
     target = tmp_path / "shared-digest"
@@ -607,11 +608,25 @@ def test_post_proposal_digest_redacts_paths_and_remains_json(client, tmp_path, m
         lambda _pid: {"room_id": f"grp:perun:{slug}:chat"},
     )
     posted: list[str] = []
-    if server.PERUNCHAT_BRIDGE is not None:
-        monkeypatch.setattr(
-            server.PERUNCHAT_BRIDGE, "post_to_room",
-            lambda room_id, text, content_type=None: posted.append(text),
-        )
+
+    class FakeBridge:
+        def post_to_room(self, room_id, text, content_type=None):
+            posted.append(text)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        # The real redaction, bound to this stub. This test exists to prove the
+        # digest carries no local path or credential, so a no-op redactor would
+        # assert nothing, and the previous version -- patching whatever bridge
+        # happened to be attached -- quietly passed only on a machine where a
+        # live PerunChat bridge was attached to this process.
+        _redact_internal_info = PerunChatBridge._redact_internal_info
+
+    monkeypatch.setattr(server, "PERUNCHAT_BRIDGE", FakeBridge())
 
     server._post_proposal_digest(project, proposal)
 

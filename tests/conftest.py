@@ -117,6 +117,24 @@ def _no_docs_runs_in_tests(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_perunchat_bridge_in_tests(monkeypatch):
+    """The app lifespan must never dial the PerunChat gateway from a test.
+
+    ``server.PERUNCHAT_BRIDGE`` is a module singleton built from this machine's
+    own key, so every ``TestClient`` used to start it: a WebSocket to the real
+    gateway, a worker per joined room, and replies posted as the operator's agent
+    -- the bridge log shows test-time ``connected as <agent>`` lines. Teardown
+    joins those workers with a short timeout, so a worker still blocked on a reply
+    survived into the next test and accumulated, and ``stop()`` waited on it
+    again. Tests that need a bridge inject their own stub with
+    ``monkeypatch.setattr(server, "PERUNCHAT_BRIDGE", ...)``.
+    """
+    from perun import server
+
+    monkeypatch.setattr(server, "PERUNCHAT_BRIDGE", None)
+
+
+@pytest.fixture(autouse=True)
 def _api_token_header(monkeypatch):
     """Send the local API token on every ``TestClient`` request.
 
