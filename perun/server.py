@@ -1335,6 +1335,52 @@ def api_skill_permission(
     return _ok(**result)
 
 
+@app.post("/api/skills/{skill_id}/archive")
+def api_archive_skill(skill_id: str, project: str = "") -> dict[str, Any]:
+    """Move a skill out of every scanned path, keeping it on disk.
+
+    Refusals are named (``no-file``, ``outside-roots``, ``symlink``, ...) so the
+    page can say why instead of showing a bare failure.
+    """
+    from . import skill_archive
+
+    project_row = _project_or_404(project) if project else None
+    path = project_row["path"] if project_row else None
+    try:
+        result = skill_archive.archive(path, skill_id)
+    except skill_archive.ArchiveError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.detail, "message": str(exc)},
+        ) from exc
+    if project_row:
+        registry.log_activity(
+            project_row["id"], "config", f"Skill {skill_id} archived to {result['path']}"
+        )
+    return _ok(**result)
+
+
+@app.post("/api/skills/{skill_id}/restore")
+def api_restore_skill(skill_id: str, project: str = "") -> dict[str, Any]:
+    """Put an archived skill back where it came from, or say why it cannot."""
+    from . import skill_archive
+
+    project_row = _project_or_404(project) if project else None
+    path = project_row["path"] if project_row else None
+    try:
+        result = skill_archive.restore(path, skill_id)
+    except skill_archive.ArchiveError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.detail, "message": str(exc)},
+        ) from exc
+    if project_row:
+        registry.log_activity(
+            project_row["id"], "config", f"Skill {skill_id} restored to {result['path']}"
+        )
+    return _ok(**result)
+
+
 @app.get("/api/tools")
 def api_list_tools(project: str = "") -> dict[str, Any]:
     """Tools available to OpenCode: built-ins plus custom project/global tools."""

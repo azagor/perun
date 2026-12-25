@@ -1413,11 +1413,14 @@ function instructionsManager(opts) {
 }
 
 /* One skill row: what it is, whether it reaches the model, and where it lives. */
-function skillRow(row, scopeSlug, onPreview, onPermission) {
+function skillRow(row, scopeSlug, onPreview, onPermission, onArchive) {
     const location = skillLocation(row);
     const canPreview = !!row.path || row.source === 'bundled';
     const action = typeof SkillsView.blockAction === 'function'
         ? SkillsView.blockAction(row, scopeSlug ? 'project' : 'global')
+        : null;
+    const archive = typeof SkillsView.archiveAction === 'function'
+        ? SkillsView.archiveAction(row)
         : null;
     const wrap = el('div', { class: 'skill-row' },
         `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
@@ -1431,6 +1434,7 @@ function skillRow(row, scopeSlug, onPreview, onPermission) {
            <span class="muted mono skill-path" title="${esc(location)}">${esc(location)}</span>
            ${canPreview ? `<button class="btn ghost sm" data-preview>Preview</button>` : ''}
            ${action ? `<button class="btn ghost sm" data-permission title="${esc(action.title)}">${esc(action.label)}</button>` : ''}
+           ${archive ? `<button class="btn ghost sm" data-archive title="${esc(archive.title)}">${esc(archive.label)}</button>` : ''}
            ${row.path ? `<a class="btn ghost sm" href="${esc(safeUrl(vscodeFileUrl(row.path)))}">Open</a>` : ''}
          </span>`);
     const btn = wrap.querySelector('[data-preview]');
@@ -1441,6 +1445,14 @@ function skillRow(row, scopeSlug, onPreview, onPermission) {
             if (!onPermission) return;
             act.disabled = true;
             try { await onPermission(row, scopeSlug, action); } finally { act.disabled = false; }
+        });
+    }
+    const move = wrap.querySelector('[data-archive]');
+    if (move) {
+        move.addEventListener('click', async () => {
+            if (!onArchive) return;
+            move.disabled = true;
+            try { await onArchive(row, scopeSlug, archive); } finally { move.disabled = false; }
         });
     }
     return wrap;
@@ -1540,6 +1552,23 @@ async function viewSkillsTools() {
         await renderSkills(scopeSlug);
     }
 
+    /* Archive or restore one skill, then reload so the row reflects the disk. */
+    async function setSkillArchive(row, scopeSlug, spec) {
+        if (!spec) return;
+        if (spec.confirmText && !confirm(spec.confirmText)) return;
+        const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
+        try {
+            await api(
+                `/api/skills/${encodeURIComponent(row.id)}/${spec.action}${slugQuery}`,
+                { method: 'POST' });
+        } catch (e) {
+            toast(e.message, 'err');
+            return;
+        }
+        toast(`Skill ${row.id} ${spec.action === 'archive' ? 'archived' : 'restored'}`, 'ok');
+        await renderSkills(scopeSlug);
+    }
+
     async function renderSkills(slug) {
         skillsHost.innerHTML = '<div class="card mb"><div class="empty"><span class="spinner"></span> loading skills…</div></div>';
         let rows = [];
@@ -1578,7 +1607,7 @@ async function viewSkillsTools() {
                          <span class="muted mono skill-path">${esc(row.display_name || '')}</span>`));
                     continue;
                 }
-                card.appendChild(skillRow(row, slug, preview, setSkillPermission));
+                card.appendChild(skillRow(row, slug, preview, setSkillPermission, setSkillArchive));
             }
         }
         skillsHost.innerHTML = '';

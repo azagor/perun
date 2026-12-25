@@ -3310,3 +3310,31 @@ def test_skill_permission_endpoint_defaults_to_the_project_scope(client, monkeyp
 
     assert r.status_code == 200
     assert seen == {"path": str(tmp_path), "scope": "project"}
+
+def test_skill_archive_endpoint_maps_a_refusal_to_a_named_reason(client, monkeypatch):
+    from perun import skill_archive
+
+    def refuse(*args, **kwargs):
+        raise skill_archive.ArchiveError("outside the roots", status=409, detail="outside-roots")
+
+    monkeypatch.setattr(skill_archive, "archive", refuse)
+
+    r = client.post("/api/skills/team/archive")
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"reason": "outside-roots", "message": "outside the roots"}
+
+
+def test_skill_restore_endpoint_returns_the_restored_path(client, monkeypatch):
+    from perun import skill_archive
+
+    monkeypatch.setattr(
+        skill_archive, "restore",
+        lambda path, sid: {"skill": sid, "archived": False,
+                           "path": "C:/skills/x", "origin": "C:/skills/x"})
+
+    r = client.post("/api/skills/x/restore")
+
+    assert r.status_code == 200
+    assert r.json()["archived"] is False
+    assert r.json()["path"] == "C:/skills/x"

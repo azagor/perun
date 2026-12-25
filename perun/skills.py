@@ -59,6 +59,8 @@ from . import config
 # out of a scanned source. It lives beside the global skills so a restore is a
 # move back, and it is never scanned by OpenCode.
 ARCHIVE_DIRNAME = "skills_archive"
+#: Records where an archived skill came from, so Restore can put it back.
+ARCHIVE_INDEX = ".perun-archive.json"
 
 # Compatibility sources OpenCode reads in addition to its own directories: the
 # global pair, plus the same pair in each ancestor of the project. The order
@@ -447,6 +449,73 @@ def skill_permission_scopes(
     )
 
 
+def source_roots(project_path: str | Path | None = None) -> list[Path]:
+    """Every directory Perun scans for skills — the global and project sources.
+
+    Config-declared directories are deliberately absent: Perun will not move a
+    file it does not own, and a shared team directory is exactly that.
+    """
+    roots: list[Path] = []
+
+    def add(path: Path) -> None:
+        try:
+            resolved = path.expanduser().resolve()
+        except OSError:  # pragma: no cover - a broken link is simply not a root
+            return
+        if resolved not in roots:
+            roots.append(resolved)
+
+    home = _home()
+    for parts in COMPAT_DIRS:
+        add(home.joinpath(*parts))
+        for root in _project_roots(project_path):
+            add(root.joinpath(*parts))
+    add(config.GLOBAL_SKILLS_DIR)
+    for root in _project_roots(project_path):
+        add(root / config.PROJECT_SKILLS_DIR)
+    return roots
+
+
+def archive_roots(project_path: str | Path | None = None) -> list[Path]:
+    """The archive beside each scanned root: ``<parent>/skills_archive``."""
+    out: list[Path] = []
+    for root in source_roots(project_path):
+        archive = root.parent / ARCHIVE_DIRNAME
+        if archive not in out:
+            out.append(archive)
+    return out
+
+
+def skill_unit(path: str | Path) -> Path:
+    """The thing a skill *is* on disk: its directory, or a flat ``.md`` file."""
+    manifest = Path(path)
+    return manifest.parent if manifest.name == "SKILL.md" else manifest
+
+
+def _archive_index(root: Path) -> dict[str, Any]:
+    """``name -> {origin, id}`` for one archive root, or an empty mapping."""
+    path = root / ARCHIVE_INDEX
+    if not path.is_file():
+        # Checked first so an inventory that counts reads does not see one for a
+        # file that is usually absent.
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def archived_skills(project_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Everything sitting in an archive, including rows a live skill shadows.
+
+    ``discover_skills()`` hides an archived skill when a live one has the same id,
+    because that is what OpenCode loads. Restore needs to see it anyway: the
+    archive is what the user is asking about, and "unknown skill" would be wrong.
+    """
+    return _archived_entries(project_path)
+
+
 def project_config_documents(project_path: str | Path | None) -> list[Path]:
     """The project's own config documents, lowest to highest precedence."""
     if not project_path:
@@ -481,12 +550,27 @@ def _bundled_entry(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _archived_entries() -> list[dict[str, Any]]:
-    """Skills Perun parked in its own archive: present on disk, not discoverable."""
-    root = config.OPENCODE_CONFIG_DIR / ARCHIVE_DIRNAME
+def _archived_entries(project_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Skills Perun parked in an archive: present on disk, discoverable nowhere.
+
+    The archive sits beside the source it came from (``<parent>/skills_archive``),
+    so a project's archived skill stays in that project and a global one stays
+    global. The origin is read from the archive's own index, which is what makes
+    a restore possible after a restart.
+    """
     out: list[dict[str, Any]] = []
-    for entry in _scan_root(root, source="archived", project_local=False):
-        out.append(entry)
+    project_roots = [p.resolve() for p in _project_roots(project_path)]
+    for root in archive_roots(project_path):
+        index = _archive_index(root)
+        resolved = root.resolve()
+        project_local = any(item == resolved or item in resolved.parents for item in project_roots)
+        for entry in _scan_root(root, source="archived", project_local=project_local):
+            meta = index.get(skill_unit(Path(entry["path"])).name) or {}
+            entry.update({
+                "archive_root": str(root),
+                "origin": str(meta.get("origin") or ""),
+            })
+            out.append(entry)
     return out
 
 
@@ -558,7 +642,7 @@ def discover_skills(
 
     # Archived skills are listed after the live ones and are never advertised;
     # a live skill with the same id wins, because that is what OpenCode loads.
-    archived = [a for a in _archived_entries() if a["id"] not in found]
+    archived = [a for a in _archived_entries(project_path) if a["id"] not in found]
     for entry in archived:
         entry.update({"permission": "", "advertised": False, "permission_scopes": _empty_scopes()})
 

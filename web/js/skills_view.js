@@ -188,6 +188,36 @@
         };
     }
 
+    /**
+     * The archive/restore action for one row, or null when there is nothing to do.
+     *
+     * A bundled skill has no file, and a catalog row has no id: neither can be
+     * moved. An archived row keeps its Restore action even without a recorded
+     * origin, because the refusal explains more than a missing button.
+     */
+    function archiveAction(skill) {
+        const s = skill || {};
+        if (!s.id || s.source === 'catalog') return null;
+        if (s.archived) {
+            return {
+                label: 'Restore',
+                action: 'restore',
+                confirmText: '',
+                title: s.origin
+                    ? 'Move it back to ' + s.origin + '.'
+                    : 'Perun has no record of where this came from, so Restore will refuse.',
+            };
+        }
+        if (!s.path) return null;
+        return {
+            label: 'Archive',
+            action: 'archive',
+            confirmText: 'Move ' + s.id + ' to the archive beside its source? OpenCode will no '
+                + 'longer see it, and Restore puts it back.',
+            title: 'Moves the skill out of every scanned path; it stays on disk.',
+        };
+    }
+
     /** Group skills by source, in display order; empty sources are dropped. */
     function groupBySource(rows) {
         const buckets = new Map();
@@ -277,6 +307,7 @@
         permissionScopes,
         overrideBadge,
         blockAction,
+        archiveAction,
         groupBySource,
         summarise,
         summaryLine,

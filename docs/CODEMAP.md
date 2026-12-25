@@ -986,6 +986,24 @@ and the document that holds it decides the scope.
   still denies is **refused**: a project rule is applied last, so the write would
   change nothing and the page must not report a fix that did not happen.
 
+### `perun/skill_archive.py`
+Archiving: the switch that needs no config rule and no edit to a skill body. The
+skill leaves every path OpenCode scans and stays on disk.
+* `archive()` - moves the skill's directory (or flat file) into
+  `skills_archive/` **beside the source it came from**, so a project skill stays
+  in that project and a global one stays global. Only a directory
+  `skills.source_roots()` returns may be moved out of: a config-declared
+  directory can be a shared tree, and that file is not Perun's to remove. A
+  symlink is refused, never followed.
+* The origin is recorded in `ARCHIVE_INDEX` inside the archive root, written
+  after the move and undone when it cannot be written, so a crash cannot leave a
+  skill nobody can find.
+* `restore()` - reads that record and refuses rather than guesses: no record, a
+  live skill with the same id, an occupied origin, or an origin that is no longer
+  a scanned directory each stop it with a named reason.
+* `skills.archived_skills()` is the reader restore needs, because
+  `discover_skills()` hides an archived skill that a live one shadows.
+
 ### `perun/opencode_config.py`
 Safe read/write helpers for the user-level OpenCode config (``opencode.json[c]``).
 * ``_config_file()`` honours ``OPENCODE_CONFIG`` and ``XDG_CONFIG_HOME``.
@@ -1841,7 +1859,8 @@ FastAPI app + SSE + static dashboard.
   neighbour files, readable only for a path discovery already returned; a flat
   skill gets none, and a partial sample says so), `POST /api/skills/{id}/permission`
   (block or unblock in the global config or this project's, through
-  `skill_permissions`), `/api/tools`),
+  `skill_permissions`), `POST /api/skills/{id}/archive|restore` (move a skill out
+  of every scanned path and back again, through `skill_archive`), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
   and `POST /api/agent-catalog/{install,adopt,accept,forget,remove,promote,backup,limit,assign,unassign}`
   — `install` writes the pinned snapshot into the global or a project agent dir;

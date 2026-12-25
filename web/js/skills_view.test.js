@@ -166,3 +166,22 @@ test('a row with nothing to target gets no action', () => {
     assert.equal(view.blockAction({ id: '' }, 'project'), null);
     assert.equal(view.blockAction(null, 'global'), null);
 });
+
+test('an archivable row offers Archive, and a bundled one does not', () => {
+    const onDisk = { id: 'x', source: 'global', path: 'C:/s/x/SKILL.md' };
+    const bundled = { id: 'opencode', source: 'bundled', path: '' };
+    assert.equal(view.archiveAction(onDisk).label, 'Archive');
+    assert.match(view.archiveAction(onDisk).confirmText, /Restore puts it back/);
+    assert.equal(view.archiveAction(bundled), null);
+    assert.equal(view.archiveAction(catalog), null);
+});
+
+test('an archived row offers Restore, even without a recorded origin', () => {
+    const known = { id: 'x', source: 'archived', archived: true, origin: 'C:/s/x' };
+    assert.equal(view.archiveAction(known).label, 'Restore');
+    assert.match(view.archiveAction(known).title, /C:\/s\/x/);
+    /* No origin: the refusal explains more than a missing button would. */
+    const unknown = { id: 'x', source: 'archived', archived: true, origin: '' };
+    assert.equal(view.archiveAction(unknown).label, 'Restore');
+    assert.match(view.archiveAction(unknown).title, /will refuse/);
+});

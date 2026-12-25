@@ -26,6 +26,16 @@ _No unreleased changes yet._
   JSON. Unblocking globally while a project still denies is refused with the
   file named, because a project rule is applied last and the write would change
   nothing.
+* **Archive a skill without deleting it.** A skill can now be moved out of every
+  path OpenCode scans — into `skills_archive/` beside the source it came from, so
+  a project's skill stays in that project and a global one stays global — and
+  restored later. This is the switch that needs no permission rule and no edit to
+  a skill body. Perun records the origin in the archive's own index, written after
+  the move and undone if it cannot be written, and the restore path refuses
+  rather than guessing: no record, a live skill with the same id, an occupied
+  origin, or an origin that is no longer a scanned directory. A config-declared
+  directory may be shared, so a skill living there is refused instead of being
+  moved out from under everyone; a symlink is never followed.
 
 ### Fixed
 
