@@ -205,6 +205,16 @@ with `python -m perun project-roots --add <name> <path>`.
   `perun_owner_name` (or `attention_operator_names`); never add per-project
   operator configuration. The notice is idempotent (a `project_room_welcome`
   activity row) and names *this project's* operator, not another agent's.
+* **A skill or tool decision belongs to the scope it is written in.** Unblocking
+  removes only a deny rule that names the id **exactly**; a `*` or prefix rule
+  stays and an `allow` for that id is appended after it, because deleting the
+  broader rule silently unblocks every other id it covered. A project rule is
+  written inside the project's own tree (`.opencode/opencode.json`, created when
+  absent), never into an ancestor config the other projects under it inherit, and
+  the activity feed files the change by the **scope it changed**, not by the page
+  it was clicked from. Archive/restore report that `scope` for the same reason, and
+  `archivable`/`archive_note` (skills) or an exact resource (tools) decide whether
+  the page may offer the action at all.
 * **The control project is local, and shareable only on purpose.** `perun` is
   registered **hidden** so it stays out of project lists and is never deleted;
   hiding is a listing rule, not an access rule. The dashboard lists it only in
