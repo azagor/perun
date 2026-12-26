@@ -191,9 +191,13 @@
     /**
      * The archive/restore action for one row, or null when there is nothing to do.
      *
-     * A bundled skill has no file, and a catalog row has no id: neither can be
-     * moved. An archived row keeps its Restore action even without a recorded
-     * origin, because the refusal explains more than a missing button.
+     * The service decides whether a move is possible (`archivable` plus the reason
+     * in `archive_note`): a bundled skill has no file, a config-declared directory
+     * may be shared by everyone, a link is the thing Perun refuses to follow, and
+     * a grouped skill sits below its scanned root. The page used to offer the
+     * button for all four and then show the service's refusal, which reads as a
+     * broken button rather than a limit. A row from an older service carries no
+     * flag, and falls back to "has a path".
      */
     function archiveAction(skill) {
         const s = skill || {};
@@ -208,12 +212,16 @@
                     : 'Perun has no record of where this came from, so Restore will refuse.',
             };
         }
-        if (!s.path) return null;
+        const canArchive = typeof s.archivable === 'boolean' ? s.archivable : !!s.path;
+        if (!canArchive) return null;
+        const machineWide = s.project_local === false
+            ? ' This skill is machine-wide, so every project loses it until it is restored.'
+            : '';
         return {
             label: 'Archive',
             action: 'archive',
             confirmText: 'Move ' + s.id + ' to the archive beside its source? OpenCode will no '
-                + 'longer see it, and Restore puts it back.',
+                + 'longer see it, and Restore puts it back.' + machineWide,
             title: 'Moves the skill out of every scanned path; it stays on disk.',
         };
     }
@@ -271,6 +279,26 @@
             return { label: 'no switch', cls: 'muted', title: t.note };
         }
         return { label: '', cls: '', title: '' };
+    }
+
+    /**
+     * The same override badge for a tool: denied globally, allowed here.
+     *
+     * Without it a project that re-allows `shell` looked identical to one that
+     * never had a global rule, which is the explanation the skill rows already had.
+     */
+    function toolOverrideBadge(tool) {
+        const scopes = permissionScopes(tool);
+        if (!scopes) return null;
+        if (scopes.global.effect !== 'deny' || scopes.project.effect !== 'allow') return null;
+        if ((tool && tool.permission) !== 'allow') return null;
+        return {
+            label: 'override', cls: 'blue',
+            title: blockerText('your global config', scopes.global)
+                + ', but this project\'s config'
+                + (scopes.project.file ? ' (' + scopes.project.file + ')' : '')
+                + ' allows it. That decision wins here.',
+        };
     }
 
     /**
@@ -434,6 +462,7 @@
         archiveAction,
         toolAction,
         toolState,
+        toolOverrideBadge,
         permissionNotice,
         groupBySource,
         summarise,

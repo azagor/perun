@@ -139,22 +139,34 @@ def _strip_jsonc(text: str) -> str:
     return "".join(out)
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    """Parse a JSON/JSONC file, returning an empty dict when it does not exist."""
-    if not path.is_file():
-        return {}
-    raw = path.read_text(encoding="utf-8")
+def parse_text(text: str) -> dict[str, Any]:
+    """Parse a JSON/JSONC document, ``ValueError`` when neither form parses.
+
+    Public so that every reader of an OpenCode config gives the same answer: a
+    regex that drops ``//`` lines is not the same parser as one that understands
+    strings, and a document the inventory calls invalid while the writer edits it
+    is worse than either. A non-object document is returned as ``{}``.
+    """
     last: json.JSONDecodeError | None = None
-    for candidate in (raw, _strip_jsonc(raw)):
+    for candidate in (text, _strip_jsonc(text)):
         try:
             data = json.loads(candidate)
         except json.JSONDecodeError as exc:
             last = exc
             continue
-        if isinstance(data, dict):
-            return data
+        return data if isinstance(data, dict) else {}
+    raise ValueError(f"not valid JSON/JSONC: {last}")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    """Parse a JSON/JSONC file, returning an empty dict when it does not exist."""
+    if not path.is_file():
         return {}
-    raise ValueError(f"{path} is not valid JSON/JSONC: {last}")
+    raw = path.read_text(encoding="utf-8")
+    try:
+        return parse_text(raw)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON/JSONC: {exc}") from exc
 
 
 def _backup(path: Path) -> Path | None:

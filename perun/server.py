@@ -1218,20 +1218,48 @@ def _neighbour_files(base: Path, skip: Path) -> tuple[list[str], bool]:
     return files, truncated or skipped_deep or len(out) > len(files)
 
 
+def _inventory_project(project: str) -> tuple[str | None, list[str]]:
+    """``(path, warnings)`` for an inventory request.
+
+    An unregistered slug used to fall through to the global inventory, so a stale
+    link showed machine-wide skills and tools under a project's name. Answer with
+    the global list, but say that is what it is.
+    """
+    if not project:
+        return None, []
+    row = registry.get_project(project)
+    if row:
+        return row["path"], []
+    return None, [f"project {project!r} is not registered; this is the global inventory"]
+
+
 @app.get("/api/skills")
 def api_list_skills(project: str = "") -> dict[str, Any]:
     """OpenCode agent skills available globally and (optionally) for a project."""
     from . import skills
 
-    path = None
-    if project:
-        p = registry.get_project(project)
-        if p:
-            path = p["path"]
+    path, scope_warnings = _inventory_project(project)
     documents = skills.read_config_documents(path)
     skills_list = skills.discover_skills(path, documents=documents)
     return _ok(skills=skills_list, count=len(skills_list),
-               warnings=skills.config_warnings(path, documents=documents))
+               warnings=scope_warnings + skills.config_warnings(path, documents=documents))
+
+
+def _skill_body(text: str) -> str:
+    """The Markdown after a leading ``---`` front matter block, else *text*.
+
+    The closing fence only counts when it is a line of its own: a body that starts
+    with a horizontal rule (or a run of dashes) is left intact instead of being
+    chewed by ``lstrip("-")``, and a CRLF manifest -- which ``split("\\n---")``
+    never matched -- loses its front matter like any other.
+    """
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return text
+    for index in range(1, len(lines)):
+        if lines[index].strip() in ("---", "..."):
+            return "\n".join(lines[index + 1:]).lstrip("\n")
+    return text
 
 
 @app.get("/api/skills/{skill_id}")
@@ -1269,11 +1297,7 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
             text = ""
             note = f"could not read the skill file: {exc}"
         # Strip the front matter the page already shows as fields.
-        body = text
-        if text.startswith("---"):
-            parts = text.split("\n---", 1)
-            if len(parts) == 2:
-                body = parts[1].lstrip("-\n")
+        body = _skill_body(text)
         # Only a directory-shaped skill has neighbours: OpenCode gives a flat
         # Markdown skill no file sample, and its parent is the source root — where
         # every *other* skill lives.
@@ -1289,14 +1313,23 @@ def api_skill_detail(skill_id: str, project: str = "") -> dict[str, Any]:
     return _ok(skill={**match, "body": body[:_SKILL_BODY_LIMIT], "files": files, "note": note})
 
 
-def _log_config_change(project_row: dict[str, Any] | None, message: str) -> None:
+def _log_config_change(
+    project_row: dict[str, Any] | None,
+    message: str,
+    *,
+    scope: str = "",
+) -> None:
     """Record a config change where a reader will actually look for it.
 
-    A project change belongs on that project's feed. A global change has no
-    project, so it goes to the machine-wide feed (``project_id = 0``, the same
-    row ``memory`` writes) -- otherwise "who blocked this globally" is
-    unanswerable and a global block leaves no trace at all.
+    The feed follows the **scope of the change**, never the page it was clicked
+    from. A global skill created, archived or blocked while a project is selected
+    is a machine-wide change; recording it on that project's feed would answer
+    "who blocked this globally" with the wrong project. A global change goes to
+    the machine-wide feed (``project_id = 0``, the same row ``memory`` writes) --
+    otherwise a global change leaves no trace where anyone looks for it.
     """
+    if scope == "global":
+        project_row = None
     registry.log_activity(project_row["id"] if project_row else None, "config", message)
 
 
@@ -1333,6 +1366,7 @@ def api_create_skill(
     _log_config_change(
         project_row,
         f"Skill {result['id']} created at {result['path']} ({result['scope']})",
+        scope=str(result.get("scope") or ""),
     )
     return _ok(**result)
 
@@ -1375,7 +1409,8 @@ def api_skill_permission(
         ) from exc
 
     _log_config_change(
-        project_row, f"Skill {skill_id} {result.get('summary')} ({scope})"
+        project_row, f"Skill {skill_id} {result.get('summary')} ({scope})",
+        scope=str(result.get("scope") or scope),
     )
     return _ok(**result)
 
@@ -1398,7 +1433,10 @@ def api_archive_skill(skill_id: str, project: str = "") -> dict[str, Any]:
             status_code=exc.status,
             detail={"reason": exc.detail, "message": str(exc)},
         ) from exc
-    _log_config_change(project_row, f"Skill {skill_id} archived to {result['path']}")
+    _log_config_change(
+        project_row, f"Skill {skill_id} archived to {result['path']}",
+        scope=str(result.get("scope") or ""),
+    )
     return _ok(**result)
 
 
@@ -1416,7 +1454,10 @@ def api_restore_skill(skill_id: str, project: str = "") -> dict[str, Any]:
             status_code=exc.status,
             detail={"reason": exc.detail, "message": str(exc)},
         ) from exc
-    _log_config_change(project_row, f"Skill {skill_id} restored to {result['path']}")
+    _log_config_change(
+        project_row, f"Skill {skill_id} restored to {result['path']}",
+        scope=str(result.get("scope") or ""),
+    )
     return _ok(**result)
 
 
@@ -1430,15 +1471,11 @@ def api_list_tools(project: str = "") -> dict[str, Any]:
     """
     from . import skills
 
-    path = None
-    if project:
-        p = registry.get_project(project)
-        if p:
-            path = p["path"]
+    path, scope_warnings = _inventory_project(project)
     documents = skills.read_config_documents(path)
     tools_list = skills.discover_tools(path, documents=documents)
     return _ok(tools=tools_list, count=len(tools_list),
-               warnings=skills.config_warnings(path, documents=documents))
+               warnings=scope_warnings + skills.config_warnings(path, documents=documents))
 
 
 @app.post("/api/tools/{action}/permission")
@@ -1489,6 +1526,7 @@ def api_tool_permission(
     _log_config_change(
         project_row,
         f"Tool action {action} {result.get('summary')} ({scope})",
+        scope=str(result.get("scope") or scope),
     )
     return _ok(**result)
 

@@ -51,14 +51,18 @@ class PermissionWriteError(RuntimeError):
 def target_document(project_path: str | Path | None, scope: str) -> tuple[Path, bool]:
     """``(path, will_create)`` for the document a rule at *scope* belongs in.
 
-    A project keeps its rule in the highest-precedence config it already has, so
-    nothing below it can override the decision. With no config at all,
-    ``.opencode/opencode.json`` is created: it is the file OpenCode resolves last
-    among project sources, and it leaves a hand-written ``opencode.json`` alone.
+    A project keeps its rule in the highest-precedence config **inside its own
+    tree**: a config in an ancestor is shared by every project under it, and a
+    rule written there would deny or allow for all of them while the page says
+    "this project". With no config at all, ``.opencode/opencode.json`` is created:
+    it is the file OpenCode resolves last among project sources (so it still wins
+    over an ancestor's rule), and it leaves a hand-written ``opencode.json`` alone.
     """
     if scope == "global":
         return opencode_config.config_file(), False
-    documents = skills.project_config_documents(project_path)
+    if not project_path:
+        raise PermissionWriteError("a project scope needs a project")
+    documents = skills.own_project_config_documents(project_path)
     if documents:
         return documents[-1], False
     return skills.project_config_path(Path(project_path)), True
@@ -77,11 +81,18 @@ def _rules_for(rules: Iterable[Any], action: str) -> list[tuple[str, str]]:
     return out
 
 
-def _is_deny_for(rule: Any, action: str, resource: str) -> bool:
+def _is_own_deny_for(rule: Any, action: str, resource: str) -> bool:
+    """A deny rule that names **exactly** this resource, not a broader pattern.
+
+    Deleting a wildcard (``*``) or prefix (``audit-*``) rule to unblock one id
+    would unblock every other id it covers, so only an exact rule is ever removed.
+    A broader one is left in place and an ``allow`` for this id is appended after
+    it -- a later rule wins, and the other ids keep the decision it was written for.
+    """
     return (
         isinstance(rule, dict)
         and rule.get("action") == action
-        and _matches_id(str(rule.get("resource") or ""), resource)
+        and str(rule.get("resource") or "") == resource
         and str(rule.get("effect") or "").lower() == "deny"
     )
 
@@ -125,6 +136,25 @@ def _scope_effect(
     return effect
 
 
+def _broader_deny_kept(rules: Iterable[Any], action: str, resource: str) -> bool:
+    """Whether a deny rule in this document still covers *resource* by pattern.
+
+    Used only for the summary: the caller has already decided to keep it, and the
+    page should say that the broader decision is still in force for other ids.
+    """
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("action") != action:
+            continue
+        pattern = str(rule.get("resource") or "")
+        if pattern == resource:
+            continue
+        if str(rule.get("effect") or "").lower() != "deny":
+            continue
+        if _matches_id(pattern, resource):
+            return True
+    return False
+
+
 def _plan(
     rules: list[Any],
     before: list[tuple[str, str, Path]],
@@ -142,16 +172,15 @@ def _plan(
             {"action": action, "resource": resource, "effect": "deny"}
         ], "blocked"
 
-    without_deny = [rule for rule in rules if not _is_deny_for(rule, action, resource)]
+    without_deny = [rule for rule in rules if not _is_own_deny_for(rule, action, resource)]
     removed = len(rules) - len(without_deny)
     after = _resolved(before, resource, exclude=target, extra=_rules_for(without_deny, action))
     if after != "deny":
         return (without_deny, "removed the block") if removed else (None, "not blocked")
 
-    if any(effect_name == "allow"
-           for _r, effect_name in _rules_for(without_deny, action) if _matches_id(_r, resource)):
-        return (without_deny, "removed the block") if removed else (None, "already allowed here")
-
+    # Something still denies this id: a broader rule in this document, or a rule
+    # in another one. Append an allow for this id (a later rule wins) and leave the
+    # broader decision intact for the ids it was actually written for.
     allowed = without_deny + [
         {"action": action, "resource": resource, "effect": "allow"}
     ]
@@ -162,7 +191,9 @@ def _plan(
             status=409,
             detail="still-blocked",
         )
-    return allowed, "allowed here"
+    summary = "allowed here" if not _broader_deny_kept(rules, action, resource) \
+        else "allowed here, the broader rule is untouched"
+    return allowed, summary
 
 
 def write_permission(
@@ -251,9 +282,12 @@ def write_permission(
                 data.setdefault("$schema", "https://opencode.ai/config.json")
             opencode_config.save_config(data, target, backup=False)
             result["created"] = creating
-            if reload:
-                result["reloaded"] = bool(opencode_config.reload_opencode().get("ok"))
-        result["scopes"] = skills.permission_scopes(
-            project_path, target_resource, action=action
-        )
-        return result
+
+    # Outside the lock: the fresh per-scope state is a read, and asking OpenCode
+    # to reload is a subprocess that must not hold every other toggle behind it.
+    result["scopes"] = skills.permission_scopes(
+        project_path, target_resource, action=action
+    )
+    if planned is not None and reload:
+        result["reloaded"] = bool(opencode_config.reload_opencode().get("ok"))
+    return result

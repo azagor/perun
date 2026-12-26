@@ -925,8 +925,15 @@ Measured discovery of the skills and tools an agent actually receives.
 * `BUILTIN_TOOLS` - the documented built-in tool names (`shell`, `patch`, and
   the rest). The retired `bash`/`lsp`/`apply_patch` names were dropped on
   purpose: listing them put tools in the dashboard that no agent is offered.
-* `PERUN_MCP_TOOLS` and `perun_mcp_configured()` - Perun's search tools appear
-  only when a `perun` MCP server is declared in a config we can read.
+  There is no `opencode debug tools` to measure this against (0.22.x exposes only
+  `debug agents|config|paths|…`), so it is a hand-checked snapshot; the image tool
+  appears under both spellings for that reason.
+* `perun_mcp_tools()` and `perun_mcp_configured()` - Perun's own MCP tools are
+  **read from the server module** (`config.MCP_SERVER`, ast-parsed and cached by
+  mtime) rather than listed here, and they appear only when a `perun` MCP server is
+  declared in a config we can read. A five-entry snapshot used to hide thirty of
+  the thirty-seven tools a session actually has; `PERUN_MCP_TOOLS` survives only as
+  the fallback for an unreadable module.
 * `_scan_root()` and `_read_skill()` - one source root per documented layout:
   flat `*.md` at the root, a manifest inside a directory nested up to six
   levels, and no descent into a directory that already holds one.
@@ -946,7 +953,13 @@ Measured discovery of the skills and tools an agent actually receives.
   `advertised` - the single flag that answers "is the model told this exists?",
   after the autoinvoke frontmatter and the skill permission rules are applied.
   `opencode/autoinvoke` wins over `disable-model-invocation` when both are set,
-  which is the documented precedence (`_autoinvoke()`).
+  which is the documented precedence (`_autoinvoke()`). Each row also carries
+  `archivable` plus `archive_note` (`_archivable()`): archive moves a unit out of
+  a directory Perun scans, so a bundled skill, a symlink, a config-declared shared
+  directory and a grouped skill below its root each say why the page must not offer
+  the button. `path_is_global_source()` answers "is this machine-wide" by the
+  source (the global config tree, the global skills dir, `~/.claude`, `~/.agents`),
+  never by "under the home directory" -- the common case is a project inside home.
 * `_permission_rules()` and `_permission_effect()` - `skill` permission rules in
   config order, last match wins, matched with `fnmatch` against the id. Each rule
   keeps the document it came from, so `_permission_scopes()` reports the deciding
@@ -961,7 +974,9 @@ Measured discovery of the skills and tools an agent actually receives.
   contribute, each read exactly once as `(path, parsed, status)`, and the ones
   that could not be read or parsed named on the page instead of silently
   shrinking the inventory they would have contributed (`_parse_config()` /
-  `_read_config()` keep the status). The list and its warnings share that one
+  `_read_config()` keep the status). `_parse_config()` delegates to
+  `opencode_config.parse_text()`, so the inventory and the writer never disagree
+  about a JSONC file. The list and its warnings share that one
   read, so `/api/skills` parses each file once instead of three times.
   Documents are ordered as OpenCode resolves them, which is **measured, not
   documented**: the global file, then a pass over every ancestor's direct
@@ -986,22 +1001,28 @@ Measured discovery of the skills and tools an agent actually receives.
 The write side of a skill permission. Blocking a skill is a `skill` deny rule,
 and the document that holds it decides the scope.
 * `target_document()` - a global write goes to `opencode_config.config_file()`,
-  which honours `OPENCODE_CONFIG`; a project write goes into the
-  highest-precedence config the project already has, or creates
-  `.opencode/opencode.json` with a `$schema`, because that file is resolved last
-  among project sources and leaves a hand-written `opencode.json` alone.
+  which honours `OPENCODE_CONFIG`; a project write goes into the highest-precedence
+  config **inside the project's own tree** (`own_project_config_documents()`), or
+  creates `.opencode/opencode.json` with a `$schema`. An ancestor's config is
+  project-scope by precedence but shared by every project under it, so a rule
+  written there would apply to all of them while the page says "this project".
 * `write_permission()` - idempotent add or remove; touches only the `permissions`
   array and copies every unrelated entry through; returns the fresh per-scope
   state. A backup goes to `PERUN_HOME/backups`, never beside a config that may be
   a tracked repository file, and a JSONC file with comments is refused unless
   `force` is set because the rewrite is plain JSON. One process-wide lock
-  serialises the read-modify-write.
+  serialises the read-modify-write; the per-scope re-read and the `opencode reload`
+  subprocess happen **outside** it, so one slow reload cannot queue every toggle.
 * `_plan()` / `_resolved()` - the decision. A block is a no-op when that scope
-  already denies. An unblock removes this scope's deny rule and, when a block
-  survives, writes an `allow` into the highest document of the scope, which is
-  how a project overrides a global block. Unblocking globally while a project
-  still denies is **refused**: a project rule is applied last, so the write would
-  change nothing and the page must not report a fix that did not happen.
+  already denies. An unblock removes only a deny rule that names **exactly** this
+  resource (`_is_own_deny_for()`): deleting a `*` or prefix rule would unblock
+  every id it covers, so a broader rule is left in place and an `allow` for this id
+  is appended after it (a later rule wins), reported as "the broader rule is
+  untouched". When a block survives in another document, the allow goes into the
+  highest document of the scope, which is how a project overrides a global block.
+  Unblocking globally while a project still denies is **refused**: a project rule
+  is applied last, so the write would change nothing and the page must not report a
+  fix that did not happen.
 * `git.is_ignored(target)` is checked before the write: a document git ignores
   makes the rule local-only, so the result carries `ignored` and a `warning` and
   the page says it. A tracked file is not ignored (a rule does not apply to it),
@@ -1041,9 +1062,13 @@ skill leaves every path OpenCode scans and stays on disk.
 * The origin is recorded in `ARCHIVE_INDEX` inside the archive root, written
   after the move and undone when it cannot be written, so a crash cannot leave a
   skill nobody can find.
-* `restore()` - reads that record and refuses rather than guesses: no record, a
-  live skill with the same id, an occupied origin, or an origin that is no longer
-  a scanned directory each stop it with a named reason.
+* `restore()` - reads that record and refuses rather than guesses: no record, the
+  same id archived in two places (`ambiguous`, with both paths named), a live skill
+  with the same id, an occupied origin, or an origin that is no longer a scanned
+  directory each stop it with a named reason.
+* Both return the `scope` they changed (`global` / `project`), so the activity feed
+  can file a machine-wide change on the machine-wide feed even when it was clicked
+  from a project page.
 * `skills.archived_skills()` is the reader restore needs, because
   `discover_skills()` hides an archived skill that a live one shadows.
 
@@ -1053,6 +1078,9 @@ Safe read/write helpers for the user-level OpenCode config (``opencode.json[c]``
 * ``load_config()`` returns ``(data, path, had_comments)`` so callers can warn when
   comments/trailing commas will be lost on rewrite.
 * ``save_config()`` parses JSON/JSONC and backs up before atomic writes.
+* ``parse_text()`` — the one JSONC parser in the package: the inventory and the
+  writer both use it, so a commented document is either valid for both or for
+  neither.
 * ``providers_section()`` / ``set_providers_section()`` handle both legacy ``provider`` and V2 ``providers`` keys.
 * ``configured_providers()``, ``configure_provider()``, ``remove_provider()`` edit provider entries without touching unrelated config keys.
 * ``reload_opencode()`` asks the OpenCode service to reload its config after a change.
@@ -1898,7 +1926,7 @@ FastAPI app + SSE + static dashboard.
   kept for loopback reveal, and loopback-only `POST /api/perunchat/ws-ticket`
   which proxies a 30 s single-use WebSocket ticket), providers (`/api/providers…` — read-only
   `opencode auth` status + logout), agents/skills/tools (`/api/agents?project=…`
-  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised`, plus `warnings` for a config that could not be parsed), `/api/skills/{id}` (one skill's body and a stable, sorted sample of at most ten
+  — project-scoped so project-local rosters appear; `?surface=` applies the picker policy (project rules by default, `control`/`perunchat`/`docs`/`all` opt in); `/api/skills` (every source, with `source`/`permission`/`advertised` and `archivable`/`archive_note`, plus `warnings` — for a config that could not be parsed, and for an unregistered `?project=`, which falls back to the global inventory and says so), `/api/skills/{id}` (one skill's body, front matter stripped by `_skill_body()` so a body starting with a rule survives and a CRLF manifest is handled, and a stable, sorted sample of at most ten
   neighbour files, readable only for a path discovery already returned; a flat
   skill gets none, and a partial sample says so), `POST /api/skills` (create a new
   skill: the manifest OpenCode reads, written under a new id directory in the
@@ -1907,7 +1935,9 @@ FastAPI app + SSE + static dashboard.
   the field that is wrong), `POST /api/skills/{id}/permission`
   (block or unblock in the global config or this project's, through
   `skill_permissions`), `POST /api/skills/{id}/archive|restore` (move a skill out
-  of every scanned path and back again, through `skill_archive`),
+  of every scanned path and back again, through `skill_archive`; the result names
+  the `scope` it changed and `_log_config_change()` files a global change on the
+  machine-wide feed even when the click came from a project page),
   `POST /api/tools/{action}/permission` (block or unblock a built-in tool by the
   permission action that gates it), `/api/tools`),
   the agent catalogue (`/api/agent-catalog/status|available|installed|preflight|team`
@@ -2281,8 +2311,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   before the display name, and `locationText()` explains a row with no file.
   `permissionScopes()` normalises the per-scope decision the service reports, so
   `availability()` can say **blocked globally** or **blocked here** and name the
-  config file, and `overrideBadge()` marks a skill blocked globally but allowed
-  by this project instead of leaving it looking normal. `permissionNotice()`
+  config file, and `overrideBadge()` / `toolOverrideBadge()` mark a skill or a tool
+  blocked globally but allowed by this project instead of leaving it looking
+  normal. `archiveAction()` follows the service's `archivable` flag (never "has a
+  path"), so a row that can only be refused shows no button, and its confirmation
+  says when the skill is machine-wide. `permissionNotice()`
   surfaces the local-only warning for a config git ignores (only when the write
   actually changed something). The create form's rules live here too:
   `skillIdProblem()` and `descriptionProblem()` are the same refusals the service

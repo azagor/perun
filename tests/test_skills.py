@@ -619,3 +619,134 @@ def test_mcp_and_plugin_tools_carry_no_switch(tmp_path, monkeypatch):
     assert rows["perun_grep"]["action"] == ""
     assert rows["perun_grep"]["note"]
     assert rows["custom"]["blockable"] is False
+
+def test_archivable_is_reported_with_the_reason_it_is_not(tmp_path, monkeypatch):
+    """The page offered Archive for rows the service can only refuse."""
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(tmp_path / "cfg" / "skills" / "plain")
+    _skill_md(tmp_path / "cfg" / "skills" / "group" / "nested")
+    shared = tmp_path / "shared"
+    _skill_md(shared / "team")
+    (tmp_path / "cfg" / "opencode.json").write_text(
+        json.dumps({"skills": [str(shared)]}), encoding="utf-8"
+    )
+
+    rows = {row["id"]: row for row in skills.discover_skills(None)}
+
+    assert rows["plain"]["archivable"] is True
+    assert rows["plain"]["archive_note"] == ""
+    assert rows["nested"]["archivable"] is False
+    assert "nested below its scanned root" in rows["nested"]["archive_note"]
+    assert rows["team"]["archivable"] is False
+    assert "shared" in rows["team"]["archive_note"]
+    assert rows["opencode"]["archivable"] is False
+    assert "no file on disk" in rows["opencode"]["archive_note"]
+
+
+def test_a_skill_directory_declared_globally_is_not_project_local(tmp_path, monkeypatch):
+    """A global config entry outside the project chain stays machine-wide, even
+    though a project asked for the list."""
+    import tempfile
+
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    project.mkdir()
+    shared = Path(tempfile.mkdtemp(prefix="perun-shared-"))
+    _skill_md(shared / "team")
+    (tmp_path / "cfg" / "opencode.json").write_text(
+        json.dumps({"skills": [str(shared)]}), encoding="utf-8"
+    )
+    own = project / "own-skills"
+    _skill_md(own / "mine")
+    (project / "opencode.json").write_text(
+        json.dumps({"skills": [str(own)]}), encoding="utf-8"
+    )
+
+    try:
+        rows = {row["id"]: row for row in skills.discover_skills(project)}
+
+        assert rows["team"]["project_local"] is False
+        assert rows["mine"]["project_local"] is True
+    finally:
+        import shutil
+        shutil.rmtree(shared, ignore_errors=True)
+
+
+def test_perun_mcp_tools_are_read_from_the_server_module(tmp_path):
+    """The five-entry snapshot hid thirty tools a session actually has."""
+    module = tmp_path / "fake_mcp.py"
+    module.write_text(
+        "class MCP:\n"
+        "    def tool(self, fn=None, **kwargs):\n"
+        "        return fn if fn else (lambda f: f)\n"
+        "mcp = MCP()\n"
+        "\n"
+        "@mcp.tool\n"
+        "def perun_alpha() -> str:\n"
+        '    """Alpha tool.\n'
+        "\n"
+        '    Longer text that is not the advert.\n'
+        '    """\n'
+        "    return ''\n"
+        "\n"
+        "@mcp.tool(name='beta')\n"
+        "def perun_beta() -> str:\n"
+        "    return ''\n"
+        "\n"
+        "def helper() -> None:\n"
+        "    return None\n",
+        encoding="utf-8",
+    )
+
+    rows = skills.perun_mcp_tools(module)
+
+    assert [row["name"] for row in rows] == ["perun_alpha", "perun_beta"]
+    assert rows[0]["description"] == "Alpha tool."
+    assert rows[1]["description"] == ""
+
+
+def test_a_missing_mcp_server_falls_back_to_the_known_names(tmp_path):
+    rows = skills.perun_mcp_tools(tmp_path / "nope.py")
+    assert {row["name"] for row in rows} == {row["name"] for row in skills.PERUN_MCP_TOOLS}
+
+
+def test_the_real_mcp_server_contributes_more_than_the_old_snapshot():
+    if not Path(config.MCP_SERVER).is_file():
+        import pytest
+        pytest.skip("no MCP server in this checkout")
+    assert len(skills.perun_mcp_tools()) > len(skills.PERUN_MCP_TOOLS)
+
+
+def test_a_config_with_an_inline_comment_reads_like_the_writer_reads_it(tmp_path, monkeypatch):
+    """Two JSONC parsers disagreed: the inventory called the file invalid while
+    the writer could edit it, so the page showed no rules at all."""
+    _isolate(monkeypatch, tmp_path)
+    _skill_md(tmp_path / "cfg" / "skills" / "quiet")
+    (tmp_path / "cfg" / "opencode.json").write_text(
+        '{\n  // the operator denies it\n'
+        '  "permissions": [{"action": "skill", "resource": "quiet", "effect": "deny"}] // here\n'
+        "}\n",
+        encoding="utf-8",
+    )
+
+    rows = {row["id"]: row for row in skills.discover_skills(None)}
+
+    assert rows["quiet"]["permission"] == "deny"
+    assert skills.config_warnings(None) == []
+
+
+def test_tool_rows_explain_a_scope_override(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    _write = lambda p, d: (p.parent.mkdir(parents=True, exist_ok=True),
+                           p.write_text(json.dumps(d), encoding="utf-8"))
+    _write(tmp_path / "cfg" / "opencode.json",
+           {"permissions": [{"action": "shell", "resource": "*", "effect": "deny"}]})
+    _write(project / ".opencode" / "opencode.json",
+           {"permissions": [{"action": "shell", "resource": "*", "effect": "allow"}]})
+
+    rows = {row["name"]: row for row in skills.discover_tools(project)}
+
+    assert rows["shell"]["permission"] == "allow"
+    assert rows["shell"]["permission_scopes"]["global"]["effect"] == "deny"
+    assert rows["shell"]["permission_scopes"]["project"]["effect"] == "allow"

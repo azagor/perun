@@ -36,6 +36,7 @@ the model is told about it at all, so both are reported as ``advertised``.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import os
@@ -48,7 +49,7 @@ try:
 except Exception:  # pragma: no cover - PyYAML is a declared dependency
     yaml = None  # type: ignore
 
-from . import config
+from . import config, opencode_config
 
 
 # OpenCode skill IDs are path-derived. The documented portable pattern is
@@ -91,6 +92,11 @@ BUNDLED_SKILLS: tuple[dict[str, Any], ...] = (
 # purpose: the current OpenCode calls them ``patch`` and ``shell`` and no longer
 # documents an ``lsp`` tool, so listing the old names would put tools in the
 # dashboard that an agent is never offered.
+#
+# There is no ``opencode debug tools`` to measure this against (0.22.x has
+# ``debug agents|config|paths|...`` only), so it is a hand-checked snapshot: a
+# name a build does not offer yields a switch that does nothing, which is why the
+# image tool appears under both the name this build uses and the documented one.
 BUILTIN_TOOLS: list[dict[str, Any]] = [
     {"name": "read", "description": "Read a file or a non-recursive directory listing."},
     {"name": "write", "description": "Create or overwrite a text file."},
@@ -102,6 +108,7 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
     {"name": "webfetch", "description": "Fetch one HTTP(S) URL."},
     {"name": "websearch", "description": "Search the selected web search provider."},
     {"name": "generate_image", "description": "Generate or edit an image (experimental)."},
+    {"name": "experimental_image_generate", "description": "Generate or edit an image (experimental; current build name)."},
     {"name": "question", "description": "Ask the user a question."},
     {"name": "skill", "description": "Load an agent skill by id."},
     {"name": "subagent", "description": "Start a child session with a subagent."},
@@ -109,7 +116,11 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
     {"name": "browser", "description": "Control the browser attached by the desktop app."},
 ]
 
-# Perun's MCP server contributes these; they exist only when it is configured.
+# Perun's MCP server contributes whatever it actually registers, so the rows are
+# read from the server module instead of being listed here. This file used to
+# carry a five-entry snapshot of a thirty-seven-tool server: the Tools tab then
+# hid thirty tools a session really has, which is the same failure as a skill the
+# inventory cannot see.
 PERUN_MCP_TOOLS: list[dict[str, Any]] = [
     {"name": "perun_grep", "description": "Fast regex content search across a project."},
     {"name": "perun_ast_grep", "description": "Structural code search across a project."},
@@ -117,8 +128,56 @@ PERUN_MCP_TOOLS: list[dict[str, Any]] = [
     {"name": "perun_global_ast_grep", "description": "Structural search across all registered projects."},
     {"name": "perun_unified_search", "description": "Vector memory + grep + ast-grep in one search."},
 ]
+#: Used only when the server module cannot be parsed, so the page degrades to the
+#: list it always had rather than to an empty one.
+_PERUN_MCP_FALLBACK = PERUN_MCP_TOOLS
+_MCP_TOOLS_CACHE: dict[str, Any] = {"key": None, "rows": []}
+
+
+def _decorator_registers_tool(node: ast.AST) -> bool:
+    target = node.func if isinstance(node, ast.Call) else node
+    name = target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")
+    return name == "tool"
+
+
+def perun_mcp_tools(server_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """``(name, description)`` for every tool Perun's MCP server registers.
+
+    Parsed with ``ast`` -- never imported, never executed -- and cached by
+    ``(path, mtime)`` so a dashboard request does not re-parse an 80 KB module.
+    A decorator counts when its trailing name is ``tool``, which is how both
+    ``@mcp.tool`` and ``@mcp.tool(...)`` register one.
+    """
+    path = Path(server_path) if server_path else Path(config.MCP_SERVER)
+    try:
+        stat = path.stat()
+    except OSError:
+        return [dict(row) for row in _PERUN_MCP_FALLBACK]
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _MCP_TOOLS_CACHE.get("key") == key:
+        return [dict(row) for row in _MCP_TOOLS_CACHE["rows"]]
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return [dict(row) for row in _PERUN_MCP_FALLBACK]
+    rows: list[dict[str, Any]] = []
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(_decorator_registers_tool(d) for d in node.decorator_list):
+            continue
+        doc = (ast.get_docstring(node) or "").strip().splitlines()
+        rows.append({"name": node.name, "description": doc[0].strip() if doc else ""})
+    if not rows:
+        return [dict(row) for row in _PERUN_MCP_FALLBACK]
+    _MCP_TOOLS_CACHE.update({"key": key, "rows": rows})
+    return [dict(row) for row in rows]
 
 _TOOL_SUFFIXES = (".ts", ".js", ".mjs")
+
+#: A custom tool file is scanned for export names, never executed. One cap for
+#: both the scan and the memory it costs.
+_TOOL_FILE_READ_LIMIT = 200_000
 
 
 # ----------------------------------------------------------------- reading ---
@@ -140,6 +199,32 @@ def _project_roots(project_path: str | Path | None) -> list[Path]:
     chain = [base, *base.parents]
     chain.reverse()
     return chain
+
+
+def path_is_global_source(path: str | Path) -> bool:
+    """Whether *path* lives in a machine-wide source.
+
+    The global skills directory, the global config tree it sits in, and the home
+    compatibility directories (``~/.claude``, ``~/.agents``) are machine-wide. A
+    project's own tree is not, **even when the project lives under the home
+    directory** -- which is the common case, and exactly why "is it under home"
+    cannot be the test: it would call every project skill global.
+    """
+    try:
+        target = Path(path).expanduser().resolve()
+    except OSError:
+        return False
+    home = _home()
+    roots = [config.GLOBAL_SKILLS_DIR, config.OPENCODE_CONFIG_DIR]
+    roots.extend(home.joinpath(*parts) for parts in COMPAT_DIRS)
+    for root in roots:
+        try:
+            resolved = Path(root).expanduser().resolve()
+        except OSError:
+            continue
+        if target == resolved or resolved in target.parents:
+            return True
+    return False
 
 
 def _env_config_path() -> Path | None:
@@ -199,20 +284,17 @@ def _config_documents(project_path: str | Path | None) -> list[Path]:
 
 
 def _parse_config(text: str) -> dict[str, Any] | None:
-    """Parse one config document, or ``None`` when even the lenient pass fails."""
+    """Parse one config document, or ``None`` when even the lenient pass fails.
+
+    Delegates to :func:`opencode_config.parse_text` on purpose: the writer already
+    parses a JSONC document there, and an inventory that called a commented file
+    invalid while the writer edited it would report a rule that is not the one on
+    disk.
+    """
     try:
-        data = json.loads(text)
+        return opencode_config.parse_text(text)
     except ValueError:
-        # Strip // and /* */ comments and trailing commas; good enough for a
-        # config we only read a couple of keys out of.
-        cleaned = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-        cleaned = re.sub(r"^\s*//.*$", "", cleaned, flags=re.M)
-        cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
-        try:
-            data = json.loads(cleaned)
-        except ValueError:
-            return None
-    return data if isinstance(data, dict) else {}
+        return None
 
 
 def _read_config(path: Path) -> tuple[dict[str, Any], str]:
@@ -540,6 +622,34 @@ def skill_unit(path: str | Path) -> Path:
     return manifest.parent if manifest.name == "SKILL.md" else manifest
 
 
+def _archivable(entry: dict[str, Any], scanned: set[Path]) -> tuple[bool, str]:
+    """``(can archive, why not)`` for one live row.
+
+    Archive moves a unit out of the directory Perun scans, so the row itself has
+    to say when that is impossible: a bundled skill has no file, a config-declared
+    directory may be shared by everyone, a symlink is the thing Perun refuses to
+    follow, and a grouped skill sits *below* its scanned root. The dashboard used
+    to offer the button for all four and then show a refusal, which reads as a bug
+    in the page rather than a limit of the operation.
+    """
+    if not entry.get("path"):
+        return False, "this skill has no file on disk, so there is nothing to move; block it instead"
+    unit = skill_unit(str(entry["path"]))
+    if unit.is_symlink():
+        return False, "this skill is a link; move the link yourself"
+    try:
+        parent = unit.parent.resolve()
+    except OSError:
+        return False, "the skill's directory cannot be resolved"
+    if parent in scanned:
+        return True, ""
+    if entry.get("source") == "config":
+        return False, ("a config document declares this directory, and it may be shared, "
+                       "so Perun will not move a file out of it; block it instead")
+    return False, ("this skill is nested below its scanned root, so Perun will not move it "
+                   "out; block it instead")
+
+
 def _archive_index(root: Path) -> dict[str, Any]:
     """``name -> {origin, id}`` for one archive root, or an empty mapping."""
     path = root / ARCHIVE_INDEX
@@ -570,6 +680,33 @@ def project_config_documents(project_path: str | Path | None) -> list[Path]:
         return []
     global_paths = _global_document_paths()
     return [p for p in _config_documents(project_path) if p.resolve() not in global_paths]
+
+
+def own_project_config_documents(project_path: str | Path | None) -> list[Path]:
+    """The project's config documents that live **inside the project itself**.
+
+    A config in an ancestor counts as a project document by precedence, but it is
+    shared by every project under it: a rule written there applies to all of them
+    while the page that wrote it says "this project". Only the project's own tree
+    can hold a per-project rule without that blast radius, and a created
+    ``.opencode/opencode.json`` still outranks an ancestor's rule because it is the
+    last project source OpenCode resolves.
+    """
+    if not project_path:
+        return []
+    try:
+        base = Path(project_path).expanduser().resolve()
+    except OSError:
+        return []
+    out: list[Path] = []
+    for path in project_config_documents(project_path):
+        try:
+            parent = path.parent.resolve()
+        except OSError:
+            continue
+        if parent == base or base in parent.parents:
+            out.append(path)
+    return out
 
 
 def project_config_path(project_path: str | Path) -> Path:
@@ -607,11 +744,12 @@ def _archived_entries(project_path: str | Path | None = None) -> list[dict[str, 
     a restore possible after a restart.
     """
     out: list[dict[str, Any]] = []
-    project_roots = [p.resolve() for p in _project_roots(project_path)]
     for root in archive_roots(project_path):
         index = _archive_index(root)
-        resolved = root.resolve()
-        project_local = any(item == resolved or item in resolved.parents for item in project_roots)
+        # The archive sits beside its source, so its location is the scope: beside
+        # the global skills it is machine-wide, beside a project's it is that
+        # project's -- including when the project itself lives under the home dir.
+        project_local = not path_is_global_source(root)
         for entry in _scan_root(root, source="archived", project_local=project_local):
             meta = index.get(skill_unit(Path(entry["path"])).name) or {}
             entry.update({
@@ -666,33 +804,47 @@ def discover_skills(
     documents = (
         read_config_documents(project_path) if documents is None else documents
     )
+    global_paths = _global_document_paths()
     catalogs: list[str] = []
-    for _doc, data, _status in documents:
+    for doc, data, _status in documents:
+        # The scope belongs to the document that declared the directory, not to the
+        # directory's location: a global `skills` entry is machine-wide even when it
+        # points inside the project's own tree.
+        from_global_doc = doc.resolve() in global_paths
         for value in data.get("skills") or []:
             root, kind = _resolve_skill_source(str(value), project_path)
             if kind == "catalog":
                 catalogs.append(str(value))
             elif root is not None:
-                _add(_scan_root(root, source="config", project_local=bool(project_path)))
+                _add(_scan_root(root, source="config", project_local=not from_global_doc))
 
     rules = _permission_rules(documents)
-    global_paths = _global_document_paths()
+    scanned = {p.resolve() for p in source_roots(project_path)}
     live = []
     for entry in found.values():
         effect = _permission_effect(rules, entry["id"])
         advertised = bool(entry["description"]) and entry["autoinvoke"] and effect != "deny"
+        archivable, archive_note = _archivable(entry, scanned)
         live.append({
             **entry,
             "permission": effect,
             "permission_scopes": _permission_scopes(rules, entry["id"], global_paths),
             "advertised": advertised,
+            "archivable": archivable,
+            "archive_note": archive_note,
         })
 
     # Archived skills are listed after the live ones and are never advertised;
     # a live skill with the same id wins, because that is what OpenCode loads.
     archived = [a for a in _archived_entries(project_path) if a["id"] not in found]
     for entry in archived:
-        entry.update({"permission": "", "advertised": False, "permission_scopes": _empty_scopes()})
+        entry.update({
+            "permission": "",
+            "advertised": False,
+            "permission_scopes": _empty_scopes(),
+            "archivable": False,
+            "archive_note": "",
+        })
 
     rows = sorted(live, key=lambda e: (e["id"], e["source"])) + sorted(archived, key=lambda e: e["id"])
     if catalogs:
@@ -767,6 +919,7 @@ TOOL_ACTIONS: dict[str, str] = {
     "webfetch": "webfetch",
     "websearch": "websearch",
     "generate_image": "generate_image",
+    "experimental_image_generate": "generate_image",
     "question": "question",
     "subagent": "subagent",
     "execute": "execute",
@@ -800,6 +953,17 @@ def discover_tools(
 
     docs = read_config_documents(project_path) if documents is None else documents
     effects = _action_effects(docs)
+    all_rules = _all_permission_rules(docs)
+    global_paths = _global_document_paths()
+    scope_cache: dict[str, dict[str, dict[str, str]]] = {}
+
+    def _scopes_for(action: str) -> dict[str, dict[str, str]]:
+        """The deciding rule in each scope for one action (a blanket rule is ``*``)."""
+        if action not in scope_cache:
+            scope_cache[action] = _permission_scopes(
+                [(r, e, d) for a, r, e, d in all_rules if a == action], "*", global_paths
+            )
+        return scope_cache[action]
 
     def _entry(tool: dict[str, Any], source: str, builtin: bool, project_local: bool) -> dict[str, Any]:
         action = TOOL_ACTIONS.get(tool["name"], "") if builtin else ""
@@ -814,7 +978,7 @@ def discover_tools(
             return {
                 **tool, "source": source, "builtin": builtin, "project_local": project_local,
                 "action": "", "blockable": False, "permission": "", "note": why,
-                "shared_with": [],
+                "shared_with": [], "permission_scopes": _empty_scopes(),
             }
         shared = [name for name, act in TOOL_ACTIONS.items()
                   if act == action and name != tool["name"]]
@@ -822,6 +986,7 @@ def discover_tools(
             **tool, "source": source, "builtin": True, "project_local": project_local,
             "action": action, "blockable": True,
             "permission": effects.get(action, ""), "note": "", "shared_with": shared,
+            "permission_scopes": _scopes_for(action),
         }
 
     for t in BUILTIN_TOOLS:
@@ -831,7 +996,7 @@ def discover_tools(
         out.append(_entry(t, "builtin", True, False))
 
     if perun_mcp_configured(project_path, documents=docs):
-        for t in PERUN_MCP_TOOLS:
+        for t in perun_mcp_tools():
             if t["name"] in seen:
                 continue
             seen.add(t["name"])
@@ -846,7 +1011,10 @@ def discover_tools(
             base = _tool_name_from_path(path)
             names: list[str] = []
             try:
-                text = path.read_text(encoding="utf-8", errors="replace")
+                # A tool file is scanned for exports, not loaded: a cap keeps one
+                # runaway bundle from being read whole on every dashboard request.
+                with path.open("r", encoding="utf-8", errors="replace") as handle:
+                    text = handle.read(_TOOL_FILE_READ_LIMIT)
                 extra = _export_names(text)
                 # Detect a default export so the file itself becomes a tool.
                 has_default = "default" in extra or base in extra

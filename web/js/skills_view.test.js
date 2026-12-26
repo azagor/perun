@@ -252,3 +252,47 @@ test('a created skill in a git-ignored folder says so, once', () => {
     assert.equal(view.createNotice({ created: true, warning: '' }), '');
     assert.equal(view.createNotice(null), '');
 });
+
+test('archive is not offered when the service says the skill cannot be moved', () => {
+    /* A bundled skill, a config-declared shared directory, a link and a grouped
+       skill all used to show a button that could only return a refusal. */
+    assert.equal(view.archiveAction({ id: 'opencode', source: 'bundled', path: '' }), null);
+    assert.equal(view.archiveAction({
+        id: 'team', source: 'config', path: '/x/team/SKILL.md', archivable: false,
+        archive_note: 'a config document declares this directory, and it may be shared',
+    }), null);
+    const movable = {
+        id: 'mine', source: 'project', project_local: true, archivable: true,
+        path: '/p/.opencode/skills/mine/SKILL.md',
+    };
+    assert.equal(view.archiveAction(movable).label, 'Archive');
+    /* A row from an older service carries no flag: fall back to "has a path". */
+    assert.equal(view.archiveAction({ id: 'old', path: '/x/SKILL.md' }).label, 'Archive');
+    assert.equal(view.archiveAction({ id: 'old', path: '' }), null);
+});
+
+test('an archive confirmation says when the skill leaves every project', () => {
+    const global = {
+        id: 'noisy', source: 'global', project_local: false, archivable: true,
+        path: '/g/skills/noisy/SKILL.md',
+    };
+    assert.match(view.archiveAction(global).confirmText, /machine-wide/);
+    const local = {
+        id: 'noisy', source: 'project', project_local: true, archivable: true,
+        path: '/p/.opencode/skills/noisy/SKILL.md',
+    };
+    assert.doesNotMatch(view.archiveAction(local).confirmText, /machine-wide/);
+});
+
+test('a tool blocked globally and allowed here is labelled as an override', () => {
+    const tool = {
+        name: 'shell', action: 'shell', blockable: true, permission: 'allow',
+        permission_scopes: {
+            global: { effect: 'deny', file: '/g/opencode.json' },
+            project: { effect: 'allow', file: '/p/.opencode/opencode.json' },
+        },
+    };
+    assert.equal(view.toolOverrideBadge(tool).label, 'override');
+    assert.equal(view.toolOverrideBadge({ ...tool, permission: 'deny' }), null);
+    assert.equal(view.toolOverrideBadge({ name: 'shell', action: 'shell' }), null);
+});

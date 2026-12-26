@@ -4,7 +4,75 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **Unblocking one skill no longer unblocks every other one.** A deny rule is
+  matched against the id as a pattern, so a `*` (or `audit-*`) rule was treated as
+  "this skill's rule" and **deleted whole** to allow one id - which allowed every
+  id the rule covered, with no record of what had been decided for them. Only a
+  rule that names the id exactly is removed now; a broader one stays, an `allow`
+  for this id is appended after it (a later rule wins), and the toast says "the
+  broader rule is untouched" instead of a summary the page was not reading.
+* **A project rule no longer lands in a config shared by other projects.** Blocking
+  "here" wrote into the highest-precedence config the project *resolved*, which can
+  be an ancestor's `opencode.json` - a file every project under that directory
+  inherits. The rule now goes into the project's own tree, creating
+  `.opencode/opencode.json` when there is none, which still outranks an ancestor's
+  rule because it is the last project source OpenCode resolves.
+* **A global change is recorded on the machine-wide feed, whatever page it was
+  clicked from.** The feed keyed off the *selected project*, so creating a global
+  skill (the form offers it), or archiving a global skill from a project's view,
+  filed a machine-wide change under that project - the exact case the last release
+  claimed to have fixed. Archive and restore now report the scope they changed and
+  every skill/tool write logs by that scope; the archive confirmation also says
+  when the skill is machine-wide, because it leaves every project.
+* **The Archive button appears only when the move is possible.** Block, archive
+  and restore all assumed a moved file, and the page offered Archive for a bundled
+  skill, a symlink, a config-declared shared directory and a grouped skill below
+  its scanned root - four cases the service can only refuse. Discovery now reports
+  `archivable` with the reason (`archive_note`), and the page offers the button
+  only when it will work. A "New skill" is unaffected: it writes where OpenCode
+  scans, so it is always archivable.
+* **The Tools tab lists the tools a session actually has.** Perun's own MCP tools
+  were a five-entry snapshot of a thirty-seven-tool server, so thirty tools a
+  project really gets were missing from the page. They are read from the server
+  module now (ast-parsed, cached by mtime, never imported), and the image tool
+  appears under the name the current build offers as well as the documented one,
+  because there is no `opencode debug tools` to verify the list against.
+* **The inventory and the writer read a commented config the same way.** The
+  inventory used a regex that could not drop an inline `//` note, so a JSONC file
+  the writer could edit was reported as unparseable and its rules were invisible -
+  the page showed every skill as available while the config denied some. Both use
+  `opencode_config.parse_text()` now.
+* **A restore with the same id archived in two places is refused, not guessed.**
+  A global and a project archive could both hold `noisy`; restore took whichever
+  the scan returned first and moved it to an origin from the other record. It now
+  names both archived paths and stops.
+* **An unregistered `?project=` says it is showing the global inventory.** A stale
+  link used to show machine-wide skills and tools under a project's name with no
+  indication; the list is unchanged, the warning is new.
+* **A skill body that starts with a rule survives the preview.** The front matter
+  was split on the first `\n---` and stripped with `lstrip("-")`, so a body opening
+  with a horizontal rule lost its dashes and a CRLF manifest kept its front matter.
+  The closing fence is matched as a line of its own now.
+* **The write reports what it did.** The toast used the intent, so a click that
+  changed nothing still said "blocked"; and `opencode reload` ran inside the write
+  lock, queueing every other toggle behind a subprocess that can take ten seconds.
+  It runs after the lock, and only when something changed. The per-scope state and
+  the toast now carry the service's own summary.
+
+### Changed
+
+* Tool rows carry `permission_scopes` and the page shows an **override** badge when
+  a project re-allows a tool the global config blocks - the explanation skills
+  already had.
+* A `skills` directory declared by a **global** config document is no longer
+  labelled `project_local` just because a project asked for the list, and an
+  archived skill's scope is decided by the archive's location rather than by "is it
+  under the home directory" - which called every project skill global when the
+  project lives under home, the common case.
+* A custom tool file is scanned with a 200 KB cap instead of being read whole on
+  every dashboard request.
 
 ## v0.22.9
 

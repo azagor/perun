@@ -77,11 +77,13 @@ def _live_row(project_path: str | Path | None, skill_id: str) -> dict[str, Any] 
     return None
 
 
+def _archived_rows(project_path: str | Path | None, skill_id: str) -> list[dict[str, Any]]:
+    return [row for row in skills.archived_skills(project_path) if row.get("id") == skill_id]
+
+
 def _archived_row(project_path: str | Path | None, skill_id: str) -> dict[str, Any] | None:
-    for row in skills.archived_skills(project_path):
-        if row.get("id") == skill_id:
-            return row
-    return None
+    rows = _archived_rows(project_path, skill_id)
+    return rows[0] if rows else None
 
 
 def archive(project_path: str | Path | None, skill_id: str) -> dict[str, Any]:
@@ -156,18 +158,30 @@ def archive(project_path: str | Path | None, skill_id: str) -> dict[str, Any]:
         "path": str(destination),
         "origin": str(unit),
         "archive_root": str(archive_root),
+        # The page has to be able to say that this changed the whole machine, not
+        # just the project it was clicked from.
+        "scope": "global" if skills.path_is_global_source(unit) else "project",
     }
 
 
 def restore(project_path: str | Path | None, skill_id: str) -> dict[str, Any]:
     """Put an archived skill back where it came from, refusing a collision."""
-    row = _archived_row(project_path, skill_id)
-    if row is None:
+    rows = _archived_rows(project_path, skill_id)
+    if not rows:
         raise ArchiveError(
             f"no archived skill with id {skill_id} in this scope",
             status=404,
             detail="unknown-skill",
         )
+    if len(rows) > 1:
+        where = ", ".join(sorted(str(r.get("path") or "") for r in rows))
+        raise ArchiveError(
+            f"{skill_id} is archived in more than one place ({where}); Perun will not "
+            "guess which one to restore. Move the right one back yourself.",
+            status=409,
+            detail="ambiguous",
+        )
+    row = rows[0]
     origin = str(row.get("origin") or "").strip()
     if not origin:
         raise ArchiveError(
@@ -213,4 +227,10 @@ def restore(project_path: str | Path | None, skill_id: str) -> dict[str, Any]:
         except OSError:  # pragma: no cover - the move already succeeded
             pass
 
-    return {"skill": skill_id, "archived": False, "path": str(target), "origin": origin}
+    return {
+        "skill": skill_id,
+        "archived": False,
+        "path": str(target),
+        "origin": origin,
+        "scope": "global" if skills.path_is_global_source(target) else "project",
+    }

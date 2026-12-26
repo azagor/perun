@@ -134,3 +134,39 @@ def test_restore_without_a_record_refuses_rather_than_guessing(tmp_path, monkeyp
 
     assert exc.value.detail == "origin-unknown"
     assert (cfg / "skills_archive" / "manual" / "SKILL.md").is_file()
+
+
+def test_archive_reports_the_scope_it_changed(tmp_path, monkeypatch):
+    """A project page can archive a machine-wide skill, and the feed needs to know."""
+    cfg = _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    project.mkdir()
+    _skill_md(project / ".opencode" / "skills" / "mine")
+
+    assert skill_archive.archive(project, "mine")["scope"] == "project"
+
+    _skill_md(cfg / "skills" / "noisy")
+    assert skill_archive.archive(project, "noisy")["scope"] == "global"
+
+
+def test_an_ambiguous_restore_is_refused(tmp_path, monkeypatch):
+    """The same id archived globally and in a project: do not guess which one."""
+    cfg = _isolate(monkeypatch, tmp_path)
+    project = tmp_path / "proj"
+    global_archive = cfg / "skills_archive" / "noisy"
+    project_archive = project / ".opencode" / "skills_archive" / "noisy"
+    _skill_md(global_archive)
+    _skill_md(project_archive)
+    (cfg / "skills_archive" / skills.ARCHIVE_INDEX).write_text(json.dumps(
+        {"noisy": {"id": "noisy", "origin": str(cfg / "skills" / "noisy")}}
+    ), encoding="utf-8")
+    (project / ".opencode" / "skills_archive" / skills.ARCHIVE_INDEX).write_text(json.dumps(
+        {"noisy": {"id": "noisy", "origin": str(project / ".opencode" / "skills" / "noisy")}}
+    ), encoding="utf-8")
+
+    with pytest.raises(skill_archive.ArchiveError) as exc:
+        skill_archive.restore(project, "noisy")
+
+    assert exc.value.detail == "ambiguous"
+    assert str(project_archive) in str(exc.value)
+    assert str(global_archive) in str(exc.value)

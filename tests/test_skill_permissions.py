@@ -291,3 +291,85 @@ def test_a_tracked_config_document_carries_no_warning(tmp_path, monkeypatch):
 
     assert result["ignored"] is False
     assert result["warning"] == ""
+
+def test_unblocking_leaves_a_wildcard_rule_and_allows_only_this_id(tmp_path, monkeypatch):
+    """Deleting a `*` deny to unblock one id unblocked every other id it covered."""
+    cfg = _isolate(monkeypatch, tmp_path)
+    _write(
+        cfg / "opencode.json",
+        {"permissions": [{"action": "skill", "resource": "*", "effect": "deny"}]},
+    )
+
+    result = skill_permissions.write_permission(
+        None, "noisy", effect="allow", scope="global", reload=False
+    )
+
+    rules = _rules(cfg / "opencode.json")
+    assert rules[0] == {"action": "skill", "resource": "*", "effect": "deny"}
+    assert rules[1] == {"action": "skill", "resource": "noisy", "effect": "allow"}
+    assert result["summary"] == "allowed here, the broader rule is untouched"
+    # The sibling the wildcard was written for keeps its decision.
+    assert skills.permission_scopes(None, "other")["global"]["effect"] == "deny"
+    assert skills.permission_scopes(None, "noisy")["global"]["effect"] == "allow"
+
+
+def test_unblocking_leaves_a_prefix_rule_alone(tmp_path, monkeypatch):
+    cfg = _isolate(monkeypatch, tmp_path)
+    _write(
+        cfg / "opencode.json",
+        {"permissions": [{"action": "skill", "resource": "audit-*", "effect": "deny"}]},
+    )
+
+    skill_permissions.write_permission(None, "audit-one", effect="allow", scope="global", reload=False)
+
+    assert _rules(cfg / "opencode.json")[0]["resource"] == "audit-*"
+    assert skills.permission_scopes(None, "audit-one")["global"]["effect"] == "allow"
+    assert skills.permission_scopes(None, "audit-two")["global"]["effect"] == "deny"
+
+
+def test_unblocking_twice_does_not_grow_the_array(tmp_path, monkeypatch):
+    """A broad rule keeps its allow, so a second click must not append another."""
+    cfg = _isolate(monkeypatch, tmp_path)
+    _write(
+        cfg / "opencode.json",
+        {"permissions": [{"action": "skill", "resource": "*", "effect": "deny"}]},
+    )
+
+    skill_permissions.write_permission(None, "noisy", effect="allow", scope="global", reload=False)
+    second = skill_permissions.write_permission(
+        None, "noisy", effect="allow", scope="global", reload=False
+    )
+
+    assert second["changed"] is False
+    assert len(_rules(cfg / "opencode.json")) == 2
+
+
+def test_a_project_rule_is_not_written_into_a_shared_ancestor_config(tmp_path, monkeypatch):
+    """An ancestor config is shared by every project under it, so it is not "here"."""
+    _isolate(monkeypatch, tmp_path)
+    _write(tmp_path / "opencode.json", {"permissions": []})
+    project = tmp_path / "proj"
+    project.mkdir()
+
+    result = skill_permissions.write_permission(
+        project, "noisy", effect="deny", scope="project", reload=False
+    )
+
+    assert result["path"] == str(project / ".opencode" / "opencode.json")
+    assert result["created"] is True
+    assert _read(tmp_path / "opencode.json")["permissions"] == []
+    assert _rules(project / ".opencode" / "opencode.json")[0]["effect"] == "deny"
+
+
+def test_a_no_op_write_does_not_ask_opencode_to_reload(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        skill_permissions.opencode_config, "reload_opencode",
+        lambda *a, **k: calls.append("reload") or {"ok": True},
+    )
+
+    skill_permissions.write_permission(None, "noisy", effect="deny", scope="global")
+    skill_permissions.write_permission(None, "noisy", effect="deny", scope="global")
+
+    assert calls == ["reload"]

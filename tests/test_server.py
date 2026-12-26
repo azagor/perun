@@ -3516,3 +3516,66 @@ def test_model_warnings_are_empty_without_a_model(client):
 
     assert server_module._model_warnings({"model": "", "agent_models": {}}) == []
     assert server_module._model_warnings(None) == []
+
+def test_a_global_skill_created_from_a_project_view_is_recorded_machine_wide(client, tmp_path, monkeypatch):
+    """The page said "global", so the feed must not file it under a project."""
+    from perun import registry, skill_create
+
+    project = registry.add_project("FeedCreate", str(tmp_path / "feedcreate"), kind="dir")
+    monkeypatch.setattr(
+        skill_create, "create",
+        lambda path, sid, desc, body="", scope="project": {
+            "id": sid, "path": "C:/global/skills/x/SKILL.md", "root": "C:/global/skills",
+            "scope": scope, "created": True, "advertised": True,
+            "ignored": False, "warning": "",
+        },
+    )
+
+    r = client.post(f"/api/skills?project={project['slug']}",
+                    json={"id": "x", "description": "d", "scope": "global"})
+
+    assert r.status_code == 200
+    rows = [row for row in registry.list_activity(limit=20)
+            if row["message"].startswith("Skill x created")]
+    assert rows and rows[0]["project_id"] == 0
+
+
+def test_a_global_skill_archived_from_a_project_view_is_recorded_machine_wide(client, tmp_path, monkeypatch):
+    from perun import registry, skill_archive
+
+    project = registry.add_project("FeedArchive", str(tmp_path / "feedarchive"), kind="dir")
+    monkeypatch.setattr(
+        skill_archive, "archive",
+        lambda path, sid: {"skill": sid, "archived": True, "path": "C:/global/skills_archive/x",
+                           "origin": "C:/global/skills/x", "scope": "global"},
+    )
+
+    r = client.post(f"/api/skills/x/archive?project={project['slug']}")
+
+    assert r.status_code == 200
+    rows = [row for row in registry.list_activity(limit=20)
+            if row["message"].startswith("Skill x archived")]
+    assert rows and rows[0]["project_id"] == 0
+
+
+def test_an_unknown_project_says_it_is_showing_the_global_inventory(client):
+    body = client.get("/api/tools?project=ghost").json()
+
+    assert any("ghost" in warning and "global inventory" in warning
+               for warning in body["warnings"])
+
+
+def test_a_skill_body_that_starts_with_a_rule_survives_the_front_matter_strip(client, tmp_path, monkeypatch):
+    """The old split ate leading dashes and never matched a CRLF manifest."""
+    from perun import skills
+
+    md = tmp_path / "edge" / "SKILL.md"
+    md.parent.mkdir(parents=True)
+    md.write_text("---\r\nname: edge\r\ndescription: d\r\n---\r\n--- keep this rule\r\n",
+                  encoding="utf-8", newline="")
+    monkeypatch.setattr(skills, "discover_skills",
+                        lambda project_path=None: [_fake_skill(id="edge", path=str(md))])
+
+    body = client.get("/api/skills/edge").json()["skill"]["body"]
+
+    assert body == "--- keep this rule\n"

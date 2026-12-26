@@ -1266,6 +1266,15 @@ function skillOverrideBadge(row) {
     return `<span class="badge ${esc(badge.cls)}" title="${esc(badge.title)}">${esc(badge.label)}</span>`;
 }
 
+/* The same explanation for a tool: blocked globally, allowed by this project. */
+function toolOverrideBadge(row) {
+    const badge = typeof SkillsView.toolOverrideBadge === 'function'
+        ? SkillsView.toolOverrideBadge(row)
+        : null;
+    if (!badge || !badge.label) return '';
+    return `<span class="badge ${esc(badge.cls)}" title="${esc(badge.title)}">${esc(badge.label)}</span>`;
+}
+
 function skillLocation(row) {
     return typeof SkillsView.locationText === 'function'
         ? SkillsView.locationText(row)
@@ -1576,6 +1585,25 @@ async function viewSkillsTools() {
         if (notice) toast(notice, 'err');
     }
 
+    /* What the write actually did, not what was clicked. "Already blocked" and
+       "the broader rule is untouched" are the answers a reader needs; toasting
+       the intent made a no-op look like a change. */
+    const PERMISSION_PHRASE = {
+        'blocked': 'blocked',
+        'already blocked': 'already blocked',
+        'removed the block': 'unblocked',
+        'not blocked': 'was not blocked',
+        'allowed here': 'allowed here',
+        'allowed here, the broader rule is untouched':
+            'allowed here — the broader rule is untouched',
+    };
+
+    function describePermission(result, effect) {
+        const summary = String((result && result.summary) || '').trim();
+        if (!summary) return effect === 'deny' ? 'blocked' : 'allowed';
+        return PERMISSION_PHRASE[summary] || summary;
+    }
+
     async function setSkillPermission(row, scopeSlug, spec) {
         if (!spec) return;
         const slugQuery = scopeSlug ? `?project=${encodeURIComponent(scopeSlug)}` : '';
@@ -1584,7 +1612,7 @@ async function viewSkillsTools() {
         const result = await sendPermission(url, body, spec.confirmText);
         if (!result) return;
         permissionToast(
-            result, `Skill ${row.id} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`);
+            result, `Skill ${row.id} ${describePermission(result, spec.effect)}`);
         await renderSkills(scopeSlug);
     }
 
@@ -1596,7 +1624,7 @@ async function viewSkillsTools() {
         const result = await sendPermission(url, body, spec.confirmText);
         if (!result) return;
         permissionToast(
-            result, `Tool ${row.name} ${spec.effect === 'deny' ? 'blocked' : 'allowed'}`);
+            result, `Tool ${row.name} ${describePermission(result, spec.effect)}`);
         await renderTools(scopeSlug);
     }
 
@@ -1770,6 +1798,7 @@ async function viewSkillsTools() {
                     `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
                        <b class="mono">${esc(row.name)}</b>${skillSourceBadge(row)}
                        ${state.label ? `<span class="badge ${esc(state.cls)}" title="${esc(state.title)}">${esc(state.label)}</span>` : ''}
+                       ${toolOverrideBadge(row)}
                      </span>
                      <span class="secondary skill-desc">${esc(row.description || '')}</span>
                      <span class="row" style="gap:6px;align-items:center">
