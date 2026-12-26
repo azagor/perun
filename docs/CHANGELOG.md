@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.22.10
+
+*Released 2026-12-26.*
+
 ### Fixed
 
 * **Unblocking one skill no longer unblocks every other one.** A deny rule is

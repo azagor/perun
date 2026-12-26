@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.22.9 (see §15). Create a skill from the dashboard, and a test suite that stays off your live PerunChat bridge
+**Latest release:** v0.22.10 (see §15). Skills and Tools audit fixes: unblocking one skill no longer unblocks every other, a project rule stays inside the project, config changes are filed by scope, the archive button follows what the service can move, and Perun's MCP tools are measured instead of snapshotted.
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3238,6 +3238,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-26 — v0.22.10: Skills and Tools audit fixes: unblocking one skill no longer unblocks every other, a project rule stays inside the project, config changes are filed by scope, the archive button follows what the service can move, and Perun's MCP tools are measured instead of snapshotted.
+
 ### 2026-12-25 — v0.22.9: Create a skill from the dashboard, and a test suite that stays off your live PerunChat bridge
 
 ### 2026-12-25 — v0.22.8: Skills inventory reads the project config OpenCode actually resolves
