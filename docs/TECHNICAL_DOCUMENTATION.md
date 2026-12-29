@@ -2965,8 +2965,10 @@ a few seconds and lists all 37 tools.
 
 * **Views:** Dashboard, Orchestrator chat (`#/orchestrator`), Projects (+ detail
   with tabs Overview/Console/Sessions/Memory/Activity/Git/Manifest/Instructions/
-  Config), Agent Console (live SSE), Memory Explorer, Activity (live
-  `/api/stream`), MCP Servers (`#/mcp`), **Providers**, Telegram, Settings.
+  Config), Agent Console (live SSE), Coroutines (`#/coroutines`), Memory Explorer,
+  Activity (live `/api/stream`), MCP Servers (`#/mcp`), Skills & Tools
+  (`#/skills`), Telegram, PerunChat (`#/perunchat`), Needs you (`#/attention`),
+  **Providers** (`#/providers`), Updates (`#/updates`), Settings.
 * **Orchestrator chat (`#/orchestrator`).** A client of the run stream, not a
   bubble: `web/js/orchestrator_chat.js` owns the thread model and renderer, and
   `viewOrchestrator` only mounts it. Four rules make it correct:

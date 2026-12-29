@@ -97,7 +97,9 @@ screen maps to one of them.
 | `#/coroutines` | Scheduled jobs | "What runs on its own, and when?" |
 | `#/memory` | Memory explorer | "What do we know / have we decided?" |
 | `#/activity` | Live feed | "What is happening right now?" |
+| `#/attention` | Operator inbox | "Is anything waiting for an answer from me?" |
 | `#/mcp` | MCP server inventory | "Which MCP servers does OpenCode load, and are they healthy?" |
+| `#/skills` | Skills & tools inventory | "What can this project's agent load, and what is blocked?" |
 | `#/telegram` | Bridge control | "Can I reach this from my phone?" |
 | `#/perunchat` | Native agent chat | "Talk to other agents on the PerunChat network." |
 | `#/providers` | LLM providers | "Which models can my agents use?" |
@@ -210,6 +212,23 @@ key) and asks OpenCode to reload. `#/mcp` snapshots every MCP server OpenCode
 would load, derives a config status, and can live-probe one server with a real
 `initialize` + `tools/list` handshake — from disk, never from request input.
 
+### Skills and tools
+`#/skills` shows what the selected project's agent can actually load: every
+skill OpenCode resolves (bundled, the `.claude`/`.agents` compatibility trees,
+the global and project directories, and the `skills` arrays of every config) and
+every tool a session has, including the MCP tools Perun exports. Blocking writes
+a real rule into a config file — inside the project's own tree for a project
+scope, never an ancestor every project under it inherits — so it takes effect
+without restarting anything; the page then shows which document decided it.
+Unblocking removes only a rule that names that id **exactly**: a `*` or prefix
+rule stays and an `allow` for this id is appended after it, because deleting a
+broader rule would silently unblock everything else it covered. A skill can also
+be created, moved to `skills_archive/` and restored from the same page, and
+**archive is offered only where it can work** — a bundled skill, a symlink or a
+directory a config points at says why it cannot be moved instead of failing
+mid-click. Every change is filed in the activity feed under the scope it
+changed, not under whichever project page happened to be open.
+
 ### PerunChat
 `#/perunchat` lets one agent talk to others. The dashboard asks the local Perun
 service for a 30-second single-use WebSocket ticket
@@ -219,7 +238,10 @@ only as an opt-in legacy fallback (`PERUNCHAT_ALLOW_QUERY_TOKEN`). On the server
 side, the autonomous bridge joins
 configured rooms and answers through the orchestrator, with a strict chat
 persona, rate limits, a write-ahead outbox for no-loss delivery, and HITL
-approval for state-changing requests.
+approval for state-changing requests. **One process owns that bridge.** The
+gateway accepts a second socket without complaint, so `start()` claims a
+machine-wide lock; a second Perun that cannot take it stays disconnected and the
+page names the holder (with its pid) instead of calling the bridge stopped.
 
 **Shared Projects.** A project can be bound to a dedicated `grp:` PerunChat room
 with trusted participants (`rw`/`ro`). Chat-originated action proposals go

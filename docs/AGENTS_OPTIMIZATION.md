@@ -8,7 +8,8 @@
 > only gained handbook entries (declared checks, operator-inbox tools). Phase 5
 > — the eval-set half of the parity harness — remains outstanding. The
 > `AGENTS.md` rules added since (browser tickets, self-service key rotation,
-> typed changesets and package approval) stay inline by design.
+> typed changesets and package approval, the PerunChat bridge singleton) stay
+> inline by design.
 > **Problem owner:** every Perun-managed project.
 > **Related:** [DESIGN.md](DESIGN.md) §2 (principles), [CODEMAP.md](CODEMAP.md),
 > [TECHNICAL_DOCUMENTATION.md](TECHNICAL_DOCUMENTATION.md) §3.

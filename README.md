@@ -432,6 +432,8 @@ perun/                     the Python package
   agent_catalog.py         custody for third-party agent rosters (pinned snapshot, hashes, ceiling)
   agent_assignments.py     where a roster agent is placed: global, per project, or unassigned
   skills.py                discover the OpenCode skills and tools available to a project
+  skill_permissions.py     read/write the skill and tool rules in an OpenCode config
+  skill_archive.py         move a skill directory to `skills_archive/` and restore it
   git.py                   one git repository (and remote) per project
   orchestrator.py          start/stream/cancel `opencode run`
   session_runner.py        durable, session-admitted runs (leases, reattach, exactly-once replies)
@@ -528,6 +530,14 @@ injects the participant roster and recent room history into the prompt so
 replies answer questions directly, retries empty replies, waits for slow runs,
 and stores every outbound frame in a durable write-ahead outbox that is flushed
 idempotently after reconnects.
+
+Only one Perun process may run that bridge. The gateway accepts a second socket
+without complaint, so two bridges as the same agent would both answer every
+message and race over one reply; `start()` therefore claims a machine-wide lock
+(namespaced by `PERUN_HOME`), and a second process stays disconnected instead of
+connecting anyway. The PerunChat page reports who owns the agent, including the
+holder's pid, so "another Perun process is answering" never looks like a
+fault.
 
 The protocol, SDK, and gateway live in the sibling `perun_chat` project at
 `https://github.com/azagor/perun_chat`.
