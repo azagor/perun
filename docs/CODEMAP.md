@@ -2554,6 +2554,15 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   are kept — `--prune` mirrors instead). `sync_script()` resolves it there and
   falls back to a workspace copy under `tools/`.
 * `tools/make_icon.py` — regenerates `web/assets/perun.ico` / `perun.png`.
+* `tools/cleanup_opencode_pytest_projects.py` — one-off repair for the project
+  list the test suite used to pollute. OpenCode records a project for every
+  directory it is started in, and Perun's own suite reached the real install
+  (`opencode models` runs with `cwd` set to the pytest project on every model
+  save; three `/api/runs/tui` tests created a real session), so the desktop app's
+  picker filled with `pytest-<n>` entries. Dry run by default; `--apply` refuses
+  while OpenCode runs, writes the rows it removes (project + the cascaded
+  `session_v2`/`project_directory`/…) to `PERUN_HOME/backups/` as JSON, deletes in
+  one transaction with `PRAGMA foreign_keys=ON`, and never VACUUMs.
 * `tools/normalize_line_endings.py` — rewrites tracked text files to LF (leaves
   `.cmd`/`.ps1`/`.bat`/`.iss` CRLF); run before tricky edits (see AGENTS.md).
 * `tools/check_line_endings.py` — reports line-ending violations without

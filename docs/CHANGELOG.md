@@ -39,7 +39,9 @@ All notable changes are recorded here. Single source of truth for release notes.
   request pending (`runs.app_open_at`) until a window acks it, which is what keeps
   a later poll from reopening a tab the operator closed. A surface that cannot work
   right now degrades to a terminal **with a reason** instead of a dead button:
-  `vscode` without a link, `app` without the installed executable.
+  `vscode` without a link, `app` without the installed executable. A run that could
+  not get its session is refused (`502`) rather than recorded as a success nothing
+  can ever open.
 * **Focus and Stop understand the app.** Focus on an app run raises the OpenCode
   window (attribution is the process name - Perun never spawned it, so there is no
   marker and no pid), Stop interrupts the session's turn and leaves the window
@@ -50,6 +52,16 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The test suite no longer registers its temp projects in OpenCode's own
+  store.** OpenCode records a project per directory it is started in, and Perun's
+  tests reached the real install twice: `opencode models` ran with `cwd` set to the
+  pytest project on every model save, and three `/api/runs/tui` tests created an
+  actual session. A full run therefore added ten `pytest-<n>` entries to the
+  desktop app's project picker - 707 of them across six weeks, which is most of
+  what that picker showed. Tests now stub the client for those three runs and shim
+  only the process call behind the model probe, so the probe's own logic stays
+  testable; `tools/cleanup_opencode_pytest_projects.py` removes the rows already
+  left behind.
 * **The plugin could not survive Perun being down at startup.** The reconcile timer
   lived inside `openStream()`, which returned early when Perun was not yet resolved:
   a machine that booted before Perun left the plugin with no loop at all, answering
