@@ -1984,6 +1984,8 @@ def api_add_project(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 @app.get("/api/projects/{slug}")
 def api_get_project(slug: str) -> dict[str, Any]:
+    from . import chat_surface as _chat_surface
+
     project = _project_or_404(slug)
     snap = registry.get_project_manifest(slug)
     project = dict(project)
@@ -1992,6 +1994,9 @@ def api_get_project(slug: str) -> dict[str, Any]:
     return {
         "ok": True,
         "project": project,
+        "chat": _chat_surface.resolve(
+            project, SETTINGS.default_chat_surface,
+            app_available=_chat_surface.available()),
         "sessions": registry.list_sessions(project["id"], limit=50),
         "runs": registry.list_runs(project["id"], limit=25),
         "activity": registry.list_activity(project["id"], limit=40),
@@ -3119,6 +3124,66 @@ def api_list_runs(project: str | None = None, limit: int = 50,
     ))
 
 
+_APP_SESSION_CACHE: dict[str, Any] = {"at": 0.0, "value": [], "reachable": True}
+#: ``/api/runs/active`` is polled every few seconds; asking the service twice per
+#: poll for a chat that changes state once a minute is waste, not freshness.
+_APP_SESSION_TTL = 3.0
+#: When the service cannot be reached, back off: discovery shells out to the CLI,
+#: and a dashboard poll must not spawn a process every few seconds.
+_APP_SESSION_DOWN_TTL = 60.0
+
+
+def _app_sessions() -> list[dict[str, Any]]:
+    """Chats the OpenCode service is running now, as project cards can use them.
+
+    A chat started *inside the desktop app* is not a Perun run, so the dashboard
+    would otherwise show the project idle while its agent works. Only sessions
+    the service reports as active are asked about, so an idle machine costs one
+    cheap call and nothing more.
+
+    ``PERUN_APP_PRESENCE=0`` turns the probe off, which is what the test suite
+    sets: no test may talk to whatever OpenCode service this machine happens to
+    be running.
+    """
+    if os.environ.get("PERUN_APP_PRESENCE", "").strip() == "0":
+        return []
+    now = time.time()
+    cached = _APP_SESSION_CACHE
+    ttl = _APP_SESSION_TTL if cached.get("reachable") else _APP_SESSION_DOWN_TTL
+    if now - float(cached.get("at") or 0.0) < ttl:
+        return list(cached.get("value") or [])
+    from . import opencode_api
+
+    out: list[dict[str, Any]] = []
+    reachable = False
+    try:
+        api = opencode_api.default_api()
+        active = api.active_sessions() or {}
+        reachable = True
+    except Exception:
+        active = {}
+    for session_id in list(active)[:8]:
+        try:
+            info = api.session(session_id, timeout=1.0) or {}
+        except Exception:
+            continue
+        directory = str((info.get("location") or {}).get("directory") or "").strip()
+        project = registry.get_project_by_path(directory) if directory else None
+        if not project:
+            continue
+        busy = int(((info.get("time") or {}).get("busy")) or 0)
+        out.append({
+            "slug": project.get("slug") or "",
+            "session_id": session_id,
+            "title": str(info.get("title") or "")[:120],
+            "since": busy,
+        })
+    cached["at"] = now
+    cached["value"] = out
+    cached["reachable"] = reachable
+    return list(out)
+
+
 @app.get("/api/runs/active")
 def api_active_runs() -> dict[str, Any]:
     """Every run that is queued or running, with its owning project.
@@ -3127,17 +3192,25 @@ def api_active_runs() -> dict[str, Any]:
     run to a project slug so the matching card can come alive. ``live`` lists the
     run ids with a child process in this server right now, and ``projects`` is the
     set of project slugs that are currently working (handy for the cards).
+    ``app_sessions`` adds chat the operator started inside the OpenCode app: not
+    runs, but work the cards must show.
     """
-    runs = registry.list_active_runs()
-    slugs = sorted({r["project_slug"] for r in runs if r.get("project_slug")})
-    # A standalone (TUI) run survives a restart, so it must not make the CLI
-    # refuse one: ``blocking`` is what the restart guard reads.
-    blocking = sum(1 for r in runs if not r.get("standalone"))
+    from . import chat_surface as _chat_surface
     from . import terminal_focus
 
+    runs = registry.list_active_runs()
+    app_sessions = _app_sessions()
+    slugs = sorted({r["project_slug"] for r in runs if r.get("project_slug")}
+                   | {s["slug"] for s in app_sessions if s.get("slug")})
+    # A standalone (TUI/app) run survives a restart, so it must not make the CLI
+    # refuse one: ``blocking`` is what the restart guard reads.
+    blocking = sum(1 for r in runs if not r.get("standalone"))
+
     return _ok(runs=runs, live=ORCH.active(), projects=slugs,
+               app_sessions=app_sessions,
                count=len(runs), blocking=blocking,
-               focus_supported=terminal_focus.supported())
+               focus_supported=terminal_focus.supported(),
+               app_available=_chat_surface.available())
 
 
 @app.post("/api/runs")
@@ -3170,6 +3243,40 @@ def api_get_run(run_uid: str) -> dict[str, Any]:
     return _ok(run=run, final=ORCH.is_final(run_uid))
 
 
+def _cancel_app_run(run_uid: str, run: dict[str, Any]) -> dict[str, Any]:
+    """Stop an app run: interrupt the turn, never touch the app.
+
+    The window belongs to the operator and may hold other sessions, so there is
+    no process of Perun's to kill. Interrupting is the only honest meaning of
+    Stop here, and the session itself stays in the app - reopening it is a
+    click, and closing the operator's window is not Perun's call.
+    """
+    from . import opencode_api
+
+    session_id = str(run.get("opencode_session_id") or "").strip()
+    interrupted = False
+    reason = ""
+    if session_id:
+        try:
+            api = opencode_api.default_api()
+            if api.session_active(session_id):
+                api.interrupt(session_id)
+                interrupted = True
+            else:
+                reason = "that session was not running"
+        except Exception as exc:  # pragma: no cover - service unavailable
+            reason = f"could not interrupt the session: {exc}"
+    else:
+        reason = "this run never got a session"
+    if run.get("status") in ("queued", "running"):
+        registry.update_run(run_uid, status="cancelled",
+                            ended_at=registry.now_iso())
+    if run.get("project_id"):
+        registry.log_activity(int(run["project_id"]), "run",
+                              f"Stopped app session ({run_uid})", {"session": session_id})
+    return _ok(cancelled=True, via="app", interrupted=interrupted, reason=reason)
+
+
 @app.post("/api/runs/{run_uid}/cancel")
 def api_cancel_run(run_uid: str) -> dict[str, Any]:
     # Headless orchestrator runs are cancelled through ORCH; TUI/terminal sessions
@@ -3177,6 +3284,9 @@ def api_cancel_run(run_uid: str) -> dict[str, Any]:
     # button always ends whatever is active.
     from . import process_tracker
 
+    run = registry.get_run(run_uid) or {}
+    if str(run.get("surface") or "tui") == "app":
+        return _cancel_app_run(run_uid, run)
     orch_cancelled = ORCH.cancel(run_uid)
     # A TUI hosted by the VS Code companion is closed through the extension; the
     # pid is also registered, so the external fallback still works if the
@@ -3202,18 +3312,25 @@ def api_cancel_run(run_uid: str) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_uid}/terminal/focus")
 def api_focus_run_terminal(run_uid: str) -> dict[str, Any]:
-    """Raise the terminal window that hosts this TUI run.
+    """Raise the window this run's chat lives in.
 
-    Non-destructive, but attribution-gated: the pid comes from the tracker's
-    marker-verified resolution (the same rule Stop uses), so a recycled pid can
-    never point the operator at an unrelated program. Expected failures
-    (headless run, closed terminal, unsupported platform) return
-    ``{"focused": False, "reason": ...}`` for the dashboard to toast.
+    For a TUI run the target is the terminal, attribution-gated exactly like
+    Stop: the pid comes from the tracker's marker-verified resolution, so a
+    recycled pid can never point the operator at an unrelated program. For an
+    app run it is the OpenCode window, which Perun never spawned - the process
+    name is the evidence, and raising the wrong app would be harmless.
+
+    Expected failures (headless run, closed terminal, app not running,
+    unsupported platform) return ``{"focused": False, "reason": ...}`` so the
+    dashboard can toast Perun's own words.
     """
     from . import terminal_focus
 
-    if not registry.get_run(run_uid):
+    run = registry.get_run(run_uid)
+    if not run:
         raise HTTPException(status_code=404, detail="no such run")
+    if str(run.get("surface") or "tui") == "app":
+        return _ok(**terminal_focus.focus_app_window(run))
     if vscode_bridge.BRIDGE.focus_terminal(run_uid):
         return _ok(focused=True, via="vscode")
     return _ok(**terminal_focus.focus_run_terminal(run_uid))
@@ -3310,6 +3427,41 @@ def api_vscode_unlink(slug: str) -> dict[str, Any]:
     registry.log_activity(project["id"], "vscode_unlinked",
                           "Unlinked from VS Code", {"removed_workspace": removed})
     return _ok(project=updated, removed_workspace=removed)
+
+
+@app.post("/api/projects/{slug}/chat-surface")
+def api_set_chat_surface(slug: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Choose which surface opens this project's chat.
+
+    ``""`` clears the override and inherits ``Settings.default_chat_surface``.
+    A surface that cannot work is refused here, with the remedy, instead of
+    being stored and then silently downgraded on every Run.
+    """
+    from . import chat_surface as _chat_surface
+
+    project = registry.get_project(slug)
+    if not project:
+        raise HTTPException(status_code=404, detail="no such project")
+    raw = str(payload.get("surface") or "").strip()
+    surface = _chat_surface.normalize(raw)
+    if raw and not surface:
+        raise HTTPException(
+            status_code=400,
+            detail="surface must be one of " + ", ".join(_chat_surface.SURFACES),
+        )
+    if surface == "vscode" and not (project.get("ide") or {}).get("vscode_linked"):
+        raise HTTPException(status_code=400,
+                            detail="link VS Code for this project first")
+    if surface == "app" and not _chat_surface.available():
+        raise HTTPException(status_code=400,
+                            detail="the OpenCode app is not installed on this machine")
+    updated = registry.update_project(slug, chat_surface=surface)
+    registry.log_activity(project["id"], "chat_surface",
+                          f"Chat surface: {surface or 'inherit'}",
+                          {"surface": surface})
+    resolved = _chat_surface.resolve(updated, SETTINGS.default_chat_surface,
+                                     app_available=_chat_surface.available())
+    return _ok(project=updated, resolved=resolved)
 
 
 @app.post("/api/projects/{slug}/vscode/open")
@@ -3818,12 +3970,16 @@ async def api_coroutine_webhook(uid: str, request: Request) -> dict[str, Any]:
     return _ok(accepted=True, event_id=event_id)
 
 
-@app.post("/api/runs/tui")
-def api_start_tui_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    """Create a lightweight run record for an externally-managed TUI session.
+def _start_surface_run(payload: dict[str, Any], surface: str) -> dict[str, Any]:
+    """Create a run for a chat Perun does not run as a child process.
 
-    The dashboard uses this so that opening OpenCode in a project directory
-    lights up the project card and can later be explicitly finished.
+    Two surfaces share this shape. ``tui`` is a terminal the dashboard opens
+    afterwards with the run's marker, so Stop can close that window. ``app`` is
+    a session the OpenCode desktop app shows: Perun creates the OpenCode
+    session (so usage and the run are attributable from the first message) and
+    the app's plugin opens the tab. The row is identical either way, so the
+    card, Focus and Stop branch on ``surface`` instead of on a second notion of
+    "active".
     """
     from . import registry as _registry  # local import to avoid cycle concerns
 
@@ -3833,6 +3989,14 @@ def api_start_tui_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     project = _registry.get_project(project_ref)
     if not project:
         raise HTTPException(status_code=404, detail="no such project")
+    if surface == "app":
+        from . import chat_surface as _chat_surface
+
+        if not _chat_surface.available():
+            raise HTTPException(
+                status_code=400,
+                detail="the OpenCode app is not installed on this machine",
+            )
     run_uid = uuid.uuid4().hex[:16]
     prompt = (payload.get("prompt") or "").strip() or "Started a working session for this project."
     # Prefer an explicit model/agent passed by the frontend; fall back to the
@@ -3851,8 +4015,8 @@ def api_start_tui_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         session_pk = None
     if not oc_sid and session_pk is None:
         # Dashboard "new session": create the OpenCode session first so the run
-        # and the TUI share an id. Without this, usage capture had to guess the
-        # session later and refused when several were active in one project.
+        # and the surface share an id. Without this, usage capture had to guess
+        # the session later and refused when several were active in one project.
         try:
             from . import opencode_api
 
@@ -3861,7 +4025,7 @@ def api_start_tui_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
                 title=prompt[:120],
             )
             oc_sid = str((created or {}).get("id") or "")
-        except Exception:  # pragma: no cover - the TUI still opens
+        except Exception:  # pragma: no cover - the chat still opens
             oc_sid = ""
     if session_pk is not None:
         # A run may only claim a session that belongs to its own project, so a
@@ -3878,15 +4042,68 @@ def api_start_tui_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     _registry.create_run(
         run_uid, project["id"], prompt,
         model=model, model_explicit=bool(model),
-        agent=agent, standalone=True,
+        agent=agent, standalone=True, surface=surface,
         session_pk=session_pk, opencode_session_id=oc_sid,
     )
     _registry.update_run(run_uid, status="running", started_at=_registry.now_iso())
+    if surface == "app":
+        # Pending until the app reports the tab is open, so a poll can never
+        # reopen a tab the operator closed.
+        _registry.update_run(run_uid, app_open_at=_registry.now_iso())
+    label = "app" if surface == "app" else "TUI"
     _registry.log_activity(project["id"], "run",
-                           f"Started TUI session ({run_uid})",
-                           {"prompt": prompt[:200]})
+                           f"Started {label} session ({run_uid})",
+                           {"prompt": prompt[:200], "surface": surface})
     run = _registry.get_run(run_uid)
     return _ok(run=run)
+
+
+@app.post("/api/runs/tui")
+def api_start_tui_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Record a TUI session the dashboard opens in a terminal afterwards."""
+    return _start_surface_run(payload, "tui")
+
+
+@app.post("/api/runs/app")
+def api_start_app_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Record a chat the OpenCode desktop app shows.
+
+    Nothing is spawned: the session is created on the shared OpenCode service
+    (the same one the app lists), and the app's plugin opens its tab on the next
+    poll. See :func:`_start_surface_run`.
+    """
+    return _start_surface_run(payload, "app")
+
+
+@app.post("/api/runs/{run_uid}/app-open")
+def api_ack_app_open(run_uid: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """The app reports whether it opened an app run's session tab.
+
+    Acknowledging clears the pending flag. A refusal keeps it, so a window that
+    was not ready retries on the next poll instead of silently dropping the run.
+    """
+    run = registry.get_run(run_uid)
+    if not run:
+        raise HTTPException(status_code=404, detail="no such run")
+    if str(run.get("surface") or "tui") != "app":
+        return _ok(ok=False, run_uid=run_uid, reason="not an app run")
+    if payload.get("opened", True):
+        registry.update_run(run_uid, app_open_at="")
+        return _ok(ok=True, run_uid=run_uid)
+    return _ok(ok=False, run_uid=run_uid,
+               reason=str(payload.get("reason") or "the app did not open the session"))
+
+
+@app.post("/api/app/focus")
+def api_focus_app() -> dict[str, Any]:
+    """Raise the OpenCode app, for a session Perun did not start.
+
+    The dashboard offers Focus for chat the operator began inside the app; there
+    is no run to attribute, so the app's own window is the whole target.
+    """
+    from . import terminal_focus
+
+    return _ok(**terminal_focus.focus_app_window())
 
 
 @app.post("/api/runs/{run_uid}/finish")
@@ -4210,6 +4427,14 @@ def api_get_settings() -> dict[str, Any]:
     data.setdefault("perunchat_room_aliases", {})
     data.setdefault("perunchat_chat_model", "")
     data.setdefault("perunchat_chat_agent", "")
+    # Which surface opens a project's chat, and whether the OpenCode app is a
+    # real option here. The dashboard resolves a card's Run from these without
+    # asking per project.
+    from . import chat_surface as _chat_surface
+
+    data["chat_surfaces"] = list(_chat_surface.SURFACES)
+    data["chat_app_available"] = _chat_surface.available()
+    data["chat_app_path"] = _chat_surface.app_path()
     return _ok(settings=data)
 
 
@@ -4839,6 +5064,16 @@ def _coerce_setting(key: str, value: Any) -> Any:
         if len(model) > 120:
             raise HTTPException(status_code=400, detail="local_ai_model is too long")
         return model
+    if key == "default_chat_surface":
+        from . import chat_surface as _chat_surface
+
+        surface = _chat_surface.normalize(value)
+        if not surface:
+            raise HTTPException(
+                status_code=400,
+                detail="default_chat_surface must be one of "
+                       + ", ".join(_chat_surface.SURFACES))
+        return surface
     if key in str_fields:
         return str(value).strip() if value is not None else ""
     # Unknown field — fall back to the raw value; the caller filters by allowed keys.

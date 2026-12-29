@@ -42,8 +42,12 @@
             kind: 'stop', uid: run.run_uid || '', cls: 'btn sm danger', attr: 'data-stop',
             label: '\u25a0 Stop',
             // A standalone TUI run is one Perun launched in a terminal: Stop is
-            // what closes that terminal. Never claim it for a run without one.
-            title: run.standalone ? 'Stop and close this TUI terminal' : 'Cancel this run',
+            // what closes that terminal. An app run has no process of ours, so
+            // Stop interrupts the turn and leaves the app open. Never claim it
+            // for a run without a window.
+            title: surfaceOf(run) === 'app'
+                ? 'Stop this app session - interrupts the turn, leaves the app open'
+                : (run.standalone ? 'Stop and close this TUI terminal' : 'Cancel this run'),
         };
     }
 
@@ -77,24 +81,133 @@
     /**
      * Describe the optional Focus control for a card's active run.
      *
-     * Only a tracked TUI run has a window to raise: a headless run has none, and
-     * a TUI run whose launch never produced a pid has nothing to attribute. The
-     * server also reports whether window activation is supported at all (it is
-     * Windows-only today), so other platforms never show a dead button.
+     * Three surfaces can be raised, and they are not the same thing:
+     *   - a tracked TUI run (standalone + a pid) has a terminal window to bring
+     *     forward;
+     *   - an app run lives in the OpenCode window, which Perun never spawned, so
+     *     there is no pid and the process name is the evidence;
+     *   - a chat started *inside* the app is not a run at all, but it is still
+     *     work in that window and the card offers the same Focus.
+     *
+     * A headless run has no window, and the server reports whether window
+     * activation is supported at all (Windows-only today), so other platforms
+     * never show a dead button.
      *
      * @param {object|null|undefined} run the project's active run
-     * @param {{focusSupported?: boolean}} [opts]
+     * @param {{focusSupported?: boolean, appSession?: boolean}} [opts]
      * @returns {null|{kind: string, uid: string, cls: string, attr: string,
      *                label: string, title: string}}
      */
     function focusControlSpec(run, opts) {
-        const supported = !opts || opts.focusSupported !== false;
-        if (!run || !run.standalone || !run.pid || !supported) return null;
+        const options = opts || {};
+        if (options.focusSupported === false) return null;
+        if (options.appSession) {
+            return {
+                kind: 'focus-app', uid: '', cls: 'btn sm ghost', attr: 'data-focus-app',
+                label: '\u2922 Focus',
+                title: 'Bring the OpenCode app to the front',
+            };
+        }
+        if (run && surfaceOf(run) === 'app') {
+            return {
+                kind: 'focus-app', uid: run.run_uid || '', cls: 'btn sm ghost',
+                attr: 'data-focus',
+                label: '\u2922 Focus',
+                title: 'Bring the OpenCode app to the front',
+            };
+        }
+        if (!run || !run.standalone || !run.pid) return null;
         return {
             kind: 'focus', uid: run.run_uid || '', cls: 'btn sm ghost', attr: 'data-focus',
             label: '\u2922 Focus',
             title: 'Bring this TUI terminal to the front',
         };
+    }
+
+    /**
+     * A surface name from anything a caller may hold: a project value, an
+     * `ide.launch_mode`, a menu id. ``""`` when it names none.
+     *
+     * @param {*} value
+     * @returns {string} "tui" | "vscode" | "app" | ""
+     */
+    function normalizeSurface(value) {
+        const text = String(value || '').trim().toLowerCase();
+        if (text === 'app' || text === 'desktop' || text === 'desktop-app'
+            || text === 'opencode' || text === 'opencode-app') return 'app';
+        if (text === 'vscode' || text === 'vscode-terminal') return 'vscode';
+        if (text === 'tui' || text === 'terminal' || text === 'external-terminal') return 'tui';
+        return '';
+    }
+
+    /**
+     * The surface a run or a project uses. Rows carry `surface`; older servers
+     * only knew a TUI, so a missing value is a terminal.
+     *
+     * @param {object|null|undefined} row
+     * @returns {string} "tui" | "vscode" | "app"
+     */
+    function surfaceOf(row) {
+        return normalizeSurface(row && row.surface) || 'tui';
+    }
+
+    /**
+     * The surface a project's Run opens, with the same ladder the service uses
+     * (`perun/chat_surface.py`): project choice, the legacy VS Code link, the
+     * settings default, then a terminal. A surface that cannot work degrades
+     * to a terminal here too, so the card never launches something impossible.
+     *
+     * @param {object|null|undefined} project
+     * @param {{default?: string, appAvailable?: boolean}} [opts]
+     * @returns {{surface: string, source: string, reason: string}}
+     */
+    function resolveSurface(project, opts) {
+        const options = opts || {};
+        const p = project || {};
+        const ide = (p.ide && typeof p.ide === 'object') ? p.ide : {};
+        const linked = !!ide.vscode_linked;
+        const normalize = normalizeSurface;
+        const legacy = (linked && normalize(ide.launch_mode) === 'vscode') ? 'vscode' : '';
+        const rungs = [
+            [p.chat_surface, 'project'],
+            [legacy, 'legacy'],
+            [options.default, 'default'],
+        ];
+        for (const [raw, source] of rungs) {
+            const surface = normalize(raw);
+            if (!surface) continue;
+            if (surface === 'vscode' && !linked) {
+                return { surface: 'tui', source, reason: 'VS Code is not linked for this project' };
+            }
+            if (surface === 'app' && options.appAvailable === false) {
+                return { surface: 'tui', source, reason: 'the OpenCode app is not installed' };
+            }
+            return { surface, source, reason: '' };
+        }
+        return { surface: 'tui', source: 'fallback', reason: '' };
+    }
+
+    /**
+     * Chats the operator is running inside the app, keyed by project slug.
+     *
+     * These are not runs: Perun did not start them and cannot stop them, but the
+     * card must not call the project idle while its agent works.
+     *
+     * @param {Array<object>|null|undefined} sessions
+     * @param {Array<object>|null|undefined} projects
+     * @returns {Map<string, object>}
+     */
+    function appSessionsBySlug(sessions, projects) {
+        const listed = new Set((projects || [])
+            .map((p) => p && p.slug)
+            .filter(Boolean));
+        const bySlug = new Map();
+        for (const session of (sessions || [])) {
+            const slug = session && session.slug;
+            if (!slug || !listed.has(slug) || bySlug.has(slug)) continue;
+            bySlug.set(slug, session);
+        }
+        return bySlug;
     }
 
     /**
@@ -149,6 +262,7 @@
 
     return {
         runControlSpec, runControlAttr, runMenuSpec, focusControlSpec,
+        surfaceOf, normalizeSurface, resolveSurface, appSessionsBySlug,
         gridPlan, visibleRuns,
     };
 });

@@ -1,0 +1,217 @@
+"""The OpenCode app as a chat surface: run record, focus, stop and presence.
+
+An **app run** is the same row a TUI run is, with ``surface='app'``. Perun never
+spawns the app, so the rules differ exactly where they must: Focus raises the app
+window instead of a terminal, Stop interrupts the turn instead of killing a
+process, and the pending-open flag makes the plugin open the session tab once.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from perun import chat_surface, registry, server, terminal_focus
+
+
+class FakeApi:
+    """The slice of ``OpenCodeAPI`` these endpoints touch."""
+
+    def __init__(self, directory: str = "", active: dict | None = None):
+        self.directory = directory
+        self.created: list[dict] = []
+        self.interrupted: list[str] = []
+        self.active = active or {}
+        self.titles = {}
+
+    def create_session(self, directory: str, *, model: str = "", agent: str = "",
+                       title: str = "") -> dict:
+        self.created.append({"directory": directory, "model": model,
+                             "agent": agent, "title": title})
+        return {"id": "ses_created"}
+
+    def session_active(self, session_id: str) -> bool:
+        return session_id in self.active
+
+    def interrupt(self, session_id: str) -> None:
+        self.interrupted.append(session_id)
+
+    def active_sessions(self) -> dict:
+        return dict(self.active)
+
+    def session(self, session_id: str, timeout: float | None = None) -> dict:
+        return {
+            "id": session_id,
+            "title": self.titles.get(session_id, "a chat"),
+            "location": {"directory": self.directory},
+            "time": {"busy": 1793701990117},
+        }
+
+
+@pytest.fixture()
+def fake_api(monkeypatch):
+    api = FakeApi()
+    monkeypatch.setattr("perun.opencode_api.default_api", lambda: api)
+    return api
+
+
+@pytest.fixture()
+def app_installed(monkeypatch, tmp_path):
+    exe = tmp_path / "opencode-desktop.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(chat_surface, "app_path", lambda: str(exe))
+    return exe
+
+
+@pytest.fixture()
+def project(workdir):
+    return registry.add_project("SurfaceProj", str(workdir))
+
+
+def _client():
+    server.SETTINGS.auto_discover_on_start = False
+    return TestClient(server.app, base_url="http://127.0.0.1:8760")
+
+
+def test_app_run_records_the_surface_and_waits_for_the_tab(project, fake_api,
+                                                           app_installed):
+    fake_api.directory = project["path"]
+    with _client() as client:
+        res = client.post("/api/runs/app", json={"project": project["slug"]})
+    assert res.status_code == 200, res.text
+    run = res.json()["run"]
+    assert run["surface"] == "app"
+    assert run["standalone"] == 1
+    assert run["opencode_session_id"] == "ses_created"
+    # Pending until the app reports the tab: a poll must never reopen a closed tab.
+    assert run["app_open_at"]
+    assert fake_api.created and fake_api.created[0]["directory"] == project["path"]
+
+    with _client() as client:
+        ack = client.post(f"/api/runs/{run['run_uid']}/app-open", json={"opened": True})
+    assert ack.json()["ok"] is True
+    assert not (registry.get_run(run["run_uid"]) or {}).get("app_open_at")
+
+
+def test_an_unopened_tab_stays_pending(project, fake_api, app_installed):
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+        res = client.post(f"/api/runs/{run['run_uid']}/app-open",
+                          json={"opened": False, "reason": "no window"})
+    assert res.json()["ok"] is False
+    assert (registry.get_run(run["run_uid"]) or {}).get("app_open_at")
+
+
+def test_app_run_refuses_without_the_app(project, fake_api, monkeypatch):
+    monkeypatch.setattr(chat_surface, "app_path", lambda: "")
+    with _client() as client:
+        res = client.post("/api/runs/app", json={"project": project["slug"]})
+    assert res.status_code == 400
+    assert "not installed" in res.json()["detail"]
+
+
+def test_tui_run_still_records_its_own_surface(project, fake_api):
+    with _client() as client:
+        run = client.post("/api/runs/tui", json={"project": project["slug"]}).json()["run"]
+    assert run["surface"] == "tui"
+    assert run["app_open_at"] == ""
+
+
+def test_focus_on_an_app_run_targets_the_app_window(project, fake_api,
+                                                    app_installed, monkeypatch):
+    calls = []
+    monkeypatch.setattr(terminal_focus, "focus_app_window",
+                        lambda run=None: calls.append(run) or {"focused": True,
+                                                               "method": "setforegroundwindow"})
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+        res = client.post(f"/api/runs/{run['run_uid']}/terminal/focus")
+    assert res.json()["focused"] is True
+    assert calls and calls[0]["run_uid"] == run["run_uid"]
+
+
+def test_stop_interrupts_an_app_run_instead_of_killing_a_process(project, fake_api,
+                                                                 app_installed):
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+    fake_api.active = {run["opencode_session_id"]: {"type": "running"}}
+    with _client() as client:
+        res = client.post(f"/api/runs/{run['run_uid']}/cancel")
+    body = res.json()
+    assert body["via"] == "app"
+    assert body["interrupted"] is True
+    assert fake_api.interrupted == [run["opencode_session_id"]]
+    assert (registry.get_run(run["run_uid"]) or {})["status"] == "cancelled"
+
+
+def test_stop_on_a_sleeping_app_session_is_honest(project, fake_api, app_installed):
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+        res = client.post(f"/api/runs/{run['run_uid']}/cancel")
+    assert res.json()["cancelled"] is True
+    assert res.json()["interrupted"] is False
+    assert "not running" in res.json()["reason"]
+
+
+def test_active_runs_reports_chat_started_inside_the_app(project, fake_api, monkeypatch):
+    monkeypatch.setenv("PERUN_APP_PRESENCE", "1")
+    fake_api.directory = project["path"]
+    fake_api.active = {"ses_from_app": {"type": "running"}}
+    fake_api.titles = {"ses_from_app": "Work in the app"}
+    server._APP_SESSION_CACHE.update({"at": 0.0, "value": []})
+    with _client() as client:
+        body = client.get("/api/runs/active").json()
+    slugs = {item["slug"] for item in body["app_sessions"]}
+    assert project["slug"] in slugs
+    # Presence is what lights the card even though no Perun run exists.
+    assert project["slug"] in body["projects"]
+    assert "ses_from_app" == body["app_sessions"][0]["session_id"]
+
+
+def test_settings_says_whether_the_app_is_an_option(app_installed):
+    with _client() as client:
+        data = client.get("/api/settings").json()["settings"]
+    assert data["chat_app_available"] is True
+    assert data["chat_surfaces"] == ["tui", "vscode", "app"]
+    assert data["default_chat_surface"] == "tui"
+
+
+def test_settings_rejects_an_unknown_default_surface():
+    with _client() as client:
+        res = client.patch("/api/settings", json={"default_chat_surface": "telepathy"})
+    assert res.status_code == 400
+
+
+def test_project_can_choose_and_inherit_a_surface(project, app_installed):
+    with _client() as client:
+        res = client.post(f"/api/projects/{project['slug']}/chat-surface",
+                          json={"surface": "app"})
+        assert res.status_code == 200, res.text
+        assert res.json()["resolved"]["surface"] == "app"
+        assert res.json()["project"]["chat_surface"] == "app"
+
+        detail = client.get(f"/api/projects/{project['slug']}").json()
+        assert detail["chat"]["surface"] == "app"
+
+        cleared = client.post(f"/api/projects/{project['slug']}/chat-surface",
+                              json={"surface": ""})
+        assert cleared.json()["project"]["chat_surface"] == ""
+
+
+def test_vscode_surface_needs_a_link(project):
+    with _client() as client:
+        res = client.post(f"/api/projects/{project['slug']}/chat-surface",
+                          json={"surface": "vscode"})
+    assert res.status_code == 400
+    assert "link VS Code" in res.json()["detail"]
+
+
+def test_app_surface_needs_the_app(project, monkeypatch):
+    monkeypatch.setattr(chat_surface, "app_path", lambda: "")
+    with _client() as client:
+        res = client.post(f"/api/projects/{project['slug']}/chat-surface",
+                          json={"surface": "app"})
+    assert res.status_code == 400
+    assert "not installed" in res.json()["detail"]

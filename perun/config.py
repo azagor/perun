@@ -192,6 +192,11 @@ class Settings:
     port: int = 8760
     default_model: str = ""
     default_agent: str = ""
+    # Where a project whose own ``chat_surface`` is empty opens its chat:
+    # "tui" (a terminal), "vscode" (the linked companion's terminal) or "app"
+    # (the OpenCode desktop app). Resolved by ``perun/chat_surface.py``, which
+    # downgrades a surface that cannot work to "tui" with a reason.
+    default_chat_surface: str = "tui"
     orchestrator_model: str = ""
     orchestrator_agent: str = ""
     # Monthly budgets for providers that publish no quota, e.g.

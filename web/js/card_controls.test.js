@@ -121,3 +121,74 @@ test('gridPlan keeps one card width and the maximum columns', () => {
     assert.deepEqual(controls.gridPlan(700, 'nope', 3), { columns: 2, card: 342 });
     assert.deepEqual(controls.gridPlan(700, -5, 3), { columns: 2, card: 342 });
 });
+
+// ---------------------------------------------------------------- surfaces --
+const appRun = { run_uid: 'app789', project_slug: 'perun', standalone: 1, surface: 'app' };
+
+test('an app run is stopped without claiming a terminal', () => {
+    const spec = controls.runControlSpec(appRun);
+    assert.equal(spec.kind, 'stop');
+    assert.equal(spec.attr, 'data-stop');
+    assert.match(spec.title, /app/i);
+    assert.doesNotMatch(spec.title, /close this TUI terminal/i);
+});
+
+test('an app run offers Focus without a pid', () => {
+    const spec = controls.focusControlSpec(appRun, { focusSupported: true });
+    assert.equal(spec.kind, 'focus-app');
+    assert.equal(spec.attr, 'data-focus');
+    assert.equal(spec.uid, 'app789');
+    assert.match(spec.title, /OpenCode app/i);
+});
+
+test('a chat started inside the app offers Focus with no run at all', () => {
+    const spec = controls.focusControlSpec(null, { appSession: true, focusSupported: true });
+    assert.equal(spec.kind, 'focus-app');
+    assert.equal(spec.attr, 'data-focus-app');
+    assert.equal(spec.uid, '');
+});
+
+test('an app window is not raised where the platform cannot', () => {
+    assert.equal(controls.focusControlSpec(null, { appSession: true, focusSupported: false }), null);
+});
+
+test('surfaceOf defaults to a terminal for rows written before the column', () => {
+    assert.equal(controls.surfaceOf({}), 'tui');
+    assert.equal(controls.surfaceOf(null), 'tui');
+    assert.equal(controls.surfaceOf({ surface: 'app' }), 'app');
+    assert.equal(controls.surfaceOf({ surface: 'vscode' }), 'vscode');
+});
+
+test('resolveSurface follows the same ladder as the service', () => {
+    // The project's own choice wins.
+    assert.equal(controls.resolveSurface({ chat_surface: 'app' }, {}).surface, 'app');
+    // Legacy VS Code link, when the project never chose.
+    assert.equal(controls.resolveSurface(
+        { chat_surface: '', ide: { vscode_linked: true, launch_mode: 'vscode-terminal' } }, {}).surface,
+    'vscode');
+    // Settings, when neither applies.
+    assert.equal(controls.resolveSurface({}, { default: 'app' }).surface, 'app');
+    assert.equal(controls.resolveSurface({}, {}).surface, 'tui');
+});
+
+test('resolveSurface degrades a surface that cannot work', () => {
+    const noLink = controls.resolveSurface({ chat_surface: 'vscode' }, {});
+    assert.equal(noLink.surface, 'tui');
+    assert.match(noLink.reason, /not linked/i);
+    const noApp = controls.resolveSurface({ chat_surface: 'app' }, { appAvailable: false });
+    assert.equal(noApp.surface, 'tui');
+    assert.match(noApp.reason, /not installed/i);
+});
+
+test('appSessionsBySlug only maps listed projects, one row per slug', () => {
+    const projects = [{ slug: 'a' }, { slug: 'b' }];
+    const bySlug = controls.appSessionsBySlug([
+        { slug: 'a', session_id: 'first' },
+        { slug: 'a', session_id: 'second' },
+        { slug: 'hidden', session_id: 'x' },
+        null,
+    ], projects);
+    assert.deepEqual([...bySlug.keys()], ['a']);
+    assert.equal(bySlug.get('a').session_id, 'first');
+    assert.equal(controls.appSessionsBySlug(null, null).size, 0);
+});

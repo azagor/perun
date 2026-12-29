@@ -66,6 +66,10 @@ _TERMINAL_WINDOW_CLASSES = {
 #: terminal window on its own (e.g. "ai" inside "ai-playground").
 MIN_WEAK_HINT = 3
 
+#: The desktop app's executable, lower-cased: window attribution is by process
+#: name because Perun never spawned the app (no marker, no pid of its own).
+_APP_PROCESS_NAMES = {"opencode-desktop", "opencode-desktop.exe"}
+
 #: Session titles change rarely; cache them so repeated Focus clicks do not hit
 #: the service each time.
 SESSION_TITLE_TTL = 30.0
@@ -537,6 +541,90 @@ def _pick_candidate(run_uid: str,
         chosen = tied[(index + 1) % len(tied)]
         _last_choice[run_uid] = int(chosen.get("hwnd", 0))
     return chosen, True
+
+
+def _process_name(pid: int) -> str:
+    """The executable's name for *pid*, or ``""`` (no psutil, dead pid)."""
+    if psutil is None or not pid:
+        return ""
+    try:
+        return str(psutil.Process(int(pid)).name() or "")
+    except Exception:  # pragma: no cover - a process can exit mid-enum
+        return ""
+
+
+def _rank_app_windows(
+    windows: Iterable[dict[str, Any]], hints: Sequence[str] = (),
+) -> list[tuple[tuple[int, int], dict[str, Any]]]:
+    """Windows whose process is the OpenCode app, best first (pure).
+
+    The app is a single window on every build seen so far, so the title decides
+    only when several are open: a window already showing the run's session title
+    (or the project's name) beats a bare one, and z-order breaks the rest. The
+    caller has already resolved ``window["process"]``.
+    """
+    ranked: list[tuple[tuple[int, int], dict[str, Any]]] = []
+    for window in windows:
+        name = str(window.get("process") or "").lower()
+        if name not in _APP_PROCESS_NAMES:
+            continue
+        if not window.get("visible", True):
+            continue
+        title = str(window.get("title") or "")
+        matched = 0 if _matches_title(title, hints) else 1
+        ranked.append(((matched, int(window.get("order", 0))), window))
+    ranked.sort(key=lambda item: item[0])
+    return ranked
+
+
+def focus_app_window(run: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Raise the OpenCode desktop app, the surface an app run lives in.
+
+    No pid and no ``PERUN_RUN_UID`` marker is involved, because Perun never
+    spawned the app: the evidence is the process name itself. Raising the wrong
+    app would be visible and harmless, and refusing to raise the right one would
+    make the card's Focus button dead on the only surface it has.
+    """
+    if not supported():
+        return {"focused": False,
+                "reason": "focusing the app window is only supported on Windows"}
+    windows = _list_windows()
+    ranked = _rank_app_windows(
+        [dict(w, process=_process_name(int(w.get("pid") or 0))) for w in windows],
+        _app_title_hints(run or {}),
+    )
+    if not ranked:
+        return {"focused": False, "reason": "the OpenCode app is not running"}
+    best_score, best = ranked[0]
+    tied = [w for score, w in ranked if score[0] == best_score[0]]
+    window = tied[0] if len(tied) == 1 else best
+    method, focused = _activate(int(window["hwnd"]))
+    result = {"focused": focused, "hwnd": int(window["hwnd"]), "method": method,
+              "title": window.get("title", ""), "ambiguous": len(tied) > 1}
+    if not focused and method == "flash":
+        result["reason"] = ("Windows blocked the foreground switch; "
+                            "the app button was flashed")
+    elif not focused:
+        result["reason"] = "the OpenCode app window could not be activated"
+    return result
+
+
+def _app_title_hints(run: dict[str, Any]) -> list[str]:
+    """Words that pick *this* app window when several are open.
+
+    The app's title is normally just the product name, so these are only a
+    tie-breaker: the project, then the run's session title.
+    """
+    hints: list[str] = []
+    project = registry.get_project(int(run.get("project_id") or 0)) or {}
+    for value in (project.get("name"), project.get("slug")):
+        text = str(value or "").strip()
+        if len(text) >= MIN_WEAK_HINT:
+            hints.append(text)
+    title = _session_title(str(run.get("opencode_session_id") or "").strip())
+    if len(title) >= 4:
+        hints.append(title[:60])
+    return hints
 
 
 def focus_run_terminal(run_uid: str) -> dict[str, Any]:

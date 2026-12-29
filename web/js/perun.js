@@ -45,6 +45,10 @@ const state = {
     settings: null,
     health: null,
     activeRuns: [],
+    // Chat the operator runs inside the OpenCode app: not runs (Perun cannot
+    // stop them), but the cards must not call those projects idle.
+    appSessions: [],
+    appAvailable: false,
     // The server says whether it can raise another process's terminal window
     // (Windows-only today); older servers omit it, so default to "show".
     focusSupported: true,
@@ -776,6 +780,11 @@ function computePresence() {
     for (const r of CardControls.visibleRuns(state.activeRuns, state.projects)) {
         if (r.project_slug) working.add(r.project_slug);
     }
+    // A chat started inside the OpenCode app is not a run, so it would not be
+    // in `activeRuns`; it is still work, and the card shows it as such.
+    for (const slug of CardControls.appSessionsBySlug(state.appSessions, state.projects).keys()) {
+        working.add(slug);
+    }
     const awake = new Set(working);
     const now = Date.now();
     for (const p of (state.projects || [])) {
@@ -838,6 +847,13 @@ const CardControls = window.CardControls || {
         label: '\u25be', title: 'Start a new session or choose an existing one',
     }),
     focusControlSpec: () => null,
+    surfaceOf: () => 'tui',
+    normalizeSurface: () => '',
+    resolveSurface: (project, opts) => ({
+        surface: 'tui', source: 'fallback',
+        reason: (opts && opts.default === 'app') ? 'the card module did not load' : '',
+    }),
+    appSessionsBySlug: () => new Map(),
     // Fallback for a stale cached card_controls.js. The module's gridPlan is
     // unit-tested; this keeps the grid usable if the script failed to load.
     gridPlan: (width, gap, count) => {
@@ -946,12 +962,21 @@ function syncRunControl(card, run) {
         if (current) current.replaceWith(fresh);
         else actions.insertBefore(fresh, actions.firstElementChild || null);
     }
-    // Focus is only offered for a tracked TUI run with a window to raise.
-    const focusSpec = CardControls.focusControlSpec(run, { focusSupported: state.focusSupported });
-    const currentFocus = actions.querySelector('[data-focus]');
+    // Focus targets whichever window can be raised: a tracked TUI run, an app
+    // run, or a chat the operator is running inside the app right now.
+    const appSession = run ? null : CardControls.appSessionsBySlug(
+        state.appSessions, state.projects).get(card.dataset.slug);
+    const focusSpec = CardControls.focusControlSpec(run, {
+        focusSupported: state.focusSupported,
+        appSession: !!appSession,
+    });
+    const currentFocus = actions.querySelector('[data-focus], [data-focus-app]');
+    const focusMatches = currentFocus && focusSpec
+        && currentFocus.hasAttribute(focusSpec.attr)
+        && (currentFocus.dataset.runUid || '') === focusSpec.uid;
     if (!focusSpec) {
         if (currentFocus) currentFocus.remove();
-    } else if (!currentFocus || (currentFocus.dataset.runUid || '') !== focusSpec.uid) {
+    } else if (!focusMatches) {
         const fresh = runControlButton(focusSpec);
         if (currentFocus) {
             currentFocus.replaceWith(fresh);
@@ -1024,9 +1049,12 @@ async function refreshPresence() {
     try {
         const res = await api('/api/runs/active');
         state.activeRuns = res.runs || [];
+        state.appSessions = res.app_sessions || [];
+        state.appAvailable = res.app_available === true;
         state.focusSupported = res.focus_supported !== false;
     } catch (_) {
         state.activeRuns = [];
+        state.appSessions = [];
     }
     computePresence();
 }
@@ -2163,6 +2191,7 @@ function projectCard(p) {
         if (stop) { e.stopPropagation(); cancelProjectRun(stop.dataset.runUid); return; }
         const focus = e.target.closest('[data-focus]');
         if (focus) { e.stopPropagation(); focusProjectTerminal(focus.dataset.runUid); return; }
+        if (e.target.closest('[data-focus-app]')) { e.stopPropagation(); focusAppWindow(); return; }
         if (e.target.closest('[data-del]')) { e.stopPropagation(); deleteProject(p); return; }
         if (e.target.closest('[data-index]')) { indexProject(p); return; }
         if (e.target.closest('[data-vscode]')) {
@@ -2281,6 +2310,10 @@ async function openTuiMenu(p) {
         () => openProjectTui(p, { launchMode: 'vscode-terminal' }));
     add('Run in external terminal', 'Windows Terminal — VS Code still follows edits', 'ghost',
         () => openProjectTui(p, { launchMode: 'external-terminal' }));
+    if ((state.settings || {}).chat_app_available) {
+        add('Run in the OpenCode app', 'The app opens this session — no terminal, no extra window', 'ghost',
+            () => openProjectTui(p, { launchMode: 'app' }));
+    }
     modal(`Run · ${p.name || p.slug}`, body, [
         { label: 'Cancel', class: 'ghost', onClick: closeModal },
     ]);
@@ -2299,25 +2332,44 @@ async function openProjectTui(p, opts = {}) {
         const sessionId = String(opts.sessionId || '').trim();
         const sessionPk = opts.sessionPk || null;
         const sessionTitle = String(opts.sessionTitle || '').trim();
+        // Which surface this chat opens in. The card may ask for one explicitly
+        // (the caret menu); otherwise the project's own choice wins, then the
+        // settings default. A surface that cannot work resolves to a terminal,
+        // so this never launches something impossible.
+        const settings = state.settings || {};
+        const resolution = CardControls.resolveSurface(p, {
+            default: settings.default_chat_surface,
+            appAvailable: settings.chat_app_available !== false,
+        });
+        const mode = CardControls.normalizeSurface(opts.launchMode) || resolution.surface || 'tui';
+        if (resolution.reason && !opts.launchMode) {
+            toast(`Opened a terminal - ${resolution.reason}.`, '');
+        }
+        const payload = {
+            project: p.slug, model: p.model, agent: p.agent,
+            opencode_session_id: sessionId,
+            session_pk: sessionPk,
+            prompt: sessionTitle ? `Resumed: ${sessionTitle}` : '',
+        };
+        if (mode === 'app') {
+            // The app has its own window and the plugin opens the session tab;
+            // there is no terminal to start, so this returns here.
+            const res = await api('/api/runs/app', { method: 'POST', body: payload });
+            const runUid = res.run && res.run.run_uid;
+            if (!runUid) { throw new Error('Perun did not return a run id'); }
+            toast('Started in the OpenCode app', 'ok');
+            await refreshPresence();
+            return;
+        }
         // A resumed TUI opens `opencode --session <id>`; a new one behaves like
         // running `opencode` in the directory.
-        const res = await api('/api/runs/tui', {
-            method: 'POST',
-            body: {
-                project: p.slug, model: p.model, agent: p.agent,
-                opencode_session_id: sessionId,
-                session_pk: sessionPk,
-                prompt: sessionTitle ? `Resumed: ${sessionTitle}` : '',
-            },
-        });
+        const res = await api('/api/runs/tui', { method: 'POST', body: payload });
         const runUid = res.run && res.run.run_uid;
         if (!runUid) { throw new Error('Perun did not return a run id'); }
         // A "new session" run now carries the OpenCode session id Perun created,
         // so the TUI opens it and usage is attributable from the first message.
         const openedSession = sessionId || String((res.run && res.run.opencode_session_id) || '');
-        const ide = p.ide || {};
-        const mode = String(opts.launchMode || ide.launch_mode || 'external-terminal');
-        if (mode === 'vscode-terminal') {
+        if (mode === 'vscode') {
             // Check the companion before asking it to open a terminal: an
             // untrusted or disconnected window used to surface a red error on
             // every Run, even though the external fallback worked.
@@ -2387,6 +2439,13 @@ async function openProjectTui(p, opts = {}) {
         }
     } catch (e) { toast(e.message, 'err'); }
     finally { tuiLaunchInFlight.delete(p.slug); }
+}
+
+async function focusAppWindow() {
+    try {
+        const r = await api('/api/app/focus', { method: 'POST' });
+        if (!r.focused) toast(r.reason || 'Could not raise the OpenCode app', 'err');
+    } catch (e) { toast(e.message, 'err'); }
 }
 
 async function focusProjectTerminal(runUid) {
@@ -2496,7 +2555,7 @@ async function cancelProjectRun(runUid) {
         if (banner) banner.remove();
         const stopBtn = card.querySelector('[data-stop]');
         if (stopBtn) stopBtn.remove();
-        const focusBtn = card.querySelector('[data-focus]');
+        const focusBtn = card.querySelector('[data-focus], [data-focus-app]');
         if (focusBtn) focusBtn.remove();
     }
     try {
@@ -4098,6 +4157,47 @@ function projectConfigForm(p) {
     const linked = !!ide.vscode_linked;
     const launchMode = ide.launch_mode === 'external-terminal'
         ? 'external-terminal' : 'vscode-terminal';
+
+    // Which surface Run opens. The rule lives in the card module (and in the
+    // service) so the card, this page and the server cannot disagree.
+    const chatSettings = state.settings || {};
+    const chat = CardControls.resolveSurface(p, {
+        default: chatSettings.default_chat_surface,
+        appAvailable: chatSettings.chat_app_available !== false,
+    });
+    const surfaceLabel = (value) => ({
+        tui: 'External terminal (TUI)',
+        vscode: 'VS Code terminal',
+        app: 'OpenCode app',
+    }[value] || 'External terminal (TUI)');
+    const chatCard = el('div', { class: 'card' },
+        `<div class="card-head"><h4>Chat surface</h4>
+            <span class="badge ${chat.surface === 'app' ? 'gold' : 'muted'}" id="pc-chat-badge">${esc(surfaceLabel(chat.surface))}</span></div>
+         <p class="secondary">Where <b>Run</b> opens this project's chat. A terminal is Perun's own window -
+            <b>Stop</b> closes it and <b>Focus</b> raises it. The OpenCode app keeps the window you already use:
+            Perun records the run and the app opens the session tab, but never spawns or closes the app.</p>
+         <label class="field"><span class="lab">Open the chat in</span>
+            <select id="pc-chat-surface">
+                <option value="" ${p.chat_surface ? '' : 'selected'}>Inherit from Settings (${esc(surfaceLabel(chatSettings.default_chat_surface))})</option>
+                <option value="tui" ${p.chat_surface === 'tui' ? 'selected' : ''}>External terminal (TUI)</option>
+                <option value="vscode" ${p.chat_surface === 'vscode' ? 'selected' : ''} ${linked ? '' : 'disabled'}>VS Code terminal${linked ? '' : ' - link VS Code first'}</option>
+                <option value="app" ${p.chat_surface === 'app' ? 'selected' : ''} ${chatSettings.chat_app_available ? '' : 'disabled'}>OpenCode app${chatSettings.chat_app_available ? '' : ' - not installed'}</option>
+            </select></label>
+         <div class="meta" id="pc-chat-hint">${chat.reason ? esc(chat.reason) : (chat.source === 'project' ? '' : `Inherited (${esc(chat.source)})`)}</div>
+         <div class="form-actions"><button class="btn primary" id="pc-chat-save">Save chat surface</button></div>`);
+    chatCard.querySelector('#pc-chat-save').addEventListener('click', async () => {
+        const surface = chatCard.querySelector('#pc-chat-surface').value;
+        try {
+            const res = await api(`/api/projects/${encodeURIComponent(p.slug)}/chat-surface`, {
+                method: 'POST', body: { surface },
+            });
+            const resolved = (res.resolved || {}).surface || 'tui';
+            toast(`Chat opens in ${surfaceLabel(resolved)}`, 'ok');
+            await loadProjects();
+            viewProject(p.slug);
+        } catch (e) { toast(e.message, 'err'); }
+    });
+
     const ideCard = el('div', { class: 'card' },
         `<div class="card-head"><h4>VS Code</h4>
             <span class="badge ${linked ? 'green' : 'muted'}" id="pc-vscode-badge">${linked ? 'linked' : 'not linked'}</span></div>
@@ -4167,7 +4267,7 @@ function projectConfigForm(p) {
     });
     setTimeout(() => refreshVSCodeStatus(p.slug), 0);
     const wrap = el('div');
-    wrap.append(card, ideCard);
+    wrap.append(card, chatCard, ideCard);
     return wrap;
 }
 
@@ -9079,6 +9179,17 @@ async function viewSettings() {
             <label class="field"><span class="lab">Default agent</span><span id="s-agent-host"></span></label>
          </div>
          <div class="form-row">
+            <label class="field"><span class="lab">Open a chat in</span>
+                <select id="s-chat-surface">
+                    <option value="tui" ${s.default_chat_surface === 'tui' ? 'selected' : ''}>External terminal (TUI)</option>
+                    <option value="vscode" ${s.default_chat_surface === 'vscode' ? 'selected' : ''}>VS Code terminal (linked projects)</option>
+                    <option value="app" ${s.default_chat_surface === 'app' ? 'selected' : ''} ${s.chat_app_available ? '' : 'disabled'}>OpenCode app</option>
+                </select>
+                <div class="meta">${s.chat_app_available
+                    ? 'A project with no choice of its own opens here. Perun records the run either way.'
+                    : 'The OpenCode desktop app was not found, so a chat opens in a terminal.'}</div></label>
+         </div>
+         <div class="form-row">
             <label class="field"><span class="lab">Embed model</span><select id="s-embed"><option value="nomic-embed-text" ${s.embed_model === 'nomic-embed-text' ? 'selected' : ''}>nomic-embed-text</option><option value="mxbai-embed-large" ${s.embed_model === 'mxbai-embed-large' ? 'selected' : ''}>mxbai-embed-large</option><option value="all-minilm" ${s.embed_model === 'all-minilm' ? 'selected' : ''}>all-minilm</option><option value="" ${!s.embed_model ? 'selected' : ''}>Custom…</option></select>
                 <input type="text" id="s-embed-custom" value="${esc((s.embed_model && !['nomic-embed-text','mxbai-embed-large','all-minilm'].includes(s.embed_model)) ? s.embed_model : '')}" placeholder="custom embed model" style="margin-top:8px"></label>
             <label class="field"><span class="lab">Terminal / shell</span><select id="s-terminal"><option value="">${esc(state.terminals && state.terminals.configured_source === 'os' ? 'System default' : 'Custom path...')}</option>${(state.terminals && state.terminals.terminals || []).map((t) => `<option value="${esc(t.id)}" ${t.id === (s.terminal || state.terminals.configured) ? 'selected' : ''}>${esc(t.name)} — ${esc(t.path)}</option>`).join('')}</select>
@@ -9229,6 +9340,7 @@ async function viewSettings() {
             roots: $('#s-roots').value.split('\n').map((x) => x.trim()).filter(Boolean),
             host: $('#s-host').value, port: Number($('#s-port').value),
             default_model: msDefault.getValue(), default_agent: sAgent.getValue(),
+            default_chat_surface: $('#s-chat-surface').value,
             terminal: $('#s-terminal').value || $('#s-terminal-custom').value.trim(),
             max_concurrent_runs: Number($('#s-max').value), run_timeout: Number($('#s-timeout').value),
             external_execution_claim_ttl: Number($('#s-claim-ttl').value),

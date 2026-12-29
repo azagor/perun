@@ -579,3 +579,55 @@ def test_the_console_probe_is_safe_on_this_machine():
         pytest.skip("console probing needs Windows and psutil")
     hwnd = _REAL_READ_CONSOLE_HWND(os.getpid())
     assert isinstance(hwnd, int) and hwnd >= 0
+
+# --------------------------------------------------------------------------- #
+# The OpenCode app window (the surface an app run lives in)
+# --------------------------------------------------------------------------- #
+def _app_win(hwnd, title="OpenCode", order=0, process="opencode-desktop.exe",
+             visible=True):
+    return {"hwnd": hwnd, "pid": 1, "title": title, "class": "WindfoilWindow",
+            "order": order, "visible": visible, "process": process}
+
+
+def test_app_windows_need_the_app_process():
+    """Only the app's own process qualifies: a browser titled "OpenCode" never does."""
+    ranked = terminal_focus._rank_app_windows([
+        _app_win(1, process="chrome.exe", title="OpenCode"),
+        _app_win(2, process="opencode-desktop.exe"),
+        _app_win(3, process="opencode-desktop"),
+    ])
+    assert [w["hwnd"] for _score, w in ranked] == [2, 3]
+
+
+def test_an_invisible_app_window_is_not_a_target():
+    assert terminal_focus._rank_app_windows([_app_win(1, visible=False)]) == []
+
+
+def test_the_window_showing_the_run_beats_a_bare_one():
+    ranked = terminal_focus._rank_app_windows(
+        [_app_win(1, title="OpenCode", order=0),
+         _app_win(2, title="OpenCode - my-project", order=1)],
+        ["my-project"],
+    )
+    assert ranked[0][1]["hwnd"] == 2
+
+
+def test_focus_app_window_reports_a_missing_app(monkeypatch):
+    monkeypatch.setattr(terminal_focus, "supported", lambda: True)
+    monkeypatch.setattr(terminal_focus, "_list_windows", lambda: [])
+    result = terminal_focus.focus_app_window({})
+    assert result["focused"] is False
+    assert "not running" in result["reason"]
+
+
+def test_focus_app_window_raises_the_app(monkeypatch):
+    monkeypatch.setattr(terminal_focus, "supported", lambda: True)
+    monkeypatch.setattr(terminal_focus, "_list_windows",
+                        lambda: [_app_win(55, title="OpenCode")])
+    monkeypatch.setattr(terminal_focus, "_process_name",
+                        lambda pid: "opencode-desktop.exe")
+    monkeypatch.setattr(terminal_focus, "_activate",
+                        lambda hwnd: ("setforegroundwindow", True))
+    result = terminal_focus.focus_app_window({})
+    assert result == {"focused": True, "hwnd": 55, "method": "setforegroundwindow",
+                      "title": "OpenCode", "ambiguous": False}

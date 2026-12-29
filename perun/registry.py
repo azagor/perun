@@ -149,7 +149,7 @@ def update_project(slug: str, **fields: Any) -> dict[str, Any] | None:
         "name", "path", "root", "kind", "description", "tags", "model",
         "agent", "agent_models", "favorite", "enabled", "hidden", "color",
         "manifest", "manifest_path", "manifest_loaded_at",
-        "git_remote", "git_branch", "git_provider", "ide",
+        "git_remote", "git_branch", "git_provider", "ide", "chat_surface",
     }
     sets = {k: v for k, v in fields.items() if k in allowed}
     if "agent_models" in sets:
@@ -1330,6 +1330,7 @@ def create_run(run_uid: str, project_id: int, prompt: str, *,
                session_pk: int | None = None, opencode_session_id: str = "",
                model: str = "", model_explicit: bool = False,
                agent: str = "", standalone: bool = False,
+               surface: str = "tui",
                options: dict[str, Any] | None = None,
                coroutine_id: int | None = None,
                coroutine_cycle_id: str = "",
@@ -1341,12 +1342,14 @@ def create_run(run_uid: str, project_id: int, prompt: str, *,
             """INSERT INTO runs
                (run_uid,project_id,session_pk,opencode_session_id,prompt,
                 model,model_explicit,agent,status,created_at,standalone,run_options,
+                surface,
                 coroutine_id,coroutine_cycle_id,coroutine_iteration,
                 coroutine_fire_key,coroutine_trigger)
-               VALUES (?,?,?,?,?,?,?,?, 'queued', ?, ?, ?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?, 'queued', ?, ?, ?, ?,?,?,?,?,?)""",
             (run_uid, project_id, session_pk, opencode_session_id, prompt,
              model, int(bool(model_explicit)), agent, now_iso(),
              int(bool(standalone)), json.dumps(options or {}),
+             str(surface or "tui"),
              coroutine_id, coroutine_cycle_id, int(coroutine_iteration),
              coroutine_fire_key, coroutine_trigger),
         )
@@ -1371,6 +1374,7 @@ def update_run(run_uid: str, **fields: Any) -> None:
                "started_at", "ended_at", "output", "error",
                "admitted_at", "reply_sent_at", "lease_epoch", "pid",
                "coroutine_outcome", "coroutine_accounted_at",
+               "surface", "app_open_at",
                "terminal_id", "terminal_owner"}
     sets = {k: v for k, v in fields.items()
             if k in allowed and not (k == "error" and not str(v or "").strip())}
@@ -1451,7 +1455,7 @@ def list_active_runs() -> list[dict[str, Any]]:
                       r.model, r.model_explicit, r.agent,
                       r.session_pk, r.opencode_session_id,
                       r.started_at, r.admitted_at, r.reply_sent_at, r.standalone,
-                      r.pid,
+                      r.pid, r.surface, r.app_open_at,
                       p.slug AS project_slug, p.name AS project_name,
                       p.path AS project_path
                FROM runs r JOIN projects p ON p.id = r.project_id

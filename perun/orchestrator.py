@@ -1688,12 +1688,14 @@ class Orchestrator:
         return True
 
     def _standalone_gone(self, run: dict[str, Any]) -> bool:
-        """Whether a standalone TUI run's terminal is gone.
+        """Whether a standalone chat is gone (its terminal closed, an app run aged out).
 
         The persisted pid is authoritative when present: a live pid means the
         terminal is still open (keep the card lit), a dead one means it closed
-        while Perun was away. Without a pid (older rows) fall back to the age
-        window so a card can never stay "working" forever.
+        while Perun was away. Without a pid - an app run, or an older TUI row -
+        fall back to the age window so a card can never stay "working" forever.
+        An app run's window may hold many chats, so its session has no process to
+        check and the bound is the only honest signal Perun has.
         """
         pid = int(run.get("pid") or 0)
         if pid:
@@ -1734,9 +1736,11 @@ class Orchestrator:
             if uid in live:
                 continue
             if run.get("standalone"):
-                # No session to observe; sweep only when the terminal is gone.
+                # No session to observe; sweep only when the surface is gone.
                 if self._standalone_gone(run):
-                    self._mark_interrupted(uid, "TUI session ended")
+                    ended = ("app session ended" if str(run.get("surface") or "tui") == "app"
+                             else "TUI session ended")
+                    self._mark_interrupted(uid, ended)
                     result["interrupted"].append(uid)
                 continue
             if run["status"] != "running" or not run.get("admitted_at"):

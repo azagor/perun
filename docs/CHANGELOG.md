@@ -4,6 +4,27 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+### Added
+
+* **A project's chat can open in the OpenCode app.** The desktop app is now a
+  first-class chat surface next to a terminal and the VS Code terminal: a project
+  chooses it under **Chat surface** (an empty choice inherits the new
+  `Settings.default_chat_surface`), and **Run** then creates the OpenCode session
+  and records the run exactly as the TUI path does - `runs.surface = "app"` - so
+  usage, the live tail and Stop all work. Nothing is spawned: the app's plugin
+  opens that session's tab (`Tabs.Open`, no extra capability), and Perun marks the
+  request pending (`runs.app_open_at`) until a window acks it, which is what keeps
+  a later poll from reopening a tab the operator closed. A surface that cannot work
+  right now degrades to a terminal **with a reason** instead of a dead button:
+  `vscode` without a link, `app` without the installed executable.
+* **Focus and Stop understand the app.** Focus on an app run raises the OpenCode
+  window (attribution is the process name - Perun never spawned it, so there is no
+  marker and no pid), Stop interrupts the session's turn and leaves the window
+  open, and `/api/app/focus` covers the third case: chat the operator started
+  *inside* the app, which `/api/runs/active` reports as `app_sessions` so the card
+  stops calling that project idle. `/api/runs/active` also reports
+  `app_available`; the caret menu offers "Run in the OpenCode app" only when it is.
+
 ### Fixed
 
 * **The PerunChat bridge is a machine-wide singleton.** Telegram gives its bridge

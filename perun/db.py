@@ -764,6 +764,9 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("work_paused_by", "TEXT DEFAULT ''"),
         # VS Code integration (v0.14): link, workspace path, edit-follow mode.
         ("ide", "TEXT DEFAULT '{}'"),
+        # Which surface opens this project's chat ("tui", "vscode", "app").
+        # Empty means inherit ``Settings.default_chat_surface``.
+        ("chat_surface", "TEXT DEFAULT ''"),
     ],
     "runs": [
         ("model_explicit", "INTEGER DEFAULT 0"),
@@ -794,6 +797,12 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         # A TUI hosted by the VS Code companion reports its terminal id and pid.
         ("terminal_id", "TEXT DEFAULT ''"),
         ("terminal_owner", "TEXT DEFAULT ''"),
+        # Where the chat lives: "tui" (a terminal Perun opened), "app" (a session
+        # the OpenCode desktop app shows). Focus and Stop both branch on it.
+        ("surface", "TEXT DEFAULT 'tui'"),
+        # When Perun asked the app to show an app run's session. The plugin acks
+        # it once the tab is open, so a closed tab is never reopened by a poll.
+        ("app_open_at", "TEXT DEFAULT ''"),
     ],
     # Per-session token/cost snapshot from the OpenCode service. A session total
     # is authoritative, so it is stored (overwritten), never accumulated.
@@ -1017,7 +1026,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
 # Bump whenever SCHEMA or the _ADDED_COLUMNS/_REMOVED_COLUMNS tables change, so
 # startup can tell "migrations already ran" from "fresh upgrade needed" without
 # guessing from table introspection alone.
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 
 def init_db() -> None:

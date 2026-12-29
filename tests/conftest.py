@@ -117,6 +117,19 @@ def _no_docs_runs_in_tests(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_opencode_presence(monkeypatch):
+    """``/api/runs/active`` must not ask this machine's OpenCode service.
+
+    The app-presence probe asks the service which sessions are running so a chat
+    started inside the desktop app can light its card. In a test that finds
+    whatever the developer happens to be running - including this checkout's own
+    chat - so it is off unless a test turns it on and injects a fake client
+    (``tests/test_app_surface.py``).
+    """
+    monkeypatch.setenv("PERUN_APP_PRESENCE", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_perunchat_bridge_in_tests(monkeypatch):
     """The app lifespan must never dial the PerunChat gateway from a test.
 
