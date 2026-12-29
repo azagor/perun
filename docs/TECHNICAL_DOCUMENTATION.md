@@ -143,9 +143,9 @@ can all write concurrently.
 
 | Table | Purpose | Notes |
 |---|---|---|
-| `projects` | registry | `slug` unique, `path` unique, `root`, `kind` ∈ {opencode,git,dir}, `favorite`, `enabled`, `model`, `agent`, `agent_models` (JSON map of agent id → model id), `color`, `manifest` (JSON snapshot), `manifest_path`, `manifest_loaded_at`, `git_remote`, `git_branch`, `git_provider`, `last_seen_at` |
+| `projects` | registry | `slug` unique, `path` unique, `root`, `kind` ∈ {opencode,git,dir}, `favorite`, `enabled`, `model`, `agent`, `agent_models` (JSON map of agent id → model id), `color`, `chat_surface` ("" = inherit `Settings.default_chat_surface`, else `tui`/`vscode`/`app`), `manifest` (JSON snapshot), `manifest_path`, `manifest_loaded_at`, `git_remote`, `git_branch`, `git_provider`, `last_seen_at` |
 | `sessions` | Perun's record of OpenCode sessions | `opencode_session_id`, `title`, `status`, `message_count`, `last_error` |
-| `runs` | one agent invocation | `run_uid` unique, `status` ∈ {queued,running,done,failed,cancelled,timeout,provider_error}, `model` (resolved), `model_explicit` (1 whenever a model was resolved and is forwarded as `--model`), `agent`, `prompt`, `exit_code`, `output`, `error`; coroutine attribution in `coroutine_id`, `coroutine_cycle_id`, `coroutine_iteration`, `coroutine_fire_key` (unique), `coroutine_trigger`, `coroutine_outcome`, `coroutine_accounted_at` |
+| `runs` | one agent invocation | `run_uid` unique, `status` ∈ {queued,running,done,failed,cancelled,timeout,provider_error}, `model` (resolved), `model_explicit` (1 whenever a model was resolved and is forwarded as `--model`), `agent`, `prompt`, `exit_code`, `output`, `error`; `standalone` + `pid` for a chat Perun opened rather than spawned, `surface` (`tui`/`app` - where it lives, which Focus and Stop branch on), `app_open_at` (set while the app still has to show the session tab, cleared by the ack); coroutine attribution in `coroutine_id`, `coroutine_cycle_id`, `coroutine_iteration`, `coroutine_fire_key` (unique), `coroutine_trigger`, `coroutine_outcome`, `coroutine_accounted_at` |
 | `tasks` | reusable per-project tasks | `kind` (default `prompt`), `prompt`, `tools`/`skills` (JSON arrays), `enabled`, `sort_order`; re-runnable presets surfaced in the dashboard |
 | `coroutines` | durable scheduled/event-triggered agent jobs | trigger (`interval`/`cron`/`once`/`manual`/`event`), `next_fire_epoch`, parked `next_cycle_epoch`, prompt/model/agent, loop and safety caps, `event_source`/`event_room_id`, room-result flags, status (`active`/`paused`/`stopped`/`completed`/`failed`) |
 | `coroutine_events` | durable event inbox | `source`, unique `dedupe_key`, `room_id`, `sender`, JSON `payload`, `handled_at`, `expires_at` |
@@ -169,12 +169,13 @@ can all write concurrently.
 Column additions after the first release are applied idempotently by
 `db._ADDED_COLUMNS` (`manifest`, `manifest_path`, `manifest_loaded_at`, `git_*`,
 `runs.model_explicit`, `runs.admitted_at`/`reply_sent_at`/`lease_epoch`/
-`standalone`/`pid`/`run_options`, `sessions.tokens_*`/`cache_read`/`cost_usd`/
+`standalone`/`pid`/`run_options`, `runs.surface`/`app_open_at`,
+`projects.chat_surface`, `sessions.tokens_*`/`cache_read`/`cost_usd`/
 `usage_at`/`usage_models`, `doc_chunks.embedded_hash`, `projects.agent_models`), so
 existing databases migrate in place. Columns retired in v0.6.4 (`projects.instructions`,
 `projects.instructions_path`) are dropped idempotently by `db._REMOVED_COLUMNS` on next start, so
 fresh and upgraded schemas converge. Instruction text is never stored in the database.
-`db.SCHEMA_VERSION` (currently `21`) is written to `PRAGMA user_version` on every
+`db.SCHEMA_VERSION` (currently `28`) is written to `PRAGMA user_version` on every
 start, so future non-additive migrations can tell what already ran.
 
 **Why `project_id=0` for global facts:** SQLite treats `NULL`s as distinct, so a
@@ -798,6 +799,28 @@ service (`OpenCodeAPI.ready`), so a Focus click never blocks on CLI discovery.
 `/api/runs/active` carries `focus_supported` so other platforms never render a
 dead button.
 
+**The OpenCode app is the third surface.** A project's chat opens in a terminal
+(`tui`), the linked VS Code terminal (`vscode`), or the desktop app (`app`).
+`perun/chat_surface.py` resolves it - the project's `chat_surface`, then a legacy
+`ide.launch_mode == "vscode-terminal"` link, then `Settings.default_chat_surface`,
+then `tui` - and **downgrades a surface that cannot work to `tui` with a reason**
+(a link that does not exist, an app that is not installed), because a dead Run
+button is worse than an honest fallback. `POST /api/runs/app` records the run
+exactly like the TUI path (`standalone`, the created `opencode_session_id`, usage
+attribution) plus `surface="app"`, and spawns nothing: the app's plugin opens the
+session's tab, and `runs.app_open_at` keeps the request pending until a window
+acks it (`POST /api/runs/{uid}/app-open`), so a closed tab is never reopened by a
+poll. Focus then raises the app window - attribution is the process name
+(`opencode-desktop.exe`), since Perun never spawned it and there is no marker or
+pid - and Stop **interrupts the session's turn** through the OpenCode API,
+marking the run `cancelled` while leaving the window open. A chat the operator
+started inside the app is not a run at all; `/api/runs/active` reports it in
+`app_sessions` (mapped to a project through the session's `location.directory`)
+so the card shows the project as working and offers Focus for it
+(`POST /api/app/focus`). That probe is `PERUN_APP_PRESENCE=0`-gated and cached
+for 3 s, and the test suite disables it outright: no test may ask whatever
+OpenCode service the developer happens to be running.
+
 | event | meaning |
 |---|---|
 | `queued` / `start` | accepted / process launched |
@@ -1098,12 +1121,15 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 | POST | `/api/discover` | scan roots & register |
 | GET | `/api/discover/scan` | dry-run scan |
 | GET | `/api/runs` | recent runs (`?project=`, `?conversations=1` to keep only orchestrator chat conversations — no PerunChat room turn, coroutine fire, TUI terminal or docs session) |
-| GET | `/api/runs/active` | queued/running runs joined with their project (the live storm layer) |
+| GET | `/api/runs/active` | queued/running runs joined with their project (the live storm layer) plus `app_sessions` - chat the operator is running inside the OpenCode app, which is not a run but must light its card - `projects`, `blocking`, `focus_supported` and `app_available` |
 | POST | `/api/runs` | start a headless run `{project,prompt?,model?,agent?,session_pk?}`; `project` is optional and defaults to the orchestrator; an omitted `prompt` uses a default starter prompt; a `session_pk` from another project is refused with 400 |
-| POST | `/api/runs/tui` | create a lightweight `running` run record for an externally-launched TUI session `{project,prompt?,model?,agent?,opencode_session_id?,session_pk?}`; a `session_pk` from another project is refused with 400 |
+| POST | `/api/runs/tui` | create a lightweight `running` run record for an externally-launched TUI session `{project,prompt?,model?,agent?,opencode_session_id?,session_pk?}` (`runs.surface="tui"`); a `session_pk` from another project is refused with 400 |
+| POST | `/api/runs/app` | the same record for a chat the OpenCode app shows (`runs.surface="app"`), refused with 400 when the app executable is not installed; Perun creates the OpenCode session and nothing else - the app's plugin opens the tab |
+| POST | `/api/runs/{run_uid}/app-open` | the app's window reports whether it opened that run's session tab; `{opened:true}` clears `runs.app_open_at`, a refusal keeps it pending so a later window can show it |
 | GET | `/api/runs/{run_uid}` | run status/output |
-| POST | `/api/runs/{run_uid}/cancel` | cancel a headless run **and** terminate a tracked TUI/terminal session; the run is always offered to the tracker, so a restarted server still closes the terminal from `runs.pid` + its `PERUN_RUN_UID` marker |
-| POST | `/api/runs/{run_uid}/terminal/focus` | raise/restore the terminal window hosting a tracked TUI run (marker-verified pid, Windows + `psutil`); the console handle names the window first (pseudoconsole owner = the Windows Terminal window), with the window/title search as fallback; expected misses return `{focused:false, reason}` and a refused foreground switch flashes the taskbar button |
+| POST | `/api/runs/{run_uid}/cancel` | cancel a headless run **and** terminate a tracked TUI/terminal session; an app run is interrupted through the OpenCode service and `cancelled` - the app window is never killed; the run is always offered to the tracker, so a restarted server still closes the terminal from `runs.pid` + its `PERUN_RUN_UID` marker |
+| POST | `/api/runs/{run_uid}/terminal/focus` | raise the window hosting a run: a tracked TUI terminal (marker-verified pid, Windows + `psutil`; the console handle names the window first, window/title search as fallback), or, for `surface="app"`, the OpenCode window (attribution is the process name - Perun never spawned it). Expected misses return `{focused:false, reason}` and a refused foreground switch flashes the taskbar button |
+| POST | `/api/app/focus` | raise the OpenCode app for chat Perun did not start (no run to attribute) |
 | POST | `/api/runs/{run_uid}/finish` | finalize a TUI run record (e.g. user closed the window manually) |
 | POST | `/api/runs/{run_uid}/kill` | terminate the tracked terminal/TUI process for a run and finalize it |
 | GET | `/api/runs/{run_uid}/stream` | **SSE** run events |
@@ -1978,6 +2004,7 @@ Command Palette → *Workspaces: Manage Workspace Trust*). The companion's
 |---|---|---|
 | GET | `/api/vscode/status` | CLI detection, extension heartbeat/version, linked count, connected clients |
 | POST | `/api/projects/{slug}/vscode/link` | Generate the workspace and persist `projects.ide` |
+| POST | `/api/projects/{slug}/chat-surface` | Choose where the project's chat opens `{surface: ""|"tui"|"vscode"|"app"}`; empty inherits `Settings.default_chat_surface`; `vscode` without a link and `app` without the installed executable are refused with the remedy, and the answer carries `resolved` |
 | POST | `/api/projects/{slug}/vscode/unlink` | Clear the link; delete only a Perun-managed workspace |
 | POST | `/api/projects/{slug}/vscode/open` | Fixed-argv `code --reuse-window` (or `--goto file:line`) |
 | POST | `/api/vscode/ticket` | `X-Perun-Token` → single-use 30 s ticket bound to project + workspace |
@@ -3136,6 +3163,7 @@ a few seconds and lists all 37 tools.
 | `host` / `port` | `127.0.0.1` / `8760` | dashboard bind |
 | `default_model` / `default_agent` | `""` | fallbacks **only for the control plane**; ordinary projects fall back to OpenCode's own defaults when these are empty |
 | `orchestrator_model` / `orchestrator_agent` | `""` | control-plane (orchestrator) model/agent, outranking the global default |
+| `default_chat_surface` | `tui` | where a project with no `chat_surface` of its own opens its chat: `tui` (a terminal Perun opens and tracks), `vscode` (the linked companion's terminal, degrading to `tui` when the project is not linked) or `app` (the OpenCode desktop app, degrading to `tui` when its executable is not installed) |
 | `max_concurrent_runs` | `3` | orchestrator semaphore |
 | `run_timeout` | `1800` | seconds per run |
 | `ollama_host` | `http://127.0.0.1:11434` | embeddings provider |

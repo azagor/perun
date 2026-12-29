@@ -410,6 +410,7 @@ perun/                     the Python package
   registry.py              projects / sessions / runs / activity / dependencies / bridge links
   control.py               the always-present orchestrator (control plane)
   routing.py               deterministic project/action router (advisory, never authoritative)
+  chat_surface.py          where a project's chat opens: terminal, VS Code, or the OpenCode app
   projects.py              shared project creation (wizard + MCP)
   scaffold.py              scaffold a new project directory from the dashboard wizard
   memory.py                unified facts + doc-chunk store + search

@@ -137,6 +137,16 @@ Console → pick project → (optional) pick session / model / agent → type pr
 the run ends with a `[status]` line and the button re-enables. The project card
 and session list refresh automatically.
 
+Where the chat *opens* is a property of the project, not of the button: a
+terminal Perun opens and tracks, the linked VS Code terminal, or the OpenCode
+desktop app. A project that never chose inherits the Settings default, and a
+surface that cannot work right now (VS Code not linked, app not installed)
+degrades to a terminal **with a reason** rather than a Run that opens nothing.
+The card is honest about which one it is: **Stop** closes the terminal it
+opened, or - for an app session - interrupts the turn and leaves your window
+alone, and **Focus** raises the window that actually holds the chat, including
+one you started in the app yourself.
+
 ### Install a specialist roster (optional, reversible)
 Settings → **Agent roster** lists the divisions with their agent counts.
 Installing writes **one pinned snapshot** into the global agents directory, so a

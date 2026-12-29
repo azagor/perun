@@ -313,6 +313,15 @@ with `python -m perun project-roots --add <name> <path>`.
   restart, so suppressing Stop for standalone runs reverted an active card to Run
   and invited a second session — that was a real regression. Keep the decision in
   that module (it is unit-tested) instead of hardcoding a button.
+* **A chat's surface is a property of the project.** `projects.chat_surface`
+  (empty = inherit `Settings.default_chat_surface`) resolves through
+  `perun/chat_surface.py` to `tui`, `vscode` or `app`; a value that cannot work
+  (VS Code not linked, app not installed) degrades to `tui` **with a reason**,
+  never a Run that silently opens nothing. An app run is `standalone` with
+  `surface='app'` and no pid: Focus raises the app window (attribution is the
+  process name - Perun never spawned it), Stop **interrupts the session** and
+  never kills the app, and `runs.app_open_at` stays pending until the plugin acks
+  the opened tab, so a poll can never reopen a tab the operator closed.
 * **Operator-directed room asks are durable.** A room message that names the
   operator creates a `room` attention item **even when Perun also answers** — a
   task like "register these two checks" must not live only in the chat scroll.

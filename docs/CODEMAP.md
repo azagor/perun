@@ -1167,6 +1167,27 @@ Raise the terminal window that hosts a run's TUI session (the card's Focus butto
 * Activation restores the window, calls the user32 foreground API, retries via
   a thread-input attach, then falls back to SwitchToThisWindow; when Windows
   still refuses, the taskbar button is flashed (reported as `method: "flash"`).
+* `focus_app_window(run)` is the app surface's half: it raises the
+  the desktop app's window (`opencode-desktop`). Perun never spawned the app, so there is no
+  marker and no pid to attribute - the process name **is** the evidence, and
+  raising the wrong app would be visible and harmless. `_rank_app_windows` is the
+  pure ranking (a window already showing the run's session title or the project
+  name wins, then z-order); several app windows are reported as `ambiguous`.
+
+### `perun/chat_surface.py`
+Which surface opens a project's chat: `tui` (a terminal Perun tracks), `vscode`
+(the linked companion's terminal) or `app` (the OpenCode desktop app).
+* `resolve(project, default_surface, app_available=...)` -> `{surface, source,
+  reason}`. The ladder is the project's `chat_surface`, then a legacy
+  `ide.launch_mode == "vscode-terminal"` link, then the machine-wide
+  `default_chat_surface` setting,
+  then `tui`. A surface that cannot work - `vscode` without a link, `app` without
+  the executable - **degrades to `tui` with a reason**, so the dashboard never
+  offers a Run that cannot open anything. Pure (no I/O), so the whole ladder is
+  unit-tested.
+* `normalize()` accepts every stored spelling (`external-terminal`,
+  `vscode-terminal`, `desktop-app`, `opencode`, ...). `app_path()` is the only
+  probe: `PERUN_APP_EXE`, then the per-user install directory, then `PATH`.
 
 ### `perun/session_runner.py`
 Durable run execution: the prompt is admitted to an OpenCode session and observed
@@ -2670,6 +2691,18 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   MCP tools appearing only when its server is configured, and both `tool`/
   `tools` spellings. The regression it locks down: three archived skills were
   asserted as built-in and advertised, while the two OpenCode ships were missed.
+* `test_chat_surface.py` - the surface ladder (project choice, legacy VS Code
+  link, settings default, terminal) and every downgrade: a `vscode` choice
+  without a link, an `app` choice without the installed executable, every stored
+  spelling, and a malformed `projects.ide` not crashing a Run.
+* `test_app_surface.py` - the app as a chat surface end to end: `/api/runs/app`
+  records `surface="app"` with the created session and a pending
+  `app_open_at`, the ack clears it and a refusal keeps it, an app run is refused
+  when the executable is missing, Focus calls the app-window path instead of the
+  terminal one, Stop **interrupts** the session rather than killing a process
+  (and says "not running" when there is nothing to interrupt), `/api/runs/active`
+  reports chat started inside the app as `app_sessions`, and the settings and
+  project endpoints expose/validate the surface.
 * `test_skill_create.py` - the one path that makes a skill: project versus global
   placement, the id rules that keep it inside the skills directory (`../evil`,
   spaces, uppercase, a separator, a leading dot or dash), the required
@@ -2828,8 +2861,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `test_js_card_controls.py` - runs `node --test web/js/card_controls.test.js`,
   asserts `card_controls.js` loads before `perun.js`, that `perun.js` keeps
   no hardcoded Run button, and that it uses the module's Focus and
-  `visibleRuns` gates (with safe fallbacks for a stale cached module); skips
-  when `node` is unavailable.
+  `visibleRuns` gates (with safe fallbacks for a stale cached module); the suite
+  also pins the surface rules: an app run's Stop title, Focus for an app run
+  without a pid, Focus for a chat started inside the app, `surfaceOf` defaulting
+  to a terminal for rows written before the column, and `resolveSurface`
+  following the service's ladder and downgrades; skips when `node` is unavailable.
 * `test_js_session_pick.py` - runs `node web/js/session_pick.test.js` and asserts
   `session_pick.js` loads before `perun.js`; skips when `node` is unavailable.
 * `test_js_skills_view.py` - runs `node --test web/js/skills_view.test.js`, asserts
