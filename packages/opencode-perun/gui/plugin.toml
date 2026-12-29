@@ -1,0 +1,7 @@
+id = "perun"
+name = "Perun"
+version = "0.2.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Perun overseer: project status, active runs, live run tail, attention and spend"
+capabilities = ["server-rpc"]

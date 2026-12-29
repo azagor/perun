@@ -6,6 +6,29 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Added
 
+* **Perun has a desktop plugin (`packages/opencode-perun`, prototype).** One package
+  with two halves: a server part inside the OpenCode server that is the only thing
+  holding a Perun token, and a window part that draws a session-scoped panel —
+  project, paused state, active runs, 24 h spend, the open attention inbox and a
+  live tail of the run this session owns — plus a title-bar item and a `/perun`
+  command. One capability (`server-rpc`); the token is read per call from
+  `<PERUN_HOME>/api-token` and never crosses into the renderer.
+* **The panel updates by push, with the poll as the net.** The server half emits
+  `state` (≤4 Hz) and `run.tail` (150 ms windows) as RPC events; the window half
+  subscribes with `Server.OnEvent("rpc.perun.…")` and coalesces them into one
+  refresh. Verified against a live 2.6.7 server: `rpc.perun.state` frames arrive on
+  `/api/event`. Subscriptions are live-only, so a 30 s reconcile stays and the panel
+  shows `live` vs `polling` instead of hiding which path is working.
+* **The inbox can be answered without leaving the app.** `attentionReply` posts to
+  Perun's own `/api/attention/{id}/reply` with Perun's token, guard and audit —
+  the plugin's single mutation, and one that changes nothing in OpenCode. Refusals
+  (`that ask is gone`, `already answered`, `needs its API token`) come back as a
+  sentence in the panel. The agent-facing `perun_*` tools stay read-only on purpose:
+  an agent must not answer a question asked of the operator.
+* **A run tail that drains instead of peeking.** `cursor` returns only newer lines,
+  oldest first, so a throttled reader never loses output; 400-line rings are budgeted
+  apart from sockets (8 kept, 2 live), and a tail that stops says why - `ended`,
+  `evicted`, `unknown-run`, `unreachable`.
 * **A project's chat can open in the OpenCode app.** The desktop app is now a
   first-class chat surface next to a terminal and the VS Code terminal: a project
   chooses it under **Chat surface** (an empty choice inherits the new
@@ -27,6 +50,13 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **The plugin could not survive Perun being down at startup.** The reconcile timer
+  lived inside `openStream()`, which returned early when Perun was not yet resolved:
+  a machine that booted before Perun left the plugin with no loop at all, answering
+  "offline" from a snapshot taken at startup until the app was restarted. The loop
+  is unconditional now, and the offline branch drops the dead client and stream so a
+  later pass can resolve a new one. A test starts the service against a closed port,
+  starts Perun on that port, and asserts the plugin notices without anybody asking.
 * **The PerunChat bridge is a machine-wide singleton.** Telegram gives its bridge
   a referee — `getUpdates` answers HTTP 409 to a second poller — but the PerunChat
   gateway simply opens another socket, so two bridges as the same agent answered
@@ -42,6 +72,18 @@ All notable changes are recorded here. Single source of truth for release notes.
   cannot open a window in which another process becomes the agent, and the claim
   is retried once because reading the status probes the same mutex and would
   otherwise refuse a start against a lock nobody owns.
+* **The plugin's title bar said `Perun off` until its panel was opened.** The
+  snapshot starts `offline`, and the only thing that refreshed it was the panel's
+  `render` (or a command), so a window that never opened the panel showed "Perun
+  off" about a perfectly healthy Perun. The first read and the 30 s reconcile now
+  start with the window, and `show()` is re-evaluated after the signal fires (the
+  host's documented behaviour), so the pill reads `Perun` / `Perun · working` /
+  `Perun · waiting` without a click.
+* **An explicit `PERUN_URL` is now the whole discovery list.** Falling back to
+  `config.json` and then port 8760 after the operator named a URL could silently
+  reach a *different* Perun - and made "Perun is down" untestable on a machine
+  running one. A wrong address now says offline instead of answering from the
+  wrong instance.
 
 ## v0.22.10
 

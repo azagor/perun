@@ -1,0 +1,25 @@
+{
+  "name": "opencode-perun",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Perun for OpenCode Desktop: session-anchored panel, runs, attention, usage.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "src",
+    "gui"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "node tools/typecheck.mjs",
+    "check": "node tools/check-syntax.mjs && node tools/typecheck.mjs && node --test \"test/*.test.ts\"",
+    "smoke": "node bin/perun-status.ts"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "latest"
+  }
+}
