@@ -60,6 +60,8 @@ export interface PerunAttentionItem {
   project_slug?: string;
   created_at?: string | number;
   status?: string;
+  /** The buttons the card offers (`{label, id?}`), when it offers any. */
+  options?: Array<{ label?: string; id?: string; value?: string }>;
 }
 
 export interface PerunCheck {

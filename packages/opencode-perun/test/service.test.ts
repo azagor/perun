@@ -78,6 +78,8 @@ interface FakePerun {
   lastToken: () => string;
   /** What the operator answered, empty until Perun accepted a reply. */
   lastAnswer: () => string;
+  /** The choice that reached Perun, as `<option>|<confirm>`. */
+  lastChoice: () => string;
   /** What the window reported for an app run's tab, null until it reported. */
   appOpened: () => boolean | null;
 }
@@ -86,6 +88,8 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
   let lastToken = "";
   let open = true;
   let answered = "";
+  /** The choice that reached Perun: `<option>|<confirm>`, empty until one did. */
+  let chosen = "";
   /** An app run Perun is waiting to have shown, until the ack clears it. */
   let appPending = true;
   let appOpened: boolean | null = null;
@@ -107,6 +111,23 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
         answered = String(JSON.parse(body || "{}").text ?? "");
         open = false;
         json(res, { ok: true, item: { id, status: "answered" } });
+      });
+      return;
+    }
+
+    if (req.method === "POST" && /^\/api\/attention\/\d+\/choose$/.test(path)) {
+      const id = Number(path.split("/")[3]);
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        if (id !== 7) {
+          res.writeHead(404, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ detail: "attention item not found" }));
+        }
+        const payload = JSON.parse(body || "{}");
+        chosen = `${String(payload.option ?? "")}|${payload.confirm === true}`;
+        open = false;
+        json(res, { ok: true, item: { id, status: "approved" } });
       });
       return;
     }
@@ -168,6 +189,7 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
                 body: "Reply yes; token=s3cret",
                 target_kind: "project",
                 target_id: "demo",
+                options: [{ id: "ship", label: "Ship it" }, { label: "Hold" }],
                 created_at: STARTED,
                 status: "open",
               },
@@ -221,6 +243,7 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
     lastToken: () => lastToken,
     /** What the operator said, so the test can prove the body reached Perun. */
     lastAnswer: () => answered,
+    lastChoice: () => chosen,
     appOpened: () => appOpened,
   };
 }
@@ -271,6 +294,8 @@ test("the service reads a live Perun, and the tail follows one run to its end", 
     assert.equal(inbox.items[0].body.includes("s3cret"), false, "the inbox body is redacted");
     assert.equal(inbox.items[0].link, `${url}/#/attention`);
     assert.equal(inbox.items[0].targetKind, "project");
+    assert.deepEqual(inbox.items[0].options, ["Ship it", "Hold"],
+      "a card's buttons reach the window as labels, so they can be pressed");
 
     conforms("checks", await service.checks({ slug: "demo" }));
 
@@ -353,6 +378,19 @@ test("the service reads a live Perun, and the tail follows one run to its end", 
     assert.equal((await service.attentionReply({ id: 7, text: "   " })).reason, "a reply needs text");
     assert.equal((await service.attentionReply({ id: 999, text: "hi" })).reason, "that ask is gone");
     assert.equal((await service.attentionReply({ id: 0, text: "hi" })).reason, "no attention item selected");
+
+    // A button choice travels the same way, with `confirm` only when the
+    // operator confirmed a persistent rule of their own.
+    const picked = await service.attentionChoose({ id: 7, option: "Hold", confirm: true });
+    conforms("attentionChoose", picked);
+    assert.deepEqual(picked, { ok: true, id: 7, closed: true, reason: "" });
+    assert.equal(fake.lastChoice(), "Hold|true");
+    assert.equal((await service.attentionChoose({ id: 7, option: "  " })).reason,
+      "a choice needs an option");
+    assert.equal((await service.attentionChoose({ id: 999, option: "approve" })).reason,
+      "that ask is gone");
+    assert.equal((await service.attentionChoose({ id: 0, option: "approve" })).reason,
+      "no attention item selected");
   } finally {
     service.stop();
     server.closeAllConnections?.();

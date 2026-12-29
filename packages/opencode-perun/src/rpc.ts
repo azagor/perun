@@ -44,9 +44,13 @@ const attentionSchema = {
     ageSeconds: num("age"),
     targetKind: str("typed target kind"),
     targetId: str("typed target id"),
+    options: {
+      type: "array",
+      items: str("a button label the card offers, when it offers one"),
+    },
     link: str("dashboard URL for this inbox, empty when Perun is unreachable"),
   },
-  required: ["id", "kind", "title", "body", "ageSeconds", "targetKind", "targetId", "link"],
+  required: ["id", "kind", "title", "body", "ageSeconds", "targetKind", "targetId", "options", "link"],
   additionalProperties: false,
 } as const;
 
@@ -95,6 +99,7 @@ export const PERUN_RPC = {
           spend: str("cost · tokens / window"),
           paused: { type: "array", items: { type: "string" } },
           detail: str("one line for the title bar"),
+          dashboard: str("the dashboard's inbox URL, empty when Perun is unreachable"),
           seq: num("monotonic snapshot sequence"),
           /**
            * App runs whose session tab Perun is waiting for this window to show.
@@ -117,7 +122,7 @@ export const PERUN_RPC = {
             },
           },
         },
-        required: ["status", "projects", "activeRuns", "attention", "spend", "paused", "detail", "seq", "appOpen"],
+        required: ["status", "projects", "activeRuns", "attention", "spend", "paused", "detail", "dashboard", "seq", "appOpen"],
         additionalProperties: false,
       },
     },
@@ -183,6 +188,38 @@ export const PERUN_RPC = {
         type: "object",
         properties: {
           ok: bool("Perun accepted the reply"),
+          id: num("attention id"),
+          closed: bool("the item left the open inbox"),
+          reason: str("why it was refused, empty on success"),
+        },
+        required: ["ok", "id", "closed", "reason"],
+        additionalProperties: false,
+      },
+    },
+    /**
+     * Pick one of a card's buttons instead of typing an answer.
+     *
+     * The same mutation as `attentionReply` (Perun's own endpoint, token, guard
+     * and audit), for the asks where text is the wrong instrument: a permission
+     * card decides allow/always/deny, a proposal approves or rejects, and a card
+     * with `options` means one of those labels. A persistent choice (`always`)
+     * needs `confirm`, which is the operator answering a second question.
+     */
+    attentionChoose: {
+      input: {
+        type: "object",
+        properties: {
+          id: num("attention id"),
+          option: str("the card's option (a label), or once/always/reject, or approve/reject"),
+          confirm: bool("the operator confirmed a persistent choice such as 'always'"),
+        },
+        required: ["id", "option"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: bool("Perun accepted the choice"),
           id: num("attention id"),
           closed: bool("the item left the open inbox"),
           reason: str("why it was refused, empty on success"),

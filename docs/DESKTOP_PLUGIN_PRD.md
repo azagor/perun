@@ -155,7 +155,7 @@ manifest, so the approval prompt visibly changes.
 
 ## 5. RPC contract (`src/rpc.ts`)
 
-Read-only methods in v1, extended only by the operator's own reports (`attentionReply`, `appOpenAck`);
+Read-only methods in v1, extended only by the operator's own reports (`attentionReply`, `attentionChoose`, `appOpenAck`);
 every one answers from the server part's cache (no per-call fan-out).
 
 | Method | Input | Output | Backing Perun call |
@@ -164,11 +164,12 @@ every one answers from the server part's cache (no per-call fan-out).
 | `projectFor` | `{directory, sessionID?}` | `{slug, name, paused, git?}` \| `null` | `GET /api/projects` |
 | `runs` | `{slug?, activeOnly?, limit?}` | `Run[]` | `GET /api/runs/active`, `/api/runs` |
 | `runTail` | `{runUid, cursor?, limit?}` | `{runUid, cursor, open, dropped, lines[]}` | `GET /api/runs/{uid}/stream` (server-side ring buffer) |
-| `attention` | `{slug?, limit?}` | `AttentionItem[]` | `GET /api/attention` |
+| `attention` | `{slug?, limit?}` | `AttentionItem[]` (id, title, redacted body, age, typed target, `options[]`, dashboard link) | `GET /api/attention` |
 | `checks` | `{slug}` | `Check[]` (name, last status, at) | `GET /api/projects/{slug}/checks` |
 | `recall` | `{query, slug?, k?}` | `{facts: Fact[]}` | `POST /api/memory/search` |
-| `overview` | `{}` | `{projects[], workPaused[], attentionCount, staleHeartbeat, appOpen[]}` | `/api/projects` + `/api/attention` + health |
+| `overview` | `{}` | `{projects[], workPaused[], attentionCount, staleHeartbeat, appOpen[], dashboard}` | `/api/projects` + `/api/attention` + health |
 | `attentionReply` | `{id, text}` | `{ok, id, closed, reason}` | `POST /api/attention/{id}/reply` (the operator's own answer) |
+| `attentionChoose` | `{id, option, confirm?}` | `{ok, id, closed, reason}` | `POST /api/attention/{id}/choose` (the card's buttons; `confirm` for a persistent choice, §23) |
 | `appOpenAck` | `{runUid, opened?, reason?}` | `{ok, runUid, reason}` | `POST /api/runs/{uid}/app-open` (the window's report, §22) |
 
 Events (server part → all clients):
@@ -358,7 +359,7 @@ Explicitly rejected designs: token in `localStorage`; a `?token=` query param; a
 | # | Decision | Alternative rejected |
 |---|---|---|
 | D1 | Server part owns all Perun I/O | token in renderer (credential in a UI sandbox) |
-| D2 | Read-only RPC in v1, extended only by the operator's own reports (`attentionReply`, `appOpenAck`) | full CRUD (approval surface without the pinned-hash view) |
+| D2 | Read-only RPC in v1, extended only by the operator's own reports (`attentionReply`, `attentionChoose`, `appOpenAck`) | full CRUD (approval surface without the pinned-hash view) |
 | D3 | One capability | `network` + direct REST (double transport, double auth) |
 | D4 | Plugin is a projection, not a control plane | reimplementing run/lease logic (two sources of truth) |
 | D5 | GUI + TUI share the RPC contract | separate clients per surface (drift) |
@@ -741,3 +742,50 @@ An explicit `PERUN_URL` is now the whole discovery list. Falling back to `config
 after the operator named a URL could reach a *different* Perun - and made "Perun is down" untestable on a
 machine running one (the plugin's own offline test failed for exactly that reason).
 
+
+---
+
+## 23. The whole window (2026-12-29, last)
+
+Asked to check whether the plugin showed everything it should, the answer was no, and not only in the
+places the README already admitted: the panel fetched an ask's redacted body, its typed target and its
+dashboard link, then drew a title and an age. The one action the panel exists for - answering - was the
+one it could not do honestly.
+
+### What was wrong
+
+* **The question was never shown.** `attention` returns `body` (server-redacted, 500 chars) and `link`;
+  the window's `InboxItem` did not even declare them.
+* **Every card got a "Reply" button.** Perun reads a typed answer to a permission card as a *rejection*
+  carrying the operator's reason, and refuses text on a proposal outright ("this one needs one of the
+  buttons"). Typing "allow" on a permission card denied it.
+* **Only the newest ask could be answered**, though three were listed.
+* **"+N more" counted the page it fetched** (five), not the inbox: twelve open asks read as "+2 more".
+* `overview.paused` listed other paused projects and nothing drew it.
+
+### What the window half is now
+
+| Surface | Reads | Does |
+|---|---|---|
+| panel (+ launcher card) | status, project, other paused projects, counts, spend, **checks**, inbox, tail | selects an ask, replies, chooses, opens the dashboard |
+| title bar | `overview.status` | opens the panel |
+| composer pill | status, this session's run, paused, open asks | opens the panel; absent when it has nothing to say |
+| settings page | the same snapshot | refresh, open the panel, open the dashboard; read-only |
+
+The answer controls follow the card, not a guess: a permission card gets **Allow once / Always allow /
+Deny** plus the text field (a typed answer is the denial with a reason), a proposal gets **Approve /
+Reject** and the sentence saying text cannot land, a card with `options` gets one button per label, and a
+plain ask gets the field. `Always allow` opens `Dialog.ConfirmAsync` first because Perun refuses a
+persistent choice without confirmation - a stray tap must not become a standing rule.
+
+Two contract additions carry it: `attention.options` (the card's own labels) and `attentionChoose`
+(`POST /api/attention/{id}/choose`, with `confirm`), plus `overview.dashboard` so the window never
+assembles a Perun URL itself. Both mutations keep the rule from §20: they change Perun, never OpenCode.
+
+### What is still not there
+
+The **TUI half** - OpenCode's terminal UI is a different runtime (its own plugin entry and components),
+not this package's `gui/`, and the terminal already gets Perun through the `perun_*` tools. A per-item
+dashboard deep link still has no route to point at (`#/attention` only), so the link opens the inbox.
+Everything else the README used to list as "not done yet" is built and type-checked; whether `render`
+paints is the one thing no test here can answer.

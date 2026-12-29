@@ -297,6 +297,10 @@ export class PerunService {
       spend: view.spend,
       paused: view.pausedProjects.slice(0, 20),
       detail: redact(view.detail),
+      // The dashboard's inbox URL, built here for the same reason attention
+      // links are: the window gets a URL it may open, never a Perun address it
+      // has to assemble.
+      dashboard: this.client ? `${this.client.baseUrl}/#/attention` : "",
       seq: this.state.seq,
       appOpen: appOpenRequests(this.state.activeRuns),
     };
@@ -350,6 +354,13 @@ export class PerunService {
         ageSeconds: Math.max(0, Math.round((now - (toEpoch(item.created_at) ?? now)) / 1000)),
         targetKind: String(item.target_kind ?? ""),
         targetId: String(item.target_id ?? ""),
+        // The card's own buttons. A permission or proposal card has none here:
+        // its choices are fixed, and the panel knows them by `targetKind`.
+        options: (Array.isArray(item.options) ? item.options : [])
+          .map((option) => String(
+            (option && (option.label ?? option.id ?? option.value)) ?? "",
+          ).trim())
+          .filter((label) => label !== ""),
         // Built here, not in the renderer: the UI gets a URL it may open, and it
         // never has to know how Perun's dashboard routes attention items.
         link: base ? `${base}/#/attention` : "",
@@ -515,6 +526,36 @@ export class PerunService {
     if (!this.client) return { ok: false, id, closed: false, reason: "Perun is not reachable" };
     try {
       await this.client.post(`/api/attention/${encodeURIComponent(String(id))}/reply`, { text });
+    } catch (error) {
+      return { ok: false, id, closed: false, reason: explainReply(error) };
+    }
+    await this.reloadAttention();
+    const stillOpen = this.state.attention.some((item) => Number(item.id) === id);
+    return { ok: true, id, closed: !stillOpen, reason: "" };
+  }
+
+  /**
+   * Pick one of a card's buttons.
+   *
+   * `attentionReply` cannot express "allow", "approve" or one of a card's own
+   * options: a typed answer to a permission card *is* a rejection, and a proposal
+   * refuses text outright. This is the same mutation through Perun's own
+   * `/choose` endpoint, with `confirm` for a persistent choice (`always`), which
+   * Perun requires so a stray tap cannot become a standing rule.
+   */
+  async attentionChoose(input: { id: number; option: string; confirm?: boolean }) {
+    const id = Number(input.id);
+    const option = String(input.option ?? "").trim();
+    if (!Number.isFinite(id) || id <= 0) {
+      return { ok: false, id: 0, closed: false, reason: "no attention item selected" };
+    }
+    if (!option) return { ok: false, id, closed: false, reason: "a choice needs an option" };
+    if (!this.client) return { ok: false, id, closed: false, reason: "Perun is not reachable" };
+    try {
+      await this.client.post(`/api/attention/${encodeURIComponent(String(id))}/choose`, {
+        option,
+        confirm: input.confirm === true,
+      });
     } catch (error) {
       return { ok: false, id, closed: false, reason: explainReply(error) };
     }

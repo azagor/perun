@@ -25,7 +25,7 @@ the panel — because a panel is a side tab, not a button the host invents.
 | `plugin.toml` is a valid manifest by the host's own rules | checked against `@opencode/plugin/gui-experimental/plugin.schema.json` (`additionalProperties: false`) |
 | The GUI export must point at **`plugin.toml`**, not the entry module | server log: `ignoring invalid ./gui-experimental export … Unsupported target: …/gui/init.ts`; resolution is cached per process, so the app has to be fully quit, not reloaded |
 | Push works: the plugin's own RPC events reach the event feed | `GET /api/event` on a live server → `rpc.perun.state` frames, types `rpc.<id>.<name>` |
-| Every method's output conforms to the contract on disk | live calls to `status`, `overview`, `attention`, `runTail`, `attentionReply`, `recall` validated against `PERUN_RPC` |
+| Every method's output conforms to the contract on disk | live calls to `status`, `overview`, `attention`, `runTail`, `attentionReply`, `attentionChoose`, `recall` validated against `PERUN_RPC` |
 | `X-Perun-Token` is required only for unsafe methods | `perun/server.py::_token_ok`, safe-method middleware |
 | Perun's run vocabulary is `queued·start·session·text·reasoning·tool·error·end` | `perun/orchestrator.py` publishes exactly these on `/api/runs/{uid}/stream` |
 
@@ -142,6 +142,40 @@ The title bar reads the same snapshot, and it is refreshed from window setup
 rather than from the panel's first render: a panel that was never opened used to
 leave it on `Perun off` about a healthy daemon.
 
+## Where it shows up
+
+Four surfaces, all reading one snapshot:
+
+- **The panel** (a side tab, also the launcher card in `+`): status, the project
+  this folder belongs to and any *other* paused project, counts and 24 h spend,
+  the project's declared checks with their last result, the operator inbox
+  (three rows, any of which can be picked with a click), the selected ask's body
+  and the controls that ask accepts, and the tail of the run this session owns.
+- **The title bar**: `Perun`, `Perun · working`, `Perun · waiting`, `Perun · no
+  reply`, `Perun off` — kept honest from window setup.
+- **The composer pill**: appears only when there is something to say about this
+  session (a run of ours, paused work, open asks) and opens the panel.
+- **Settings → Plugins → Perun**: the connection, the counts and the two exits
+  (the panel, the dashboard). Read-only on purpose: Perun's own configuration is
+  not a plugin's to change.
+
+## Answering an ask
+
+The inbox is where the panel does something rather than shows something, so it is
+the shape of the card that decides the controls:
+
+| card | what the panel offers |
+|---|---|
+| a permission request | **Allow once / Always allow / Deny**, plus a text field — Perun reads typed text as a *denial* carrying the reason, which is what the dashboard's own card says too |
+| a proposal | **Approve / Reject** only; text cannot land, and the panel says so instead of accepting it |
+| an ask with its own buttons | one button per label, plus the text field |
+| a plain ask | the text field |
+
+`Always allow` asks a second question first (`Dialog.ConfirmAsync`): Perun refuses
+a persistent choice without that confirmation, because a stray tap on "always" is
+a standing rule. Every card also offers **Open in dashboard** with the URL the
+server half builds — the window never assembles a Perun address itself.
+
 ## The run tail
 
 Perun streams a live run on `/api/runs/{uid}/stream`. The tail turns that into
@@ -172,13 +206,15 @@ node bin/perun-status.ts --tail
   `workspace-write`, `secrets` (`test/contract.test.ts`).
 - **The token never reaches the renderer**: `gui/**` may not contain `fetch(`,
   `X-Perun-Token` or `node:` imports (tested).
-- **One mutation, and it is the operator's**: `attentionReply` posts to Perun's own
-  `/api/attention/{id}/reply` with Perun's token, guard and audit. It changes nothing
-  in OpenCode — not a file, not a session, not a run — and the agent-facing
-  `perun_*` tools stay read-only, because an agent must not answer a question that
-  was asked of the operator. The second one has the same shape: `appOpenAck` tells
-  Perun a window opened a tab (see "Run from the dashboard" below), and the only
-  thing it changes is Perun's own pending flag.
+- **Three mutations, all the operator's, and all of them Perun's**: `attentionReply`
+  posts to Perun's own `/api/attention/{id}/reply`, `attentionChoose` to its
+  `/choose` (the card's buttons, with `confirm` for a persistent choice), and both
+  carry Perun's token, guard and audit. They change nothing in OpenCode — not a
+  file, not a session, not a run — and the agent-facing `perun_*` tools stay
+  read-only, because an agent must not answer a question that was asked of the
+  operator. The third has the same shape: `appOpenAck` tells Perun a window opened
+  a tab (see "Run from the dashboard" above), and it changes only Perun's own
+  pending flag.
 - **One timer**, in one function, plus one coalescer; push is the primary path (tested).
 - **Degrades honestly**: offline / not-Perun-on-this-port / stale heartbeat / frozen
   tail / no API token are five distinct states with five sentences, not a spinner.
@@ -194,12 +230,8 @@ node bin/perun-status.ts --tail
   `/perun`). If it opens blank, the fix is in those call signatures; if the launcher
   shows no card at all, pin `launcher` / `pane` explicitly instead of relying on the
   1.22 defaults.
-- Home card, composer pill, checks display, palette, TUI half, settings page.
-- **Answering is bound to the newest ask.** The panel lists three and the reply
-  field is the first one (with its body now shown); picking a different ask is a
-  real control, not a longer list, so it stays unbuilt. `attention.link` (the
-  dashboard URL the server builds for exactly this) is also unused until the panel
-  has a way to open one.
-- Attention `choose` (the "always" option needs a confirmation the panel has no place
-  for yet); a per-item dashboard deep link — the dashboard's router has no such
-  route (`#/attention` only), so the link stays a list link on purpose.
+- **The TUI half.** OpenCode's terminal UI is a different runtime from the desktop
+  window (its own plugin entry and components), so it is not this package's
+  `gui/`. The terminal still gets Perun through the agent-facing `perun_*` tools.
+- A per-item dashboard deep link — the dashboard's router has no such route
+  (`#/attention` only), so the link opens the inbox rather than one item.

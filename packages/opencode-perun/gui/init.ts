@@ -41,6 +41,8 @@ interface Overview {
   spend: string;
   paused: string[];
   detail: string;
+  /** The dashboard's inbox URL, built by the server half (empty offline). */
+  dashboard: string;
   seq: number;
   /** App runs waiting for this window to open their session tab. */
   appOpen: AppOpen[];
@@ -69,8 +71,16 @@ interface InboxItem {
   ageSeconds: number;
   targetKind: string;
   targetId: string;
+  /** The card's own buttons, when it offers any (permissions/proposals do not). */
+  options: string[];
   /** Dashboard URL for this inbox, built server-side (empty when offline). */
   link: string;
+}
+
+interface CheckItem {
+  name: string;
+  lastStatus: string;
+  lastRunAt: number | null;
 }
 
 interface TailLine {
@@ -95,6 +105,7 @@ const EMPTY: Overview = {
   spend: "",
   paused: [],
   detail: "connecting…",
+  dashboard: "",
   seq: 0,
   appOpen: [],
 };
@@ -130,6 +141,9 @@ export default plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout");
   const Tabs = ctx.GetService("Tabs");
   const Servers = ctx.GetService("Servers");
+  const System = ctx.GetService("System");
+  const Toast = ctx.GetService("Toast");
+  const Dialog = ctx.GetService("Dialog");
 
   const changed = ctx.CreateSignal();
   /** The reply field: host-owned text that survives a hot reload. */
@@ -138,6 +152,7 @@ export default plugin.defineWindow((ctx) => {
   let overview: Overview = EMPTY;
   let project: ProjectView = EMPTY_PROJECT;
   let inbox: InboxItem[] = [];
+  let checks: CheckItem[] = [];
   let tail: TailLine[] = [];
   let tailCursor = "";
   let tailRunUid = "";
@@ -145,6 +160,8 @@ export default plugin.defineWindow((ctx) => {
   let lastError = "";
   let lastPushAt = 0;
   let sending = false;
+  /** The ask being answered: 0 means "the newest one", which is the default. */
+  let selectedAsk = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   let coalesce: ReturnType<typeof setTimeout> | null = null;
   let inFlight = false;
@@ -192,6 +209,18 @@ export default plugin.defineWindow((ctx) => {
 
       const asked = await Server.RpcAsync(RPC, "attention", { limit: 5 });
       inbox = asked.ok && asked.json ? ((asked.json as { items?: InboxItem[] }).items ?? []) : [];
+      // A selected ask that was answered elsewhere must fall back to the newest.
+      if (selectedAsk && !inbox.some((item) => item.id === selectedAsk)) selectedAsk = 0;
+
+      // Checks are the project's own declared commands: the card shows their last
+      // result, which is the one thing about "is this project healthy" Perun
+      // already knows and the panel can answer without guessing.
+      if (project.slug) {
+        const passed = await Server.RpcAsync(RPC, "checks", { slug: project.slug });
+        checks = passed.ok && passed.json ? ((passed.json as { checks?: CheckItem[] }).checks ?? []) : [];
+      } else {
+        checks = [];
+      }
 
       // The tail follows the run this session owns: never an arbitrary global one,
       // because the panel is a session surface. The cursor is kept here so a poll
@@ -283,9 +312,15 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
-  /** Answer the top ask. The only call here that changes anything, and it is the operator's. */
+  /** The ask the answer controls target: the one selected, else the newest. */
+  function currentAsk(): InboxItem | undefined {
+    if (!inbox.length) return undefined;
+    return inbox.find((item) => item.id === selectedAsk) ?? inbox[0];
+  }
+
+  /** Answer the selected ask. The only call here that changes anything, and it is the operator's. */
   async function reply(text: string): Promise<void> {
-    const target = inbox[0];
+    const target = currentAsk();
     const body = text.trim();
     if (!target || !body || sending) return;
     sending = true;
@@ -295,6 +330,7 @@ export default plugin.defineWindow((ctx) => {
       const out = res.ok && res.json ? (res.json as { ok?: boolean; reason?: string }) : null;
       if (out?.ok) {
         replyEditor.SetText("");
+        selectedAsk = 0;
         lastError = "";
       } else {
         // A refusal is a state, not a crash: show Perun's own words.
@@ -305,6 +341,59 @@ export default plugin.defineWindow((ctx) => {
     } finally {
       sending = false;
       await refresh();
+    }
+  }
+
+  /**
+   * Pick one of a card's buttons.
+   *
+   * Text cannot express these: a typed answer to a permission card is a
+   * rejection, and a proposal refuses text. "Always" is a standing rule, so it
+   * asks the operator a second question first - Perun refuses it without that
+   * confirmation, and so does this.
+   */
+  async function choose(target: InboxItem, option: string): Promise<void> {
+    if (sending) return;
+    const persistent = option.trim().toLowerCase() === "always";
+    if (persistent) {
+      const yes = await Dialog.ConfirmAsync({
+        title: "Always allow this?",
+        body: "Perun records a standing rule for this project, not just this request.",
+        confirmLabel: "Always allow",
+      });
+      if (!yes) return;
+    }
+    sending = true;
+    changed.Fire();
+    try {
+      const res = await Server.RpcAsync(RPC, "attentionChoose", {
+        id: target.id, option, confirm: persistent,
+      });
+      const out = res.ok && res.json
+        ? (res.json as { ok?: boolean; reason?: string })
+        : null;
+      if (out?.ok) {
+        selectedAsk = 0;
+        lastError = "";
+        Toast.Success("Answered", short(target.title || target.kind));
+      } else {
+        lastError = out?.reason || String(res.error ?? "that choice was refused");
+      }
+    } catch (error) {
+      lastError = String((error as Error)?.message ?? error);
+    } finally {
+      sending = false;
+      await refresh();
+    }
+  }
+
+  /** Open a Perun page in the system browser: the server half builds the URL. */
+  function openDashboard(link: string): void {
+    if (!link) return;
+    try {
+      System.OpenExternal(link);
+    } catch (error) {
+      lastError = String((error as Error)?.message ?? error);
     }
   }
 
@@ -326,6 +415,8 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "perun",
     title: "Perun",
+    // The launcher card's second line: what opening this panel buys.
+    description: "This session's run, the operator inbox and the project's checks.",
     icon: "activity",
     render: (view: any, props: any) => {
       directory = String(props?.directory ?? directory ?? "");
@@ -336,15 +427,18 @@ export default plugin.defineWindow((ctx) => {
       startPolling();
       void refresh();
       const mode = live() ? "live" : "poll";
-      const target = inbox[0];
+      const target = currentAsk();
       return view.Memo(
         "perun-panel",
         [
           overview.seq,
           overview.status,
           project.slug,
+          project.paused ? 1 : 0,
           inbox.length,
           inbox[0]?.id ?? 0,
+          selectedAsk,
+          checks.map((check) => `${check.name}:${check.lastStatus}`).join(","),
           tail.at(-1)?.seq ?? 0,
           tailStop,
           mode,
@@ -365,6 +459,9 @@ export default plugin.defineWindow((ctx) => {
               }),
             ]),
             ui.text(projectLine(project), { size: 12, color: project.paused ? "status-warning" : "text-weak" }),
+            ...(otherPaused(project)
+              ? [ui.text(otherPaused(project), { size: 11, color: "status-warning" })]
+              : []),
             ui.text(overview.detail || "…", { size: 12, color: "text-weak" }),
             ui.col({ gap: 4 }, [
               row("projects", String(overview.projects)),
@@ -372,49 +469,27 @@ export default plugin.defineWindow((ctx) => {
               row("attention", String(overview.attention)),
               ...(overview.spend ? [row("spend 24h", overview.spend)] : []),
             ]),
-            ...(inbox.length ? [waitingOnYou(inbox, overview.attention)] : []),
-            ...(target
-              ? [
-                  // The question, not just its title: the panel's one action is
-                  // answering, and answering blind is a guess.
-                  ...(collapse(target.body)
-                    ? [ui.text(collapse(target.body), { size: 11, color: "text-weak" })]
-                    : []),
-                  // A proposal only accepts its own buttons, and a typed answer to
-                  // a permission card *is* a rejection - so say which one this is
-                  // instead of letting the label invite the wrong action.
-                  ...(target.targetKind === "proposal"
-                    ? [ui.text("a proposal needs its own buttons - decide it in the dashboard",
-                               { size: 11, color: "status-warning" })]
-                    : [
-                        ui.row({ gap: 6, align: "center" }, [
-                          ui.field({
-                            editor: replyEditor,
-                            placeholder: target.targetKind === "permission"
-                              ? "why this is denied…"
-                              : `answer ${short(target.title || target.kind)}`,
-                            size: "small",
-                            readOnly: sending,
-                            onSubmit: view.Handler((ev: any) => void reply(String(ev?.text ?? replyEditor.Text()))),
-                          }),
-                          ui.button({
-                            text: sending ? "Sending…" : actionLabel(target),
-                            size: "small",
-                            disabled: sending,
-                            onPress: view.Handler(() => void reply(replyEditor.Text())),
-                          }),
-                        ]),
-                      ]),
-                ]
-              : []),
+            ...(checks.length ? [checkList(checks)] : []),
+            ...(inbox.length ? [waitingOnYou(view, inbox, overview.attention)] : []),
+            ...(target ? [answerControls(view, target)] : []),
             ...(tail.length ? [liveTail(tail, tailStop)] : []),
             ...(lastError ? [ui.text(lastError, { size: 11, color: "status-danger" })] : []),
-            ui.row({ gap: 8 }, [
+            ui.row({ gap: 8, wrap: true }, [
               ui.button({
                 text: "Refresh",
                 size: "small",
                 onPress: view.Handler(() => void refresh()),
               }),
+              ...(overview.dashboard
+                ? [
+                    ui.button({
+                      text: "Dashboard",
+                      size: "small",
+                      variant: "ghost",
+                      onPress: view.Handler(() => openDashboard(overview.dashboard)),
+                    }),
+                  ]
+                : []),
             ]),
           ]),
       );
@@ -446,6 +521,100 @@ export default plugin.defineWindow((ctx) => {
     run: () => void refresh(),
   });
 
+  /**
+   * The composer pill: this session's state where the operator is already typing.
+   *
+   * `show` runs synchronously on every frame, so it reads the snapshot the poller
+   * filled instead of waiting on anything, and it stays out of the way: no pill
+   * when there is nothing to say about this session.
+   */
+  ctx.AddComposerPill({
+    id: "perun-status",
+    show: () => {
+      if (overview.status === "offline") return null;
+      const waiting = overview.attention;
+      const working = overview.status === "working";
+      if (!waiting && !working && !project.runUid && !project.paused) return null;
+      const label = waiting
+        ? `Perun \u00b7 ${waiting} waiting`
+        : working ? "Perun \u00b7 working" : "Perun";
+      return {
+        label,
+        icon: "activity",
+        tone: waiting ? "warning" : working ? "accent" : undefined,
+        title: "Perun",
+      };
+    },
+    run: () => {
+      mounted = true;
+      Layout.TogglePanel("perun");
+      void refresh();
+    },
+  });
+
+  /**
+   * Settings > Plugins > Perun.
+   *
+   * Read-only on purpose: nothing here changes Perun's configuration, it says
+   * what this window is connected to and offers the two exits (the panel, the
+   * dashboard). A plugin that edits the product's settings from its own page
+   * would be a second, hidden place to configure Perun.
+   */
+  ctx.AddSettingsPage({
+    id: "perun",
+    title: "Perun",
+    description: "What this window knows about Perun, and where to go next.",
+    icon: "activity",
+    render: (view: any) => view.Memo(
+      "perun-settings",
+      [overview.seq, project.slug ?? "", lastError].join(":"),
+      () =>
+        ui.col({ w: "full", pad: 12, gap: 10, fill: "bg-base" }, [
+          ui.row({ align: "center", gap: 8 }, [
+            ui.badge({ text: BADGE[overview.status] }),
+            ui.text(LABEL[overview.status], { size: 13, weight: "medium" }),
+          ]),
+          ui.text(overview.detail || "…", { size: 12, color: "text-weak" }),
+          ui.col({ gap: 4 }, [
+            row("projects", String(overview.projects)),
+            row("active runs", String(overview.activeRuns)),
+            row("attention", String(overview.attention)),
+            ...(overview.spend ? [row("spend 24h", overview.spend)] : []),
+            ...(project.slug ? [row("this folder", project.slug)] : []),
+          ]),
+          ui.text(
+            "The panel shows this session's run tail, the inbox and the project's checks; "
+            + "the title bar and the composer pill read the same snapshot.",
+            { size: 11, color: "text-weak" },
+          ),
+          ui.row({ gap: 8, wrap: true }, [
+            ui.button({
+              text: "Refresh",
+              size: "small",
+              onPress: view.Handler(() => void refresh()),
+            }),
+            ui.button({
+              text: "Open the panel",
+              size: "small",
+              variant: "ghost",
+              onPress: view.Handler(() => Layout.TogglePanel("perun")),
+            }),
+            ...(overview.dashboard
+              ? [
+                  ui.button({
+                    text: "Open the dashboard",
+                    size: "small",
+                    variant: "ghost",
+                    onPress: view.Handler(() => openDashboard(overview.dashboard)),
+                  }),
+                ]
+              : []),
+          ]),
+          ...(lastError ? [ui.text(lastError, { size: 11, color: "status-danger" })] : []),
+        ]),
+    ),
+  });
+
   return () => {
     mounted = false;
     if (timer) clearInterval(timer);
@@ -472,24 +641,162 @@ export default plugin.defineWindow((ctx) => {
     return clean.length > 28 ? `${clean.slice(0, 28)}…` : clean;
   }
 
-  /** The inbox, read-only until the operator types: the reply field is the action. */
-  function waitingOnYou(items: InboxItem[], total: number) {
+  /**
+   * The inbox: three rows, and any of them can be the one being answered.
+   *
+   * A list you can read but not pick from turns "answer the second ask" into
+   * "answer the first one first", which is why the press is on the row.
+   */
+  function waitingOnYou(view: any, items: InboxItem[], total: number) {
     const shown = items.slice(0, 3);
     // The count Perun knows, not the size of the page we fetched: with twelve
     // open asks the panel used to say "+2 more".
     const extra = Math.max(0, Math.max(total, items.length) - shown.length);
+    const active = currentAsk();
     return ui.col({ gap: 4 }, [
       ui.text("waiting on you", { size: 11, color: "text-weak", weight: "medium" }),
-      ...shown.map((item) =>
-        ui.row({ justify: "between", gap: 8 }, [
-          ui.text(`${item.title || item.kind}`, { size: 12 }),
-          ui.text(age(item.ageSeconds), { size: 11, color: "text-weak" }),
-        ]),
-      ),
+      ...shown.map((item) => {
+        const picked = active?.id === item.id;
+        return ui.row(
+          {
+            justify: "between", gap: 8, pad: 4, radius: 4,
+            fill: picked ? "surface-selected" : "bg-base",
+          },
+          {
+            key: `ask-${item.id}`,
+            onPress: view.Handler(() => { selectedAsk = item.id; changed.Fire(); }),
+          },
+          [
+            ui.text(`${picked ? "\u25b8 " : ""}${item.title || item.kind}`, {
+              size: 12, weight: picked ? "medium" : "regular",
+            }),
+            ui.text(age(item.ageSeconds), { size: 11, color: "text-weak" }),
+          ],
+        );
+      }),
       ...(extra
         ? [ui.text(`+${extra} more`, { size: 11, color: "text-weak" })]
         : []),
     ]);
+  }
+
+  /**
+   * The answer controls for one ask, in the shape that ask accepts.
+   *
+   * Text cannot express every decision: a permission card decides once/always/
+   * deny (a typed answer is a denial carrying the reason), a proposal only
+   * approves or rejects, and a card with options means one of those labels.
+   */
+  function answerControls(view: any, target: InboxItem) {
+    const body = collapse(target.body);
+    const options = choiceOptions(target);
+    return ui.col({ gap: 6 }, [
+      ...(body ? [ui.text(body, { size: 11, color: "text-weak" })] : []),
+      ...(options.length
+        ? [
+            ui.row({ gap: 6, align: "center", wrap: true },
+              options.map((option) =>
+                ui.button({
+                  key: `choose-${option.value}`,
+                  text: option.label,
+                  size: "small",
+                  variant: option.variant,
+                  disabled: sending,
+                  onPress: view.Handler(() => void choose(target, option.value)),
+                }))),
+          ]
+        : []),
+      ...(target.targetKind === "proposal"
+        ? [ui.text("the decision is the pair above; a written answer cannot land",
+                   { size: 11, color: "text-weak" })]
+        : [
+            ui.row({ gap: 6, align: "center" }, [
+              ui.field({
+                editor: replyEditor,
+                placeholder: target.targetKind === "permission"
+                  ? "why this is denied…"
+                  : `answer ${short(target.title || target.kind)}`,
+                size: "small",
+                readOnly: sending,
+                onSubmit: view.Handler((ev: any) => void reply(String(ev?.text ?? replyEditor.Text()))),
+              }),
+              ui.button({
+                text: sending ? "Sending…" : actionLabel(target),
+                size: "small",
+                variant: target.targetKind === "permission" ? "danger" : "primary",
+                disabled: sending,
+                onPress: view.Handler(() => void reply(replyEditor.Text())),
+              }),
+            ]),
+          ]),
+      ...(target.link
+        ? [
+            ui.button({
+              text: "Open in dashboard",
+              size: "small",
+              variant: "ghost",
+              onPress: view.Handler(() => openDashboard(target.link)),
+            }),
+          ]
+        : []),
+    ]);
+  }
+
+  /** A card's buttons: its own labels, or the fixed set its kind accepts. */
+  function choiceOptions(target: InboxItem): Array<{
+    label: string; value: string; variant: "outline" | "primary" | "danger";
+  }> {
+    if (target.targetKind === "permission") {
+      return [
+        { label: "Allow once", value: "once", variant: "outline" },
+        { label: "Always allow", value: "always", variant: "outline" },
+        { label: "Deny", value: "reject", variant: "danger" },
+      ];
+    }
+    if (target.targetKind === "proposal") {
+      return [
+        { label: "Approve", value: "approve", variant: "primary" },
+        { label: "Reject", value: "reject", variant: "danger" },
+      ];
+    }
+    return target.options.map((label) => ({ label, value: label, variant: "outline" }));
+  }
+
+  /** The project's declared checks: the one health signal Perun already holds. */
+  function checkList(items: CheckItem[]) {
+    return ui.col({ gap: 4 }, [
+      ui.text("checks", { size: 11, color: "text-weak", weight: "medium" }),
+      ...items.slice(0, 4).map((check) =>
+        ui.row({ justify: "between", gap: 8 }, [
+          ui.text(check.name, { size: 12 }),
+          ui.text(checkLine(check), { size: 11, color: checkTone(check) }),
+        ]),
+      ),
+    ]);
+  }
+
+  function checkLine(check: CheckItem): string {
+    const status = check.lastStatus || "never";
+    if (!check.lastRunAt) return status;
+    const seconds = Math.max(0, Math.round((Date.now() - check.lastRunAt) / 1000));
+    return `${status} \u00b7 ${age(seconds)} ago`;
+  }
+
+  function checkTone(check: CheckItem) {
+    const status = (check.lastStatus || "").toLowerCase();
+    if (status === "ok" || status === "passed") return "status-success";
+    if (status === "failed" || status === "timeout" || status === "error") return "status-danger";
+    return "text-weak";
+  }
+
+  /** Other projects whose autonomous work is paused: a fact this window must not hide. */
+  function otherPaused(current: ProjectView): string {
+    const others = overview.paused.filter((slug) => slug && slug !== current.slug);
+    if (!others.length) return "";
+    const shown = others.slice(0, 3).join(", ");
+    return others.length > 3
+      ? `work paused: ${shown} +${others.length - 3}`
+      : `work paused: ${shown}`;
   }
 
   function liveTail(lines: TailLine[], stop: string) {

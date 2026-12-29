@@ -27,8 +27,19 @@ All notable changes are recorded here. Single source of truth for release notes.
   `body`) and names the action for what Perun does with it: a typed answer to a
   permission card *is* a rejection carrying the operator's reason, so the button
   says so, and a proposal says it needs its own buttons instead of accepting text
-  that can never land. The agent-facing `perun_*` tools stay read-only on purpose:
-  an agent must not answer a question asked of the operator.
+  that can never land. Every card also offers **Open in dashboard** with the URL the
+  server half builds, and any of the three listed asks can be picked and answered
+  (the field is bound to the selection, not to the newest). The agent-facing
+  `perun_*` tools stay read-only on purpose: an agent must not answer a question
+  asked of the operator.
+* **The plugin shows up where you already are.** A **composer pill** above the
+  session's composer carries this window's state (`Perun · N waiting`,
+  `Perun · working`) and opens the panel, and it stays away when it has nothing to
+  say; **Settings → Plugins → Perun** shows the connection, the counts and the two
+  exits (panel, dashboard) without pretending to configure Perun. The panel also
+  lists the project's **declared checks** with their last result and names any
+  *other* project whose autonomous work is paused, and its launcher card says what
+  opening it buys.
 * **A run tail that drains instead of peeking.** `cursor` returns only newer lines,
   oldest first, so a throttled reader never loses output; 400-line rings are budgeted
   apart from sockets (8 kept, 2 live), and a tail that stops says why - `ended`,
