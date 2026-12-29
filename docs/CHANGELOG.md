@@ -23,7 +23,11 @@ All notable changes are recorded here. Single source of truth for release notes.
   Perun's own `/api/attention/{id}/reply` with Perun's token, guard and audit —
   the plugin's single mutation, and one that changes nothing in OpenCode. Refusals
   (`that ask is gone`, `already answered`, `needs its API token`) come back as a
-  sentence in the panel. The agent-facing `perun_*` tools stay read-only on purpose:
+  sentence in the panel. The panel shows the ask itself (the server-redacted
+  `body`) and names the action for what Perun does with it: a typed answer to a
+  permission card *is* a rejection carrying the operator's reason, so the button
+  says so, and a proposal says it needs its own buttons instead of accepting text
+  that can never land. The agent-facing `perun_*` tools stay read-only on purpose:
   an agent must not answer a question asked of the operator.
 * **A run tail that drains instead of peeking.** `cursor` returns only newer lines,
   oldest first, so a throttled reader never loses output; 400-line rings are budgeted

@@ -195,6 +195,11 @@ node bin/perun-status.ts --tail
   shows no card at all, pin `launcher` / `pane` explicitly instead of relying on the
   1.22 defaults.
 - Home card, composer pill, checks display, palette, TUI half, settings page.
+- **Answering is bound to the newest ask.** The panel lists three and the reply
+  field is the first one (with its body now shown); picking a different ask is a
+  real control, not a longer list, so it stays unbuilt. `attention.link` (the
+  dashboard URL the server builds for exactly this) is also unused until the panel
+  has a way to open one.
 - Attention `choose` (the "always" option needs a confirmation the panel has no place
   for yet); a per-item dashboard deep link — the dashboard's router has no such
   route (`#/attention` only), so the link stays a list link on purpose.

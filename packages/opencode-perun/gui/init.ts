@@ -64,9 +64,13 @@ interface InboxItem {
   id: number;
   kind: string;
   title: string;
+  /** The question itself, redacted and truncated by the server half. */
+  body: string;
   ageSeconds: number;
   targetKind: string;
   targetId: string;
+  /** Dashboard URL for this inbox, built server-side (empty when offline). */
+  link: string;
 }
 
 interface TailLine {
@@ -340,6 +344,7 @@ export default plugin.defineWindow((ctx) => {
           overview.status,
           project.slug,
           inbox.length,
+          inbox[0]?.id ?? 0,
           tail.at(-1)?.seq ?? 0,
           tailStop,
           mode,
@@ -367,24 +372,39 @@ export default plugin.defineWindow((ctx) => {
               row("attention", String(overview.attention)),
               ...(overview.spend ? [row("spend 24h", overview.spend)] : []),
             ]),
-            ...(inbox.length ? [waitingOnYou(inbox)] : []),
+            ...(inbox.length ? [waitingOnYou(inbox, overview.attention)] : []),
             ...(target
               ? [
-                  ui.row({ gap: 6, align: "center" }, [
-                    ui.field({
-                      editor: replyEditor,
-                      placeholder: `answer ${short(target.title || target.kind)}`,
-                      size: "small",
-                      readOnly: sending,
-                      onSubmit: view.Handler((ev: any) => void reply(String(ev?.text ?? replyEditor.Text()))),
-                    }),
-                    ui.button({
-                      text: sending ? "Sending…" : "Reply",
-                      size: "small",
-                      disabled: sending,
-                      onPress: view.Handler(() => void reply(replyEditor.Text())),
-                    }),
-                  ]),
+                  // The question, not just its title: the panel's one action is
+                  // answering, and answering blind is a guess.
+                  ...(collapse(target.body)
+                    ? [ui.text(collapse(target.body), { size: 11, color: "text-weak" })]
+                    : []),
+                  // A proposal only accepts its own buttons, and a typed answer to
+                  // a permission card *is* a rejection - so say which one this is
+                  // instead of letting the label invite the wrong action.
+                  ...(target.targetKind === "proposal"
+                    ? [ui.text("a proposal needs its own buttons - decide it in the dashboard",
+                               { size: 11, color: "status-warning" })]
+                    : [
+                        ui.row({ gap: 6, align: "center" }, [
+                          ui.field({
+                            editor: replyEditor,
+                            placeholder: target.targetKind === "permission"
+                              ? "why this is denied…"
+                              : `answer ${short(target.title || target.kind)}`,
+                            size: "small",
+                            readOnly: sending,
+                            onSubmit: view.Handler((ev: any) => void reply(String(ev?.text ?? replyEditor.Text()))),
+                          }),
+                          ui.button({
+                            text: sending ? "Sending…" : actionLabel(target),
+                            size: "small",
+                            disabled: sending,
+                            onPress: view.Handler(() => void reply(replyEditor.Text())),
+                          }),
+                        ]),
+                      ]),
                 ]
               : []),
             ...(tail.length ? [liveTail(tail, tailStop)] : []),
@@ -453,8 +473,11 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** The inbox, read-only until the operator types: the reply field is the action. */
-  function waitingOnYou(items: InboxItem[]) {
+  function waitingOnYou(items: InboxItem[], total: number) {
     const shown = items.slice(0, 3);
+    // The count Perun knows, not the size of the page we fetched: with twelve
+    // open asks the panel used to say "+2 more".
+    const extra = Math.max(0, Math.max(total, items.length) - shown.length);
     return ui.col({ gap: 4 }, [
       ui.text("waiting on you", { size: 11, color: "text-weak", weight: "medium" }),
       ...shown.map((item) =>
@@ -463,8 +486,8 @@ export default plugin.defineWindow((ctx) => {
           ui.text(age(item.ageSeconds), { size: 11, color: "text-weak" }),
         ]),
       ),
-      ...(items.length > shown.length
-        ? [ui.text(`+${items.length - shown.length} more`, { size: 11, color: "text-weak" })]
+      ...(extra
+        ? [ui.text(`+${extra} more`, { size: 11, color: "text-weak" })]
         : []),
     ]);
   }
@@ -491,6 +514,19 @@ export default plugin.defineWindow((ctx) => {
     if (seconds < 60) return `${seconds}s`;
     if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
     return `${Math.round(seconds / 3600)}h`;
+  }
+
+  /** What the button does, in the words of the card it answers. */
+  function actionLabel(target: InboxItem): string {
+    // Perun reads a typed answer to a permission card as a rejection carrying
+    // the operator's reason, so the button must not be called "Reply".
+    return target.targetKind === "permission" ? "Reject with this note" : "Reply";
+  }
+
+  /** One paragraph from a redacted body: a sidebar is not a page. */
+  function collapse(text: string): string {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    return clean.length > 160 ? `${clean.slice(0, 160)}…` : clean;
   }
 
   function stamp(at: number): string {
