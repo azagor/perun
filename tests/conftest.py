@@ -130,6 +130,27 @@ def _no_live_opencode_presence(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_opencode_model_probe(monkeypatch):
+    """A model save must never spawn the real ``opencode`` CLI from a test.
+
+    ``providers._available_models`` shells out to ``opencode models`` with ``cwd``
+    set to the project, and OpenCode records a project for every directory it is
+    started in - so each save in a test left a ``pytest-<n>`` entry in the
+    operator's own project list. Only the process call is shimmed: a test that
+    patches ``_available_models`` or ``providers.subprocess.run`` still gets what
+    it asked for (``tests/test_providers.py``).
+    """
+    from perun import providers
+
+    class _NoCli:
+        @staticmethod
+        def run(*_args, **_kwargs):
+            raise FileNotFoundError("opencode: never spawned from a test")
+
+    monkeypatch.setattr(providers, "subprocess", _NoCli)
+
+
+@pytest.fixture(autouse=True)
 def _no_perunchat_bridge_in_tests(monkeypatch):
     """The app lifespan must never dial the PerunChat gateway from a test.
 

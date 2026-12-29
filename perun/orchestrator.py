@@ -1539,6 +1539,11 @@ class Orchestrator:
                 # A TUI opened straight from the project card has no known session;
                 # while it is open the service does, so bind it once here.
                 if not str(run.get("opencode_session_id") or "").strip():
+                    if str(run.get("surface") or "tui") == "app":
+                        # Perun created that app session and knows its id; a
+                        # missing one is a failure to report, never an invitation
+                        # to adopt another chat's and bill its cost here.
+                        continue
                     self._bind_standalone_session(run)
                 if self.capture_usage(run["run_uid"]):
                     updated += 1

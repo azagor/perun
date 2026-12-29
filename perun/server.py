@@ -4039,6 +4039,15 @@ def _start_surface_run(payload: dict[str, Any], surface: str) -> dict[str, Any]:
         # Touch the session so a resumed chat becomes the newest for the next
         # Run (and the picker), not whichever machine run happened to finish last.
         _registry.update_session(session_pk, status="active")
+    if surface == "app" and not oc_sid:
+        # The window can only open a tab it can address. Without a session id an
+        # app run can never be shown, so it would sit pending until the stale
+        # sweep while the dashboard reported success - refuse it and say why.
+        raise HTTPException(
+            status_code=502,
+            detail=("could not create an OpenCode session for the app - "
+                    "is the OpenCode service running?"),
+        )
     _registry.create_run(
         run_uid, project["id"], prompt,
         model=model, model_explicit=bool(model),

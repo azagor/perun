@@ -215,3 +215,43 @@ def test_app_surface_needs_the_app(project, monkeypatch):
                           json={"surface": "app"})
     assert res.status_code == 400
     assert "not installed" in res.json()["detail"]
+
+
+def test_an_app_run_without_a_session_is_refused(project, fake_api, app_installed,
+                                                 monkeypatch):
+    """No session means no tab: a 502 beats a run nobody can ever open.
+
+    The window can only show a tab it can address, so an app run whose session
+    was never created would sit pending until the stale sweep while the
+    dashboard had already toasted success.
+    """
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("service down")
+
+    monkeypatch.setattr(fake_api, "create_session", boom)
+    with _client() as client:
+        res = client.post("/api/runs/app", json={"project": project["slug"]})
+    assert res.status_code == 502
+    assert "OpenCode session" in res.json()["detail"]
+    assert registry.list_runs(project["id"]) == []
+
+
+def test_an_app_run_never_adopts_another_chats_session(project, fake_api,
+                                                       monkeypatch):
+    """A missing app session is a failure to report, never a chat to guess.
+
+    ``_bind_standalone_session`` exists for a TUI Perun did not create. An app
+    run's session *is* Perun's, so binding a different chat would bill its cost
+    to this run.
+    """
+    from perun import opencode_api, orchestrator
+
+    registry.create_run("app_nosession", project["id"], "app run",
+                        standalone=True, surface="app")
+    registry.update_run("app_nosession", status="running")
+    fake_api.directory = project["path"]
+    fake_api.active = {"ses_someone_else": {"type": "running"}}
+    monkeypatch.setattr(opencode_api, "default_api", lambda: fake_api)
+    assert orchestrator.Orchestrator().refresh_open_usage() == 0
+    assert not (registry.get_run("app_nosession") or {}).get("opencode_session_id")

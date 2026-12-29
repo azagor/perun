@@ -1664,9 +1664,29 @@ def test_project_tasks_crud(client, tmp_path):
     assert client.post(f"/api/projects/{slug}/tasks", json={"kind": "prompt"}).status_code == 400
 
 
+class _NoOpenCode:
+    """Stands in for the OpenCode client a TUI run must not really need.
+
+    Reaching the real service from a test creates an actual session in the
+    pytest temp directory, and OpenCode records that directory as a project -
+    which is how the operator's own project list filled up with ``pytest-123``
+    entries. A TUI run only asks for a session id, so give it one.
+    """
+
+    def create_session(self, _directory, **_kwargs):
+        return {"id": "ses_test_no_service"}
+
+    def session_active(self, _session_id):
+        return False
+
+    def usage(self, _session_id, limit=100):
+        return {}
+
+
 def test_tui_run_lifecycle(client, tmp_path, monkeypatch):
     from perun import process_tracker
 
+    monkeypatch.setattr("perun.opencode_api.default_api", lambda: _NoOpenCode())
     fresh = process_tracker.ProcessTracker()
     monkeypatch.setattr(process_tracker, "TRACKER", fresh)
 
@@ -2818,9 +2838,10 @@ def test_telegram_jobs_dead_letter_is_inspectable_and_retryable(client):
     assert client.get("/api/telegram/jobs?state=bogus").status_code == 400
 
 
-def test_tui_run_endpoint_marks_the_run_standalone(client, tmp_path):
+def test_tui_run_endpoint_marks_the_run_standalone(client, tmp_path, monkeypatch):
     from perun import registry
 
+    monkeypatch.setattr("perun.opencode_api.default_api", lambda: _NoOpenCode())
     (tmp_path / "tui-proj").mkdir()
     project = registry.add_project("tui-proj", str(tmp_path / "tui-proj"), kind="dir")
 
@@ -2834,9 +2855,10 @@ def test_tui_run_endpoint_marks_the_run_standalone(client, tmp_path):
     assert row["standalone"] == 1
 
 
-def test_tui_runs_do_not_block_a_restart(client, tmp_path):
+def test_tui_runs_do_not_block_a_restart(client, tmp_path, monkeypatch):
     from perun import registry
 
+    monkeypatch.setattr("perun.opencode_api.default_api", lambda: _NoOpenCode())
     (tmp_path / "tui-guard").mkdir()
     project = registry.add_project("tui-guard", str(tmp_path / "tui-guard"), kind="dir")
     client.post("/api/runs/tui", json={"project": project["slug"]})
