@@ -386,6 +386,19 @@ with `python -m perun project-roots --add <name> <path>`.
   bot token; keep `telegram.PidLock` (a machine-global named mutex) as the guard
   and never start a second poller. `serve --bridge`, `perun bridge`, the optional
   `PerunBridge` logon task, and `Perun.cmd` must all defer to that lock.
+* **The PerunChat bridge is a singleton too, and has no referee.** The gateway
+  opens a second socket without complaint, so two bridges as the same agent both
+  answer and race over one reply. `PerunChatBridge.start()` claims its own
+  `telegram.PidLock` name (`_bridge_lock_name()`, namespaced by a case-normalised
+  `PERUN_HOME`) and a refused process must log and stay disconnected, never "try
+  anyway". The claim is retried once (`_CLAIM_RETRY_SECONDS`) because a status
+  read probes the same mutex for an instant; a second refusal is final for that
+  process, which recovers on the next settings save, key register, or restart.
+  `stop()` releases it; `restart()` keeps it, so a settings change cannot open a
+  window in which another process becomes the agent, and releases it only when
+  the bridge is disabled. Never start a bridge without going through `start()`,
+  never release the lock while the receive loop is about to reconnect, and never
+  trust the pid file without the mutex (a crashed Windows process leaves it).
 * **The bridge task is opt-in and installer-owned.** `PerunBridge` is created
   and repaired by `perun/installer.py` (`bridge_task_xml()` →
   `schtasks /Create /XML /F`) only when `--task` is passed, never by hand and

@@ -171,3 +171,22 @@ def test_narrow_cards_wrap_social_rows_instead_of_clipping():
     # ``small`` is the class the social rows use; only ``.sm`` was styled, so
     # every one of those buttons rendered at full size and widened the row.
     assert ".btn.sm, .btn.small {" in css
+
+
+def test_bridge_status_distinguishes_stopped_from_owned_elsewhere():
+    """`running: false` can also mean another Perun process owns the agent.
+
+    The bridge is a machine-wide singleton, so a healthy install can have this
+    process NOT running it. Labelling that "stopped" sends the operator hunting
+    for a fault; the status carries the lock so the page can say which it is.
+    """
+    src = _src()
+    assert "function bridgeStateText(st)" in src
+    assert "s.lock && s.lock.held_elsewhere" in src
+    assert "owned by another Perun process" in src
+    # The owner's pid, and a way out: a refused process never retries by itself.
+    assert "s.lock.held_by_pid" in src
+    assert "stop that process, or save any PerunChat setting to retry" in src
+    # Both bridge read-outs go through the helper.
+    assert "bridge: ${bridgeStateText(bridge)}" in src
+    assert "Bridge ${bridgeStateText(st)}. A room-event trigger fires only" in src

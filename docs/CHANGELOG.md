@@ -4,7 +4,23 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **The PerunChat bridge is a machine-wide singleton.** Telegram gives its bridge
+  a referee — `getUpdates` answers HTTP 409 to a second poller — but the PerunChat
+  gateway simply opens another socket, so two bridges as the same agent answered
+  every message twice and their room workers raced over one reply. `start()` now
+  claims the same kind of machine-global named mutex the Telegram bridge uses
+  (`telegram.PidLock`), namespaced by a case-normalised `PERUN_HOME` but under its
+  own name so the two pollers stay independent. A refused process logs why it is
+  not connecting instead of looking like a failed connection, and the lock is
+  reported on `/api/perunchat/bridge/status` with the holder's pid, where the
+  dashboard says "owned by another Perun process (pid …) — stop that process, or
+  save any PerunChat setting to retry" rather than "stopped". `stop()` releases
+  the lock for a replacement server, `restart()` keeps it so a settings change
+  cannot open a window in which another process becomes the agent, and the claim
+  is retried once because reading the status probes the same mutex and would
+  otherwise refuse a start against a lock nobody owns.
 
 ## v0.22.10
 

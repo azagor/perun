@@ -428,7 +428,10 @@ def test_on_frame_normalizes_null_sender(settings):
     assert frame2["sender"] == {}
 
 
-def test_status_exposes_agent_id(settings):
+def test_status_exposes_agent_id(settings, tmp_path, monkeypatch):
+    # Pin PERUN_HOME: `status` now probes the machine-wide bridge mutex, and a
+    # test must not touch the namespace a real Perun on this machine is using.
+    monkeypatch.setattr(config, "HOME", tmp_path)
     mock_orchestrator = MagicMock(settings=settings)
     bridge = PerunChatBridge(mock_orchestrator)
     bridge._agent_id = "perun-local"
@@ -1246,6 +1249,159 @@ def test_restart_starts_only_one_poller(bridge_env, monkeypatch):
     assert not first.is_alive()
 
     bridge.stop()
+
+
+def test_start_is_refused_while_another_process_holds_the_bridge_lock(
+    bridge_env, monkeypatch
+):
+    """Two bridges as one agent answer every message twice; the lock stops the second.
+
+    The Telegram bridge gets a referee for free (``getUpdates`` answers HTTP 409
+    to a second poller). The PerunChat gateway just opens another socket, so the
+    named mutex is the only thing that keeps one process answering.
+    """
+    from perun import perunchat_bridge as pb
+    from perun.telegram import PidLock
+
+    bridge, _orchestrator = bridge_env
+    monkeypatch.setattr(pb, "_ensure_opencode_agent", lambda: None)
+    # Stay alive until stop(), so `running` reflects the real receive loop.
+    monkeypatch.setattr(bridge, "_run", lambda: bridge._stop.wait(timeout=5))
+
+    other = PidLock(pb._bridge_lock_path(), name=pb._bridge_lock_name())
+    assert other.acquire()
+    try:
+        bridge.start()
+
+        assert bridge.running is False
+        assert bridge.lock_status["held_elsewhere"] is True
+        assert bridge.lock_status["held_by_this_process"] is False
+        # The holder recorded its pid, so the page can name the process to stop.
+        assert bridge.lock_status["held_by_pid"] == os.getpid()
+        assert bridge.status["lock"]["held"] is True
+    finally:
+        other.release()
+
+    bridge.start()
+
+    assert bridge.running is True
+    assert bridge.lock_status["held_by_this_process"] is True
+    assert bridge.lock_status["held_elsewhere"] is False
+    assert bridge.lock_status["held_by_pid"] == os.getpid()
+
+    bridge.stop()
+
+    assert bridge.lock_status["held"] is False
+    assert bridge.lock_status["held_by_pid"] is None
+
+
+def test_the_receive_loop_never_starts_without_the_lock(bridge_env):
+    """The invariant is enforced at the thread, not only at ``start()``.
+
+    ``start()`` claims first, so this branch is the belt to that braces: a
+    ``stop()`` that landed between the claim and the spawn leaves no lock, and a
+    receive loop starting anyway would be the second agent the lock exists to
+    prevent.
+    """
+    bridge, _orchestrator = bridge_env
+    ran = []
+    bridge._run = lambda: ran.append(True)
+
+    bridge._start_loop()
+
+    assert bridge._thread is None
+    assert bridge.running is False
+    assert ran == []
+    assert bridge.lock_status["held"] is False
+
+
+def test_clearing_the_key_on_restart_releases_the_lock(bridge_env, settings, monkeypatch):
+    """A disabled bridge must not sit on the lock and block the next process."""
+    from perun import perunchat_bridge as pb
+    from perun.telegram import PidLock
+
+    bridge, _orchestrator = bridge_env
+    monkeypatch.setattr(pb, "_ensure_opencode_agent", lambda: None)
+    bridge._run = lambda: bridge._stop.wait(timeout=5)
+
+    bridge.start()
+    held = bridge._instance_lock
+    assert held is not None and held.acquired
+
+    settings.perunchat_api_key = ""
+    bridge.restart()
+
+    assert held.acquired is False
+    assert bridge._instance_lock is None
+    assert bridge.lock_status["held"] is False
+    takeover = PidLock(pb._bridge_lock_path(), name=pb._bridge_lock_name())
+    assert takeover.acquire() is True
+    takeover.release()
+
+
+def test_restart_keeps_the_machine_lock_across_the_reconnect(bridge_env, monkeypatch):
+    """A restart is the same bridge: releasing the lock would open a gap to steal it."""
+    from perun import perunchat_bridge as pb
+    from perun.telegram import PidLock
+
+    bridge, _orchestrator = bridge_env
+    monkeypatch.setattr(pb, "_ensure_opencode_agent", lambda: None)
+    monkeypatch.setattr(bridge, "_run", lambda: bridge._stop.wait(timeout=5))
+
+    bridge.start()
+    held = bridge._instance_lock
+    assert held is not None and held.acquired
+
+    bridge.restart()
+
+    assert bridge._instance_lock is held
+    assert held.acquired
+    assert PidLock(pb._bridge_lock_path(), name=pb._bridge_lock_name()).acquire() is False
+
+    bridge.stop()
+
+    assert held.acquired is False
+    again = PidLock(pb._bridge_lock_path(), name=pb._bridge_lock_name())
+    assert again.acquire() is True
+    again.release()
+
+
+def test_a_disabled_bridge_never_takes_the_machine_lock(settings, tmp_path, monkeypatch):
+    from perun import perunchat_bridge as pb
+
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(pb, "_ensure_opencode_agent", lambda: None)
+    settings.perunchat_api_key = ""
+    bridge = PerunChatBridge(MagicMock(settings=settings))
+
+    bridge.start()
+
+    assert bridge._instance_lock is None
+    assert bridge.lock_status["held"] is False
+
+
+def test_the_bridge_lock_is_its_own_mutex(tmp_path, monkeypatch):
+    """Sharing the Telegram mutex would make the two bridges exclude each other."""
+    from perun import perunchat_bridge as pb
+    from perun.telegram import _default_mutex_name
+
+    monkeypatch.setattr(config, "HOME", tmp_path)
+
+    assert pb._bridge_lock_name().startswith("PerunChatAgentBridge-")
+    assert pb._bridge_lock_name() != _default_mutex_name()
+    assert pb._bridge_lock_path() == tmp_path / "perunchat_bridge.pid"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows paths are case-insensitive")
+def test_the_lock_name_ignores_the_case_of_the_home(tmp_path, monkeypatch):
+    """Two spellings of one home must not yield two mutexes — and two agents."""
+    from perun import perunchat_bridge as pb
+
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    original = pb._bridge_lock_name()
+    monkeypatch.setattr(config, "HOME", Path(str(tmp_path).upper()))
+
+    assert pb._bridge_lock_name() == original
 
 
 def test_heuristic_facts_extracts_identity_and_preferences(settings):

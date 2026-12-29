@@ -102,6 +102,25 @@ function toast(msg, kind = '') {
     setTimeout(() => t.remove(), 3600);
 }
 
+/* --------------------------------------------------- PerunChat bridge ---- */
+/**
+ * One phrase for "who is answering chat messages", from the bridge status.
+ *
+ * `running: false` alone reads as "stopped", but the PerunChat bridge is a
+ * machine-wide singleton: when another Perun process owns the agent, this one
+ * is up and healthy by design. Showing "stopped" there sends the operator
+ * looking for a fault that is not there.
+ */
+function bridgeStateText(st) {
+    const s = st || {};
+    if (s.running) return `running as ${s.agent_id || '—'}`;
+    if (s.lock && s.lock.held_elsewhere) {
+        const pid = s.lock.held_by_pid ? ` (pid ${s.lock.held_by_pid})` : '';
+        return `owned by another Perun process${pid} — stop that process, or save any PerunChat setting to retry`;
+    }
+    return 'stopped';
+}
+
 /* ------------------------------------------------------------- modal ---- */
 function modal(title, bodyNode, actions = []) {
     const root = $('#modal-root');
@@ -6556,7 +6575,7 @@ async function viewPerunChat() {
             const r = await api('/api/perunchat/status');
             const bridge = (await api('/api/perunchat/bridge/status')) || {};
             $('#pc-status').textContent = r.configured
-                ? `Gateway reachable: ${r.rest_base || r.endpoint}; bridge: ${bridge.running ? 'running as ' + (bridge.agent_id || '—') : 'stopped'}`
+                ? `Gateway reachable: ${r.rest_base || r.endpoint}; bridge: ${bridgeStateText(bridge)}`
                 : 'API key not configured';
         } catch (e) { $('#pc-status').textContent = 'Gateway unreachable: ' + e.message; }
     });
@@ -10715,7 +10734,7 @@ function openCoroutineWizard(existing, opts = {}) {
                     host.appendChild(dl);
                     const bridge = el('div', { class: 'meta' }, 'Checking the PerunChat bridge…');
                     api('/api/perunchat/bridge/status').then((st) => {
-                        bridge.textContent = st.running ? `Bridge running as ${st.agent_id || 'Perun'} · ${(st.rooms || []).length} room(s)` : 'Bridge is not running. Messages will not arrive until it is started.';
+                        bridge.textContent = st.running ? `Bridge running as ${st.agent_id || 'Perun'} · ${(st.rooms || []).length} room(s)` : `Bridge ${bridgeStateText(st)}. A room-event trigger fires only while a bridge is connected.`;
                     }).catch(() => { bridge.textContent = 'Bridge status unavailable.'; });
                     host.appendChild(bridge);
                     const mention = check('event_mention_only', 'Only when the message mentions @perun, @overseer, or an operator');

@@ -560,6 +560,12 @@ class PerunChatBridge:
         self._stop = threading.Event()
         self._ws: Optional[Any] = None
         self._lock = threading.RLock()
+        # The machine-wide single-instance lock claimed by ``start()`` (see
+        # ``_claim_instance``). A bridge that does not hold it must not connect:
+        # the gateway opens one socket per connection, so two bridges as the
+        # same agent both answer, and each room worker races the other.
+        self._instance_lock: Optional[Any] = None
+        self._lock_denied = False
         # Serialises load-modify-store on the write-ahead outbox (room workers and
         # the reconnect flush used to race and drop frames).
         self._outbox_lock = threading.RLock()
@@ -681,21 +687,128 @@ class PerunChatBridge:
             "running": self.running,
             "agent_id": self._agent_id,
             "rooms": self._rooms(),
+            "lock": self.lock_status,
         }
 
     def start(self) -> None:
         if not self.enabled:
             return
         _ensure_opencode_agent()
+        if not self._claim_instance():
+            return
+        self._start_loop()
+
+    def _start_loop(self) -> None:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
+                return
+            # A stop() that ran between the claim and here released the lock;
+            # starting the receive loop then would be a bridge with no lock.
+            lock = self._instance_lock
+            if lock is None or not lock.acquired:
                 return
             self._stop.clear()
             self._thread = threading.Thread(target=self._run, daemon=True)
             self._thread.start()
             self._start_proposal_poller()
 
+    def _claim_instance(self) -> bool:
+        """Take the machine-wide bridge lock, or record that another process has it.
+
+        The Telegram bridge gets a referee for free: ``getUpdates`` returns HTTP
+        409 to a second poller. The PerunChat gateway simply opens another
+        socket, so two bridges as the same agent both answer every message and
+        their room workers race over the same reply. The guard is the same one
+        the Telegram bridge uses -- a machine-global named mutex
+        (:class:`perun.telegram.PidLock`) -- namespaced by ``PERUN_HOME`` so two
+        homes stay independent while one home cannot run two bridges.
+
+        Idempotent: a bridge that already holds the lock keeps it, which is what
+        makes ``restart()`` reconnect without a gap another process could take.
+        """
+        with self._lock:
+            lock = self._instance_lock
+            if lock is not None and lock.acquired:
+                return True
+            from .telegram import PidLock
+
+            for attempt in (1, 2):
+                lock = PidLock(_bridge_lock_path(), name=_bridge_lock_name())
+                if lock.acquire():
+                    self._instance_lock = lock
+                    self._lock_denied = False
+                    return True
+                if attempt == 1:
+                    # One short retry. ``lock_status`` probes this same mutex and
+                    # holds its handle for an instant, so a start that lands in
+                    # that window is refused by a lock nobody owns; a real owner
+                    # keeps answering, so the second attempt still fails.
+                    time.sleep(_CLAIM_RETRY_SECONDS)
+            self._instance_lock = None
+            self._lock_denied = True
+        logger.warning(
+            "PerunChat bridge: another Perun process holds %s; this process "
+            "will not connect as the agent", _bridge_lock_path(),
+        )
+        return False
+
+    def _release_instance(self) -> None:
+        """Give up the machine-wide lock so another process can run the bridge.
+
+        The close happens under ``self._lock``: a ``start()`` that saw the old
+        mutex between the swap and the close would record a refusal for a lock
+        that is already free, and then never retry it.
+        """
+        with self._lock:
+            lock, self._instance_lock = self._instance_lock, None
+            self._lock_denied = False
+            if lock is None:
+                return
+            try:
+                lock.release()
+            except Exception:  # pragma: no cover - release is best effort
+                logger.debug("PerunChat bridge lock release failed", exc_info=True)
+
+    @property
+    def lock_status(self) -> Dict[str, Any]:
+        """Who owns the agent connection, for ``/api/perunchat/bridge/status``."""
+        lock = self._instance_lock
+        held_here = bool(lock is not None and lock.acquired)
+        held_elsewhere = False
+        if not held_here:
+            try:
+                from .telegram import PidLock
+
+                held_elsewhere = PidLock.is_held(
+                    _bridge_lock_path(), name=_bridge_lock_name()
+                )
+            except Exception:  # pragma: no cover - a probe must never fail a status read
+                held_elsewhere = False
+        owner_pid: Optional[int] = None
+        if held_here:
+            owner_pid = os.getpid()
+        elif held_elsewhere:
+            # Only trusted while the mutex is actually held: Windows drops the
+            # mutex when the owner dies, but leaves the pid file behind.
+            owner_pid = _lock_owner_pid()
+        return {
+            "path": str(_bridge_lock_path()),
+            "held": held_here or held_elsewhere,
+            "held_by_this_process": held_here,
+            "held_elsewhere": held_elsewhere,
+            "held_by_pid": owner_pid,
+            "refused": self._lock_denied,
+        }
+
     def stop(self) -> None:
+        try:
+            self._stop_loop()
+        finally:
+            # Releasing here is what lets a restarted or replaced server take
+            # the bridge; a denied start held nothing, so this is a no-op then.
+            self._release_instance()
+
+    def _stop_loop(self) -> None:
         self._stop.set()
         self._stop_proposal_poller()
         # Signal room workers to exit and wait for them so no reply is lost
@@ -842,7 +955,13 @@ class PerunChatBridge:
             self._save_proposal_poller_last_id(max_id)
 
     def restart(self) -> None:
-        self.stop()
+        """Reconnect with the current settings, keeping the machine-wide lock.
+
+        ``stop()`` frees the lock so a replacement process can take over; a
+        restart is the same bridge about to reconnect, and releasing here would
+        let another process become the agent during the gap.
+        """
+        self._stop_loop()
         # Wait for the receive loop to exit so we don't immediately reconnect
         # with stale settings. It wakes from ``_stop.wait`` immediately now, so
         # this no longer loses the race against a 60 s reconnect backoff.
@@ -851,6 +970,10 @@ class PerunChatBridge:
         with self._lock:
             self._thread = None if (self._thread is None
                                     or not self._thread.is_alive()) else self._thread
+        if not self.enabled:
+            # Nothing to connect: let another process (or a later enable) take it.
+            self._release_instance()
+            return
         self.start()
 
     def _configured_rooms(self) -> List[str]:
@@ -4273,6 +4396,51 @@ class PerunChatBridge:
 #: ``redact_for_room`` read it: a module that asked for the bridge before the
 #: server attached one used to raise ``NameError`` instead of answering "none".
 _BRIDGE: Optional[PerunChatBridge] = None
+
+
+#: Pause before the one retry of the machine-wide bridge claim. Reading
+#: ``/api/perunchat/bridge/status`` probes the same mutex and holds its handle for
+#: an instant, so a start that lands exactly then sees a lock nobody owns.
+_CLAIM_RETRY_SECONDS = 0.2
+
+
+def _bridge_lock_name() -> str:
+    """Machine-global mutex name for the PerunChat bridge.
+
+    Namespaced by ``PERUN_HOME`` exactly like the Telegram bridge's mutex, but
+    under its own name: sharing that name would make the two bridges mutually
+    exclusive, and they guard two independent pollers.
+
+    The home is normalised before hashing, so two processes that spell the same
+    directory with a different drive-letter case cannot end up on two mutexes and
+    both answer as the agent. The Telegram name keeps its un-normalised hash on
+    purpose: renaming it in a release would let an old and a new process each
+    hold "the" lock across an upgrade.
+    """
+    try:
+        home = os.path.normcase(str(config.HOME))
+        digest = hashlib.sha1(home.encode("utf-8")).hexdigest()[:12]
+    except Exception:  # pragma: no cover - defensive
+        digest = "default"
+    return f"PerunChatAgentBridge-{digest}"
+
+
+def _bridge_lock_path() -> Path:
+    """Pid file for the bridge lock, mirroring ``telegram.pid``."""
+    return config.HOME / "perunchat_bridge.pid"
+
+
+def _lock_owner_pid() -> Optional[int]:
+    """The pid the holder recorded in the lock file, or ``None`` if unreadable.
+
+    Callers must only use this while the mutex is really held: a process that
+    dies without ``release()`` leaves the file behind, so on its own it would
+    name a process that is long gone.
+    """
+    try:
+        return int(_bridge_lock_path().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
 
 
 def attach(orchestrator: "Orchestrator") -> PerunChatBridge:

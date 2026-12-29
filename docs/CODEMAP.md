@@ -1528,6 +1528,18 @@ Autonomous PerunChat chat participant for the Orchestrator.
   `restart()`; connects to the gateway via the configured API key,
   auto-joins `perunchat_auto_join` rooms, listens for incoming messages, and
   answers through `Orchestrator.run_and_wait()` with the chat system prompt.
+  **Machine-wide singleton:** `start()` claims `_bridge_lock_path()` under
+  `_bridge_lock_name()` — the same named mutex the Telegram bridge uses
+  (`telegram.PidLock`), namespaced by a case-normalised `PERUN_HOME` (so two
+  spellings of one home cannot yield two mutexes) but under its own name so the
+  two pollers stay independent. A second process is refused (`_claim_instance`,
+  after one retry for the status probe's transient handle) and logs why, instead
+  of running a bridge that answers every message twice; `status()` carries `lock`
+  (`held`, `held_by_this_process`, `held_elsewhere`, `held_by_pid` via
+  `_lock_owner_pid`, `refused`) for `/api/perunchat/bridge/status`. `stop()`
+  releases the lock for a replacement server; `restart()` keeps it, so a settings
+  change cannot open a window in which another process becomes the agent, and
+  releases it when the bridge is disabled.
   With the routing setting enabled, an addressed message is first checked by
   `_warn_cross_project()`: a mutating request for a different project is answered
   with one `[Routing]` notice (and a `routing_decision` activity row) instead of
@@ -2729,7 +2741,12 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   lifecycle, room auto-join, reply dedupe, the write-ahead outbox and its
   reconnect flush, empty-reply retry, typing/reply sequence-number monotonicity,
   private-room alias handling, memory fact extraction, the `perunchat`
-  agent installer, and external execution package reassembly.
+  agent installer, external execution package reassembly, and the machine-wide
+  lock (a refused second start, `restart()` keeping it, `stop()` releasing it,
+  a disabled bridge never claiming it, a restart after the key is cleared
+  releasing it, the receive loop never spawning without it, the mutex name
+  ignoring the case of the home, and the name not colliding with the Telegram
+  mutex).
 * `test_package_handoff.py` — safe ZIP pack/unpack/validate/apply, caps,
   traversal/symlink/duplicate rejection, and target-scoped apply.
 * `test_action_proposals.py` — proposal lifecycle, claim/revoke, expiry, and
