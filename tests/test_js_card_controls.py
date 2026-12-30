@@ -53,6 +53,26 @@ def test_perun_js_offers_the_focus_control_from_the_module():
     assert "focusControlSpec: () => null" in src
 
 
+def test_stopping_an_app_run_says_what_stop_actually_did():
+    """An app run has no process of ours; Stop interrupts its turn.
+
+    The card used to answer every Stop with "Stop requested", including on a chat
+    that was merely idle and had nothing to interrupt - which reads as a Stop that
+    did not work. The decision lives in card_controls.js and is unit-tested there;
+    this pins the wording the operator actually sees.
+    """
+    src = (JS_DIR / "card_controls.js").read_text(encoding="utf-8")
+    assert "body.via !== 'app'" in src
+    assert "Stopped the app session" in src
+    assert "That app chat was idle - Perun stopped tracking it" in src
+    # A refused interrupt is a failure, not a tidy stop.
+    assert "could not interrupt the session" in src
+    # perun.js asks the module instead of inventing its own answer.
+    page = (JS_DIR / "perun.js").read_text(encoding="utf-8")
+    assert "CardControls.stopOutcome(res)" in page
+    assert "res.via === 'app'" in page
+
+
 def test_perun_js_filters_presence_to_listed_projects():
     """Hidden projects must not light a card or appear in "Working now"."""
     src = (JS_DIR / "perun.js").read_text(encoding="utf-8")

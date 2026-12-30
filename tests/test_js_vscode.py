@@ -43,6 +43,16 @@ def test_the_surface_is_chosen_in_one_place_only():
     assert "launch_mode: ide.launch_mode || 'vscode-terminal'" in text
 
 
+def test_the_surface_card_describes_stop_for_the_chosen_surface():
+    """An app run has no process of ours; Stop interrupts its turn.
+
+    The card described Stop for a terminal only, which is the wrong promise for a
+    chat that opens in the OpenCode app.
+    """
+    text = _js()
+    assert "interrupts that session's turn and leaves every tab open" in text
+
+
 def test_a_stale_server_is_named_instead_of_a_405():
     """The dashboard is static files read per request; the API routes are fixed
     when the process starts. After an update the browser can therefore run a
@@ -56,20 +66,6 @@ def test_a_stale_server_is_named_instead_of_a_405():
     # The two surface calls are the ones an upgrade turns into a 405.
     assert "toast(staleServerMessage(e, 'chat surfaces'), 'err')" in text
     assert "staleServerMessage(e, 'the OpenCode app surface')" in text
-
-
-def test_stopping_an_app_run_says_what_stop_actually_did():
-    """An app run has no process of ours; Stop interrupts its turn.
-
-    The card used to answer every Stop with "Stop requested", including on a chat
-    that was merely idle and had nothing to interrupt - which reads as a Stop that
-    did not work. The surface card also described Stop for a terminal only.
-    """
-    text = _js()
-    assert "res.via === 'app'" in text
-    assert "Stopped the app session" in text
-    assert "That app chat was idle - Perun stopped tracking it" in text
-    assert "interrupts that session's turn and leaves every tab open" in text
 
 
 def test_the_run_flow_can_host_the_tui_in_vscode():
