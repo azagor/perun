@@ -15,8 +15,8 @@ Refuses to touch the database while OpenCode is running (the app or a TUI holds
 it), and never VACUUMs: reclaiming the file needs about as much free space as the
 database itself and is a separate, deliberate operation.
 
-    python cleanup_pytest_projects.py            # report only
-    python cleanup_pytest_projects.py --apply    # back up, then delete
+    python cleanup_opencode_pytest_projects.py            # report only
+    python cleanup_opencode_pytest_projects.py --apply    # back up, then delete
 """
 
 from __future__ import annotations
@@ -49,19 +49,33 @@ def _backup_dir() -> str:
     return os.path.join(home, "backups")
 
 
+#: This file's name, and the reason it is excluded: the script's own command line
+#: contains the word "opencode" (and so does the shell that launched it), so a
+#: name match alone would make the tool find *itself* and refuse `--apply` every
+#: time, telling the operator to close an app that was never open.
+_SELF_MARKER = "cleanup_opencode_pytest_projects"
+
+
 def _running_opencode() -> list[str]:
-    """Processes that would hold the store open, by name."""
+    """Processes that would hold the store open, by name (never this one)."""
     found: list[str] = []
     try:
         import psutil
     except Exception:  # pragma: no cover - psutil is installed with Perun
         return found
+    mine = os.getpid()
     for proc in psutil.process_iter(["name", "cmdline"]):
         try:
+            if int(proc.pid) == mine:
+                continue
             name = (proc.info.get("name") or "")
             cmdline = " ".join(proc.info.get("cmdline") or [])
             haystack = (name + " " + cmdline).lower()
-            if "opencode" in haystack and "cleanup_pytest_projects" not in haystack:
+            # The marker covers the invoking shell as well: running the script
+            # puts its own path in the parent's command line.
+            if _SELF_MARKER in haystack:
+                continue
+            if "opencode" in haystack:
                 found.append("%s (pid %s)" % (name or "?", proc.pid))
         except Exception:
             continue

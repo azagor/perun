@@ -3165,13 +3165,16 @@ def _app_sessions() -> list[dict[str, Any]]:
     for session_id in list(active)[:8]:
         try:
             info = api.session(session_id, timeout=1.0) or {}
+            directory = str((info.get("location") or {}).get("directory") or "").strip()
+            busy = int(((info.get("time") or {}).get("busy")) or 0)
         except Exception:
+            # A session that answers an unexpected shape is that chat's problem.
+            # This endpoint is polled by the dashboard *and* read by the restart
+            # guard, so one odd payload must never turn a poll into a 500.
             continue
-        directory = str((info.get("location") or {}).get("directory") or "").strip()
         project = registry.get_project_by_path(directory) if directory else None
         if not project:
             continue
-        busy = int(((info.get("time") or {}).get("busy")) or 0)
         out.append({
             "slug": project.get("slug") or "",
             "session_id": session_id,

@@ -240,6 +240,33 @@ def test_an_app_run_is_working_only_while_its_session_is(project, fake_api,
     assert busy["working_now"] is True
 
 
+def test_a_malformed_session_never_breaks_the_presence_poll(project, fake_api,
+                                                            monkeypatch):
+    """One odd session payload costs that chat, not the endpoint.
+
+    ``/api/runs/active`` is polled by the dashboard and read by the restart guard,
+    so a service that answers an unexpected shape (a string where an epoch is
+    expected) must not turn the whole poll into a 500.
+    """
+    monkeypatch.setenv("PERUN_APP_PRESENCE", "1")
+    fake_api.directory = project["path"]
+    fake_api.active = {"ses_odd": {"type": "running"}, "ses_fine": {"type": "running"}}
+    original = fake_api.session
+
+    def session(session_id, timeout=None):
+        if session_id == "ses_odd":
+            return {"location": {"directory": project["path"]},
+                    "time": {"busy": "not-a-number"}}
+        return original(session_id, timeout=timeout)
+
+    monkeypatch.setattr(fake_api, "session", session)
+    server._APP_SESSION_CACHE.update({"at": 0.0, "value": []})
+    with _client() as client:
+        res = client.get("/api/runs/active")
+    assert res.status_code == 200
+    assert [s["session_id"] for s in res.json()["app_sessions"]] == ["ses_fine"]
+
+
 def test_settings_says_whether_the_app_is_an_option(app_installed):
     with _client() as client:
         data = client.get("/api/settings").json()["settings"]
