@@ -24,6 +24,19 @@ test('availability names the reason a skill is hidden', () => {
     assert.equal(view.availability(catalog).label, 'not listed');
 });
 
+test('the source pill is dropped when the state pill says the same word', () => {
+    /* An archived row showed "archived" twice - once as its source, once as its
+       state - and the two pills, plus the group heading above them, squeezed the
+       skill id into a column three words wide. The state pill is the one that
+       explains what the word means for the model, so it is the one that stays. */
+    assert.equal(view.showSourceBadge(archived), false);
+    /* Everywhere else the two badges say different things. */
+    assert.equal(view.showSourceBadge(available), true);
+    assert.equal(view.showSourceBadge(denied), true);
+    assert.equal(view.showSourceBadge(bare), true);
+    assert.equal(view.showSourceBadge({ id: 'legacy', source: 'global' }), true);
+});
+
 test('a row from an older service is counted as unverified, not available', () => {
     /* Before 0.22.5 the API had no advertised/source fields. Labelling every
        such row "not listed" would be a fresh lie while the service is stale; so

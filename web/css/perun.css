@@ -186,7 +186,12 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
 
 /* ---------- skills & tools ---------- */
 /* Rows are a grid, not a table: the description is allowed to wrap and the
-   path is allowed to truncate, so a long Windows path never widens the card. */
+   path truncates, so a long Windows path never widens the card. The path sits
+   under the description and not in the action cell: a path has no natural
+   width, and a content-sized column holding one claimed two thirds of the row
+   - the description was left a column two words wide while four buttons hung
+   off the card. The action column now holds buttons only, so `auto` is bounded
+   by the widest label. */
 .skill-group-head { display: flex; align-items: center; gap: 10px; margin: 16px 0 6px; }
 .skill-group-head:first-of-type { margin-top: 6px; }
 .skill-row {
@@ -197,8 +202,14 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
     border-bottom: 1px solid var(--border);
 }
 .skill-row > span { min-width: 0; }
-.skill-desc { font-size: .84rem; line-height: 1.45; }
+/* The identity cell holds an id long enough to wrap and up to three pills; the
+   pills move to a second line instead of shrinking until their own text clips. */
+.skill-ident { flex-wrap: wrap; row-gap: 4px; align-items: center; gap: 8px; }
+.skill-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.skill-desc { font-size: .84rem; line-height: 1.45; overflow-wrap: anywhere; }
 .skill-path { font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A narrow row stacks, so the buttons wrap rather than leave the card. */
+.skill-actions { flex-wrap: wrap; row-gap: 6px; }
 .skill-detail pre.skill-body {
     margin: 10px 0 0;
     padding: 12px 14px;
@@ -212,9 +223,15 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
-@media (min-width: 900px) {
-    /* On a wide screen the row is one line: identity, description, then actions. */
-    .skill-row { grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 12px; }
+@media (min-width: 1100px) {
+    /* On a wide screen the row is one line: identity, description (with its
+       path beneath), then actions. 1100px is where three columns still leave
+       the description a readable width. */
+    .skill-row {
+        grid-template-columns: minmax(200px, 1.2fr) minmax(0, 2.6fr) auto;
+        align-items: center; gap: 12px;
+    }
+    .skill-actions { justify-content: flex-end; }
 }
 
 /* ---------- buttons ---------- */

@@ -1304,6 +1304,14 @@ function skillStateBadge(row) {
     return `<span class="badge ${esc(state.cls)}" title="${esc(state.title)}">${esc(state.label)}</span>`;
 }
 
+/* The source pill, unless the state pill already says the same word. */
+function skillSourceBadgeOnce(row) {
+    if (typeof SkillsView.showSourceBadge === 'function' && !SkillsView.showSourceBadge(row)) {
+        return '';
+    }
+    return skillSourceBadge(row);
+}
+
 /* Says why a globally blocked skill is still available here, when it is. */
 function skillOverrideBadge(row) {
     const badge = typeof SkillsView.overrideBadge === 'function'
@@ -1479,15 +1487,17 @@ function skillRow(row, scopeSlug, onPreview, onPermission, onArchive) {
         ? SkillsView.archiveAction(row)
         : null;
     const wrap = el('div', { class: 'skill-row' },
-        `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
+        `<span class="row skill-ident">
            <b class="mono">${esc(row.id || row.display_name || '')}</b>
-           ${skillSourceBadge(row)}
+           ${skillSourceBadgeOnce(row)}
            ${skillStateBadge(row)}
            ${skillOverrideBadge(row)}
          </span>
-         <span class="secondary skill-desc">${esc(row.description || '')}</span>
-         <span class="row" style="gap:6px;align-items:center">
+         <span class="skill-main">
+           <span class="secondary skill-desc">${esc(row.description || '')}</span>
            <span class="muted mono skill-path" title="${esc(location)}">${esc(location)}</span>
+         </span>
+         <span class="row skill-actions" style="gap:6px;align-items:center">
            ${canPreview ? `<button class="btn ghost sm" data-preview>Preview</button>` : ''}
            ${action ? `<button class="btn ghost sm" data-permission title="${esc(action.title)}">${esc(action.label)}</button>` : ''}
            ${archive ? `<button class="btn ghost sm" data-archive title="${esc(archive.title)}">${esc(archive.label)}</button>` : ''}
@@ -1793,8 +1803,13 @@ async function viewSkillsTools() {
             for (const row of group.items) {
                 if (!row.id && row.source === 'catalog') {
                     card.appendChild(el('div', { class: 'skill-row' },
-                        `<span class="secondary">${esc(row.description || '')}</span>
-                         <span class="muted mono skill-path">${esc(row.display_name || '')}</span>`));
+                        `<span class="row skill-ident">
+                           <b class="mono">${esc(row.display_name || '')}</b>
+                           ${skillSourceBadge(row)}
+                         </span>
+                         <span class="skill-main">
+                           <span class="secondary skill-desc">${esc(row.description || '')}</span>
+                         </span>`));
                     continue;
                 }
                 card.appendChild(skillRow(row, slug, preview, setSkillPermission, setSkillArchive));
@@ -1842,14 +1857,16 @@ async function viewSkillsTools() {
                     ? SkillsView.toolState(row)
                     : { label: '', cls: '', title: '' };
                 const node = el('div', { class: 'skill-row' },
-                    `<span class="row" style="gap:8px;align-items:center;min-width:0;flex:1">
+                    `<span class="row skill-ident">
                        <b class="mono">${esc(row.name)}</b>${skillSourceBadge(row)}
                        ${state.label ? `<span class="badge ${esc(state.cls)}" title="${esc(state.title)}">${esc(state.label)}</span>` : ''}
                        ${toolOverrideBadge(row)}
                      </span>
-                     <span class="secondary skill-desc">${esc(row.description || '')}</span>
-                     <span class="row" style="gap:6px;align-items:center">
+                     <span class="skill-main">
+                       <span class="secondary skill-desc">${esc(row.description || '')}</span>
                        <span class="muted mono skill-path" title="${esc(path)}">${esc(path)}</span>
+                     </span>
+                     <span class="row skill-actions" style="gap:6px;align-items:center">
                        ${action ? `<button class="btn ghost sm" data-tool-permission title="${esc(action.title)}">${esc(action.label)}</button>` : ''}
                      </span>`);
                 const btn = node.querySelector('[data-tool-permission]');

@@ -52,6 +52,20 @@
     }
 
     /**
+     * Whether the source badge says anything the state badge does not.
+     *
+     * An archived skill's source is "archived" and its state is "archived", so
+     * every archived row showed the same pill twice - with the group heading
+     * naming the source for a third time - and the two pills squeezed the id
+     * into a column three words wide. The state badge is the one that stays: it
+     * carries the explanation of what "archived" means for the model.
+     */
+    function showSourceBadge(skill) {
+        const state = availability(skill);
+        return !(state.label && state.label === sourceBadge(skill).label);
+    }
+
+    /**
      * The per-scope permission state, or null when the service does not report it.
      *
      * `effect` is '' when that scope has no matching rule. `permission` remains
@@ -455,6 +469,7 @@
     return {
         SOURCE_ORDER,
         sourceBadge,
+        showSourceBadge,
         availability,
         permissionScopes,
         overrideBadge,

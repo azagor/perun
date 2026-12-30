@@ -115,6 +115,16 @@ All notable changes are recorded here. Single source of truth for release notes.
   reach a *different* Perun - and made "Perun is down" untestable on a machine
   running one. A wrong address now says offline instead of answering from the
   wrong instance.
+* **A skills/tools row no longer lays itself out around the path.** The action
+  cell held both the skill's path and its buttons and the column was content
+  sized, so a long `C:\Users\...\SKILL.md` claimed two thirds of the row: the
+  description was squeezed into a column two words wide, the skill id wrapped
+  over three lines, and the last buttons hung off the card. The path now sits
+  under the description (truncating, with the full value in `title`), the action
+  cell holds buttons only and wraps them, and a row that cannot stay three
+  columns stacks below 1100 px instead of squeezing. An archived row also showed
+  the same `archived` pill twice - once as its source, once as its state - so the
+  source pill is dropped when the state pill already says the word.
 
 ## v0.22.10
 

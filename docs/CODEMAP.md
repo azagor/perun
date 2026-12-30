@@ -2346,7 +2346,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `availability()` can say **blocked globally** or **blocked here** and name the
   config file, and `overrideBadge()` / `toolOverrideBadge()` mark a skill or a tool
   blocked globally but allowed by this project instead of leaving it looking
-  normal. `archiveAction()` follows the service's `archivable` flag (never "has a
+  normal. `showSourceBadge()` drops the source pill when the state pill already
+  says the same word (an archived row said "archived" twice, with the group
+  heading a third time, and the pills squeezed the id). `archiveAction()` follows
+  the service's `archivable` flag (never "has a
   path"), so a row that can only be refused shows no button, and its confirmation
   says when the skill is machine-wide. `permissionNotice()`
   surfaces the local-only warning for a config git ignores (only when the write
