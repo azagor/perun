@@ -3131,6 +3131,10 @@ _APP_SESSION_TTL = 3.0
 #: When the service cannot be reached, back off: discovery shells out to the CLI,
 #: and a dashboard poll must not spawn a process every few seconds.
 _APP_SESSION_DOWN_TTL = 60.0
+#: How long describing the active chats may take in total. This endpoint is polled
+#: by the dashboard *and* read by the restart guard, so a service that accepts
+#: connections but never answers must not stall either of them.
+_APP_SESSION_BUDGET = 2.0
 
 
 def _app_sessions() -> list[dict[str, Any]]:
@@ -3156,6 +3160,7 @@ def _app_sessions() -> list[dict[str, Any]]:
 
     out: list[dict[str, Any]] = []
     reachable = False
+    budget_deadline = time.monotonic() + _APP_SESSION_BUDGET
     try:
         api = opencode_api.default_api()
         active = api.active_sessions() or {}
@@ -3163,8 +3168,15 @@ def _app_sessions() -> list[dict[str, Any]]:
     except Exception:
         active = {}
     for session_id in list(active)[:8]:
+        if time.monotonic() > budget_deadline:
+            # A listening service that never answers must not turn a dashboard poll
+            # (or the restart guard that reads this endpoint) into an 8 s stall. The
+            # chats read so far are still true; the rest arrive on the next poll.
+            break
         try:
-            info = api.session(session_id, timeout=1.0) or {}
+            # 0.5 s each: a slow session is one we cannot describe right now, not a
+            # reason to hold the poll open for a second.
+            info = api.session(session_id, timeout=0.5) or {}
             directory = str((info.get("location") or {}).get("directory") or "").strip()
             busy = int(((info.get("time") or {}).get("busy")) or 0)
         except Exception:
@@ -3971,7 +3983,14 @@ def _supersede_app_runs(project_id: int, session_id: str, run_uid: str) -> None:
     row no longer owns the turn, and its Stop would interrupt whatever is running
     there now. Only ``surface='app'`` rows are superseded: a terminal run has a
     window of its own and Stop there closes that window.
+
+    Only rows *older than this one* lose, so two runs admitted at nearly the same
+    moment (a double click on Run) cannot each supersede the other and leave the
+    session with no active row at all. ``runs.id`` is the insertion order, which is
+    the one thing that cannot tie.
     """
+    mine = registry.get_run(run_uid) or {}
+    my_key = (int(mine.get("id") or 0), str(mine.get("started_at") or ""))
     for other in registry.list_active_runs():
         if other.get("run_uid") == run_uid:
             continue
@@ -3980,6 +3999,8 @@ def _supersede_app_runs(project_id: int, session_id: str, run_uid: str) -> None:
         if str(other.get("surface") or "tui") != "app":
             continue
         if str(other.get("opencode_session_id") or "") != session_id:
+            continue
+        if (int(other.get("id") or 0), str(other.get("started_at") or "")) > my_key:
             continue
         registry.update_run(
             other["run_uid"], status="cancelled", ended_at=registry.now_iso(),

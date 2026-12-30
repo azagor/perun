@@ -318,6 +318,54 @@ def test_a_session_from_another_project_is_refused(project, fake_api, app_instal
     assert registry.list_runs(project_id=int(project["id"])) == []
 
 
+def test_a_double_run_does_not_leave_the_session_ownerless(project, fake_api,
+                                                           app_installed):
+    """Two runs admitted at once must not end each other.
+
+    `_supersede_app_runs` used to end *every* other app run on the session, so two
+    concurrent admissions (a double click on Run) each closed the other and the
+    session was left with no active row - whose Stop then had nothing to end.
+    """
+    with _client() as client:
+        older = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+    with _client() as client:
+        newer = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+    # The newer run owns the session, so the older row is superseded.
+    assert (registry.get_run(older["run_uid"]) or {})["status"] == "cancelled"
+    assert (registry.get_run(newer["run_uid"]) or {})["status"] == "running"
+
+    # The same call made *by* the older row must leave the newer one alone.
+    server._supersede_app_runs(int(project["id"]), older["opencode_session_id"],
+                               older["run_uid"])
+    assert (registry.get_run(newer["run_uid"]) or {})["status"] == "running"
+
+
+def test_the_presence_poll_has_a_latency_budget(project, fake_api, monkeypatch):
+    """One hung chat must not hold the dashboard (or the restart guard) open.
+
+    The probe used to allow a full second per session with no ceiling on the pass;
+    with a listening-but-silent service, a poll and the `perun restart` guard that
+    reads it could block for eight seconds. Each describe call is capped at half a
+    second now, and the pass has a total budget.
+    """
+    monkeypatch.setenv("PERUN_APP_PRESENCE", "1")
+    fake_api.directory = project["path"]
+    fake_api.active = {f"ses_{i}": {"type": "running"} for i in range(8)}
+    seen: list[float] = []
+
+    def session(session_id, timeout=None):
+        seen.append(timeout)
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(fake_api, "session", session)
+    server._APP_SESSION_CACHE.update({"at": 0.0, "value": []})
+    with _client() as client:
+        res = client.get("/api/runs/active")
+    assert res.status_code == 200
+    assert res.json()["app_sessions"] == []
+    assert seen and max(seen) <= 0.5
+
+
 def test_settings_says_whether_the_app_is_an_option(app_installed):
     with _client() as client:
         data = client.get("/api/settings").json()["settings"]

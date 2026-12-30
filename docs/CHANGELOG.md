@@ -184,6 +184,14 @@ All notable changes are recorded here. Single source of truth for release notes.
   elsewhere: on the surface path, and in `Orchestrator.start_run` for headless runs and
   MCP callers. A service that cannot answer does not block the request — the same
   service is needed to act on the session at all.
+* **The presence poll had no ceiling, and two runs could supersede each other.**
+  `/api/runs/active` allowed a full second per active chat with no total budget, so a
+  service that accepted connections and never answered could block a dashboard poll —
+  and the `perun restart` guard that reads the same endpoint — for eight seconds; each
+  describe call is capped at 0.5 s now and the pass at 2 s. `_supersede_app_runs` also
+  ended *every* other app run on the session, so two runs admitted at nearly the same
+  moment each closed the other and left the session with no active row: only rows
+  older than the caller lose now.
 
 ### Changed
 
