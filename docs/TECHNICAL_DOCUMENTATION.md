@@ -813,7 +813,12 @@ acks it (`POST /api/runs/{uid}/app-open`), so a closed tab is never reopened by 
 poll. Focus then raises the app window - attribution is the process name
 (`opencode-desktop.exe`), since Perun never spawned it and there is no marker or
 pid - and Stop **interrupts the session's turn** through the OpenCode API,
-marking the run `cancelled` while leaving the window open. There is no process to
+marking the run `cancelled` while leaving the window open. That stop answers
+`{via:"app", interrupted, idle, reason}`: `interrupted` means the turn really ended,
+`idle` is the only reading of "nothing was running", and `interrupted:false` with
+`idle:false` is a refusal the card and the app's panel report as a failure rather
+than a tidy stop. The Telegram bridge takes the same path, so `/stop` cannot
+announce a stop that never happened. There is no process to
 watch, so an app run nothing ends stays `running` and is swept as interrupted
 after `tui_run_stale_hours` (24 h by default). The row therefore cannot say
 whether the agent is *working*, which is why every run in `/api/runs/active`
@@ -825,7 +830,9 @@ started inside the app is not a run at all; `/api/runs/active` reports it in
 so the card shows the project as working and offers Focus for it
 (`POST /api/app/focus`). That probe is `PERUN_APP_PRESENCE=0`-gated and cached
 for 3 s, and the test suite disables it outright: no test may ask whatever
-OpenCode service the developer happens to be running.
+OpenCode service the developer happens to be running. Each describe call is
+capped at 0.5 s and the whole pass at 2 s, because the dashboard polls that
+endpoint and the `perun restart` guard reads it.
 
 | event | meaning |
 |---|---|
@@ -1130,10 +1137,10 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 | GET | `/api/runs/active` | queued/running runs joined with their project (the live storm layer) plus `app_sessions` - chat the operator is running inside the OpenCode app, which is not a run but must light its card - `projects`, `blocking`, `focus_supported` and `app_available`; each run carries `working_now` (false for an app run whose session is not running, so an open-but-idle chat stops claiming work) |
 | POST | `/api/runs` | start a headless run `{project,prompt?,model?,agent?,session_pk?}`; `project` is optional and defaults to the orchestrator; an omitted `prompt` uses a default starter prompt; a `session_pk` from another project is refused with 400 |
 | POST | `/api/runs/tui` | create a lightweight `running` run record for an externally-launched TUI session `{project,prompt?,model?,agent?,opencode_session_id?,session_pk?}` (`runs.surface="tui"`); a `session_pk` from another project is refused with 400 |
-| POST | `/api/runs/app` | the same record for a chat the OpenCode app shows (`runs.surface="app"`), refused with 400 when the app executable is not installed and with 502 when Perun could not create the session (a window can only open a tab it can address, so a run with no session would sit pending until the stale sweep while the caller believed it succeeded); Perun creates the OpenCode session and nothing else - the app's plugin opens the tab |
+| POST | `/api/runs/app` | the same record for a chat the OpenCode app shows (`runs.surface="app"`), refused with 400 when the app executable is not installed, with 400 when a supplied `opencode_session_id` belongs to another project (Stop interrupts whatever that session is doing), and with 502 when Perun could not create the session (a window can only open a tab it can address, so a run with no session would sit pending until the stale sweep while the caller believed it succeeded); Perun creates the OpenCode session and nothing else - the app's plugin opens the tab |
 | POST | `/api/runs/{run_uid}/app-open` | the app's window reports whether it opened that run's session tab; `{opened:true}` clears `runs.app_open_at`, a refusal keeps it pending so a later window can show it |
 | GET | `/api/runs/{run_uid}` | run status/output |
-| POST | `/api/runs/{run_uid}/cancel` | cancel a headless run **and** terminate a tracked TUI/terminal session; an app run is interrupted through the OpenCode service and `cancelled` - the app window is never killed; the run is always offered to the tracker, so a restarted server still closes the terminal from `runs.pid` + its `PERUN_RUN_UID` marker |
+| POST | `/api/runs/{run_uid}/cancel` | cancel a headless run **and** terminate a tracked TUI/terminal session; an app run is interrupted through the OpenCode service and `cancelled` - the app window is never killed - answering `{via, cancelled, interrupted, idle, reason}` where only `idle` means nothing was running (`via:"app"` is the only value that can report a refused interrupt); the run is always offered to the tracker, so a restarted server still closes the terminal from `runs.pid` + its `PERUN_RUN_UID` marker |
 | POST | `/api/runs/{run_uid}/terminal/focus` | raise the window hosting a run: a tracked TUI terminal (marker-verified pid, Windows + `psutil`; the console handle names the window first, window/title search as fallback), or, for `surface="app"`, the OpenCode window (attribution is the process name - Perun never spawned it). Expected misses return `{focused:false, reason}` and a refused foreground switch flashes the taskbar button |
 | POST | `/api/app/focus` | raise the OpenCode app for chat Perun did not start (no run to attribute) |
 | POST | `/api/runs/{run_uid}/finish` | finalize a TUI run record (e.g. user closed the window manually) |
