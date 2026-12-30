@@ -95,6 +95,44 @@ def test_app_run_records_the_surface_and_waits_for_the_tab(project, fake_api,
     assert not (registry.get_run(run["run_uid"]) or {}).get("app_open_at")
 
 
+def test_a_new_chat_is_resumable_before_it_has_spent_anything(project, fake_api,
+                                                             app_installed):
+    """A chat is in the resume list from the moment it exists, not from its first bill.
+
+    The card's Run resumes the newest session Perun knows, so a chat opened a
+    minute ago with nothing said in it - no tokens, no usage snapshot - has to be
+    there already; otherwise switching surface straight away started a second chat.
+    """
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+        sessions = client.get(f"/api/projects/{project['slug']}/sessions").json()["sessions"]
+    assert run["session_pk"], "the run must belong to the session it works in"
+    assert [s["opencode_session_id"] for s in sessions] == ["ses_created"]
+    assert sessions[0]["tui"] is True, "a chat Perun opened is resumable"
+
+
+def test_resuming_a_chat_that_the_app_held_ends_the_old_run(project, fake_api,
+                                                            app_installed):
+    """The older app row must stop offering to interrupt a turn it no longer owns.
+
+    An app run has no process to watch, so Perun cannot see that its turn ended.
+    Once a terminal (or VS Code, or the app again) resumes the same session, the
+    old row's Stop would interrupt whatever is running there now.
+    """
+    with _client() as client:
+        first = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+        second = client.post("/api/runs/tui", json={
+            "project": project["slug"],
+            "opencode_session_id": "ses_created",
+            "session_pk": first["session_pk"],
+        }).json()["run"]
+
+    old = registry.get_run(first["run_uid"]) or {}
+    assert old["status"] == "cancelled"
+    assert "superseded" in str(old.get("error") or "")
+    assert (registry.get_run(second["run_uid"]) or {})["status"] == "running"
+
+
 def test_an_unopened_tab_stays_pending(project, fake_api, app_installed):
     with _client() as client:
         run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]

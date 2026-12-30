@@ -3970,6 +3970,34 @@ async def api_coroutine_webhook(uid: str, request: Request) -> dict[str, Any]:
     return _ok(accepted=True, event_id=event_id)
 
 
+def _supersede_app_runs(project_id: int, session_id: str, run_uid: str) -> None:
+    """End older app runs that were working in the same session.
+
+    An app run has no process for Perun to watch, so Perun only learns its turn
+    ended when the operator presses Stop or the stale sweep runs. Once a newer run
+    resumes that same session - in the app, in a terminal, or in VS Code - the older
+    row no longer owns the turn, and its Stop would interrupt whatever is running
+    there now. Only ``surface='app'`` rows are superseded: a terminal run has a
+    window of its own and Stop there closes that window.
+    """
+    for other in registry.list_active_runs():
+        if other.get("run_uid") == run_uid:
+            continue
+        if int(other.get("project_id") or 0) != int(project_id):
+            continue
+        if str(other.get("surface") or "tui") != "app":
+            continue
+        if str(other.get("opencode_session_id") or "") != session_id:
+            continue
+        registry.update_run(
+            other["run_uid"], status="cancelled", ended_at=registry.now_iso(),
+            error="superseded by a newer run in this session")
+        registry.log_activity(
+            project_id, "run",
+            f"App run {other['run_uid']} superseded by {run_uid}",
+            {"superseded_by": run_uid, "session": session_id})
+
+
 def _start_surface_run(payload: dict[str, Any], surface: str) -> dict[str, Any]:
     """Create a run for a chat Perun does not run as a child process.
 
@@ -4027,6 +4055,19 @@ def _start_surface_run(payload: dict[str, Any], surface: str) -> dict[str, Any]:
             oc_sid = str((created or {}).get("id") or "")
         except Exception:  # pragma: no cover - the chat still opens
             oc_sid = ""
+    if session_pk is None and oc_sid:
+        # Register the session now, not when its first usage snapshot lands. The
+        # card's Run resumes the newest session Perun knows, so a chat opened a
+        # minute ago - with nothing said in it yet, and therefore no tokens to
+        # record - has to be in that list already; and the run should belong to the
+        # session it actually works in from its first row, not after a usage pass.
+        try:
+            existing = _registry.find_session_by_opencode(int(project["id"]), oc_sid)
+            session_pk = int((existing or _registry.create_session(
+                int(project["id"]), oc_sid, title=prompt[:80]))["id"])
+        except Exception:  # pragma: no cover - a chat is still worth opening
+            logger.debug("could not register the session for %s", run_uid, exc_info=True)
+            session_pk = None
     if session_pk is not None:
         # A run may only claim a session that belongs to its own project, so a
         # crafted request cannot attach usage from another project's chat.
@@ -4055,6 +4096,8 @@ def _start_surface_run(payload: dict[str, Any], surface: str) -> dict[str, Any]:
         session_pk=session_pk, opencode_session_id=oc_sid,
     )
     _registry.update_run(run_uid, status="running", started_at=_registry.now_iso())
+    if oc_sid:
+        _supersede_app_runs(int(project["id"]), oc_sid, run_uid)
     if surface == "app":
         # Pending until the app reports the tab is open, so a poll can never
         # reopen a tab the operator closed.

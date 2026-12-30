@@ -125,6 +125,15 @@ All notable changes are recorded here. Single source of truth for release notes.
   columns stacks below 1100 px instead of squeezing. An archived row also showed
   the same `archived` pill twice - once as its source, once as its state - so the
   source pill is dropped when the state pill already says the word.
+* **A chat is resumable from the moment it exists, and only one run owns it.** The
+  session row was written when the first usage snapshot arrived, so a chat opened a
+  minute ago - nothing said in it yet, therefore no tokens - was missing from the
+  list Run resumes, and switching surface straight away started a second
+  conversation. The session is now created (or found) when the run is, and the run
+  carries its `session_pk` from its first row. Resuming that session anywhere - the
+  app, a terminal, VS Code - also ends an older `surface='app'` run on it as
+  *superseded*: an app run has no process to watch, so its Stop would otherwise
+  interrupt whatever is running in that session now.
 
 ## v0.22.10
 
