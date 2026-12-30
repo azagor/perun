@@ -144,6 +144,7 @@ export default plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System");
   const Toast = ctx.GetService("Toast");
   const Dialog = ctx.GetService("Dialog");
+  const Sessions = ctx.GetService("Sessions");
 
   const changed = ctx.CreateSignal();
   /** The reply field: host-owned text that survives a hot reload. */
@@ -160,6 +161,8 @@ export default plugin.defineWindow((ctx) => {
   let lastError = "";
   let lastPushAt = 0;
   let sending = false;
+  /** A Stop is in flight: the button says so and cannot be pressed twice. */
+  let stopping = false;
   /** The ask being answered: 0 means "the newest one", which is the default. */
   let selectedAsk = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -387,9 +390,88 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  /**
+   * Stop the run this session is working in.
+   *
+   * The dashboard card's Stop, in the window. Perun owns what it means - cancel a
+   * headless run, close the terminal it opened, interrupt an app session's turn
+   * and leave every tab open - and the panel only ever stops *this* session's run,
+   * so a stray click cannot end work in another project.
+   *
+   * The reply is shown as it is: an idle app chat has nothing to interrupt, and
+   * "Stop requested" for a chat that was not working is what reads as a broken
+   * button.
+   */
+  async function stopRun(runUid: string): Promise<void> {
+    const uid = String(runUid ?? "").trim();
+    if (!uid || stopping) return;
+    stopping = true;
+    changed.Fire();
+    try {
+      const res = await Server.RpcAsync(RPC, "runStop", { runUid: uid });
+      const out = res.ok && res.json
+        ? (res.json as {
+            ok?: boolean;
+            cancelled?: boolean;
+            interrupted?: boolean;
+            reason?: string;
+          })
+        : null;
+      if (out && out.ok !== false) {
+        lastError = "";
+        Toast.Success(
+          "Stopped",
+          out.interrupted
+            ? "The app session's turn was interrupted; every tab stays open"
+            : "The run is no longer active",
+        );
+      } else {
+        lastError = out?.reason || String(res.error ?? "the stop was refused");
+      }
+    } catch (error) {
+      lastError = String((error as Error)?.message ?? error);
+    } finally {
+      stopping = false;
+      await refresh();
+    }
+  }
+
+  /**
+   * The palette's Stop: the run of the session this window shows.
+   *
+   * The panel knows its session from `render`; a command has no props, so it asks
+   * the host which session is routed and lets the server half decide whether that
+   * session owns a run. It declines politely when there is nothing to stop rather
+   * than stopping some other project's work.
+   */
+  async function stopRouted(): Promise<void> {
+    const routed = Sessions.Routed();
+    const sid = String(routed?.id ?? sessionId ?? "");
+    const dir = String(routed?.directory ?? directory ?? "");
+    if (!sid) {
+      Toast.Info("Perun: nothing to stop", "No session is open in this window");
+      return;
+    }
+    let uid = "";
+    try {
+      const where = await Server.RpcAsync(RPC, "projectFor", { directory: dir, sessionId: sid });
+      uid = where.ok && where.json ? String((where.json as ProjectView).runUid ?? "") : "";
+    } catch (error) {
+      lastError = String((error as Error)?.message ?? error);
+      return;
+    }
+    if (!uid) {
+      Toast.Info(
+        "Perun: nothing to stop",
+        "This session was not started by Perun, so the app's own stop key applies",
+      );
+      return;
+    }
+    await stopRun(uid);
+  }
+
   /** Open a Perun page in the system browser: the server half builds the URL. */
-  function openDashboard(link: string): void {
-    if (!link) return;
+  function openDashboard(link: string): void {    if (!link) return;
     try {
       System.OpenExternal(link);
     } catch (error) {
@@ -443,6 +525,8 @@ export default plugin.defineWindow((ctx) => {
           tailStop,
           mode,
           sending,
+          stopping,
+          project.runUid ?? "",
           lastError,
         ].join(":"),
         () =>
@@ -480,6 +564,20 @@ export default plugin.defineWindow((ctx) => {
                 size: "small",
                 onPress: view.Handler(() => void refresh()),
               }),
+              // Stop belongs where the counts are, and only when this session
+              // owns a run. A chat started inside the app has none: Perun has
+              // nothing to stop, so the app's own stop key is the honest answer.
+              ...(project.runUid
+                ? [
+                    ui.button({
+                      text: stopping ? "Stopping…" : "Stop this run",
+                      size: "small",
+                      variant: "danger",
+                      disabled: stopping,
+                      onPress: view.Handler(() => void stopRun(project.runUid ?? "")),
+                    }),
+                  ]
+                : []),
               ...(overview.dashboard
                 ? [
                     ui.button({
@@ -519,6 +617,15 @@ export default plugin.defineWindow((ctx) => {
     id: "perun-refresh",
     title: "Perun: refresh",
     run: () => void refresh(),
+  });
+
+  ctx.AddCommand({
+    id: "perun-stop",
+    title: "Perun: stop this session's run",
+    description: "Cancel the run Perun started for this session, or interrupt its app chat's turn",
+    keywords: "stop cancel interrupt run kill",
+    requiresSession: true,
+    run: () => void stopRouted(),
   });
 
   /**

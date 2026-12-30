@@ -326,7 +326,7 @@ Explicitly rejected designs: token in `localStorage`; a `?token=` query param; a
 | P0 | Package skeleton, `plugin.toml`, discover + `status`, health pill | `--plugin-index` lists it; offline state correct — **done** |
 | P1 | Panel: project header, active run, run tail (SSE) | Live tail within 1 s of a run start — **server half done and tested** (`runTail` + `run.tail` + ring/cursor); the panel draws it on the poll, the push subscription is §18 |
 | P2 | Attention inbox + reply, home card, titlebar dot | Reply from the panel lands in the Telegram/dashboard inbox thread — **inbox read path done** (body, age, typed target, dashboard link, tests); the reply is deferred, see §18 |
-| P3 | Palette, `perun.run` / `perun.stop`, checks display | Stop closes a TUI terminal run (same path as the dashboard) |
+| P3 | Palette, `perun.run` / `perun.stop`, checks display | Stop closes a TUI terminal run (same path as the dashboard) — **`perun.stop` and the panel's Stop delivered in §24; `perun.run` deliberately not built** |
 | P4 | TUI part, agent tools, settings page | TUI shows the same status line |
 | P5 | Proposal diff dialog (pinned hashes), publish `@perun/opencode-plugin` | Approve button refused on hash mismatch |
 
@@ -789,3 +789,32 @@ not this package's `gui/`, and the terminal already gets Perun through the `peru
 dashboard deep link still has no route to point at (`#/attention` only), so the link opens the inbox.
 Everything else the README used to list as "not done yet" is built and type-checked; whether `render`
 paints is the one thing no test here can answer.
+
+## 24. Stop, from inside the app (2026-12-30)
+
+The one thing a panel that reads runs could not do was the thing a working card exists for: stop one.
+Stop lived in the dashboard, which meant an operator watching a run in the app had to switch windows to
+end it. P3 asked for `perun.stop`; this is it.
+
+* **`runStop`** is an RPC method, not a second implementation. The window asks the server half, and the
+  server half calls Perun's own `POST /api/runs/{uid}/cancel` with Perun's token - the same call the
+  dashboard card makes, so the meaning of Stop cannot drift between the two: a headless run is
+  cancelled, a terminal run closes the window Perun opened, an app run's turn is interrupted through the
+  OpenCode service and every tab stays open. No capability is added (`server-rpc` only).
+* **The answer is carried, not assumed.** `interrupted` is false when the app chat was merely idle and
+  nothing was interrupted, and the panel says so instead of a cheerful "Stopped" that did nothing.
+* **It only ever stops this session's run.** The panel button appears when `projectFor` reports a
+  `runUid` for the panel's own session. The palette command has no props, so it asks the host which
+  session is routed (`Sessions.Routed()`), maps that to a run through the same method, and declines
+  politely when the chat was started inside the app and Perun has no record to stop - the app's own stop
+  key is the honest answer there.
+* **`perun.run` is not included.** Opening a chat in the app is what the app already does; a command that
+  merely opens another tab would be a second way to do the same thing, and the plugin's rule is that a
+  mutation it offers must change something only Perun can change.
+
+The other half of the same complaint was the dashboard calling a chat "working" for as long as its row
+lived - up to 24 h - because an app run has no process to watch. `/api/runs/active` now marks each run
+`working_now`, false when an app run's session is not among the active ones, and the card treats such a
+run as *awake*: the record and its Stop are still there, but the pip no longer claims the agent is
+working. `app_sessions` already reported a turn that is running now; this is the same fact applied to
+the run row itself.

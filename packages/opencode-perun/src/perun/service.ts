@@ -588,6 +588,43 @@ export class PerunService {
     return { ok: true, runUid, reason: "" };
   }
 
+  /**
+   * Stop the run this session is working in — the dashboard card's Stop, here.
+   *
+   * Perun owns the meaning, and it differs by surface: a headless run is
+   * cancelled, a terminal run closes the window Perun opened for it, and an app
+   * run's turn is interrupted through the OpenCode service while the app and
+   * every other tab stay open. The window half must not invent its own rule, so
+   * this reports back what actually happened: `interrupted` is false when the app
+   * chat was merely idle and there was nothing to interrupt, which is the case
+   * the operator reads as "Stop did nothing".
+   */
+  async runStop(input: { runUid: string }) {
+    const runUid = String(input.runUid ?? "").trim();
+    const failed = (reason: string) =>
+      ({ ok: false, runUid, cancelled: false, interrupted: false, reason });
+    if (!runUid) return failed("no run selected");
+    if (!this.client) return failed("Perun is not reachable");
+    try {
+      const res = await this.client.post<{
+        ok?: boolean;
+        cancelled?: boolean;
+        interrupted?: boolean;
+        reason?: string;
+      }>(`/api/runs/${encodeURIComponent(runUid)}/cancel`, {});
+      await this.refresh().catch(() => this.state);
+      return {
+        ok: res?.ok !== false,
+        runUid,
+        cancelled: res?.cancelled !== false,
+        interrupted: res?.interrupted === true,
+        reason: String(res?.reason ?? ""),
+      };
+    } catch (error) {
+      return failed(explainStop(error));
+    }
+  }
+
   /** Cheap "is this still us" check used by the settings page. */
   async ping(): Promise<{ reachable: boolean; version: string; reason: string }> {
     await this.refresh();
@@ -665,6 +702,21 @@ function explainReply(error: unknown): string {
     if (error.status === 404) return "that ask is gone";
     if (error.status === 409) return "that ask was already answered";
     if (error.status === 400) return "Perun refused the reply";
+  }
+  return explain(error);
+}
+
+/**
+ * Why a Stop did not happen, in the operator's terms.
+ *
+ * `explainReply`'s words are about an ask ("that ask is gone"), and a 404 on
+ * `/api/runs/{uid}/cancel` means something else entirely: the row Perun would have
+ * stopped is not there, usually because another window already ended it.
+ */
+function explainStop(error: unknown): string {
+  if (error instanceof PerunError) {
+    if (error.status === 404) return "that run is no longer in Perun's records";
+    if (error.status === 401) return "Perun did not accept the token";
   }
   return explain(error);
 }

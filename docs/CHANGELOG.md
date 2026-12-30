@@ -163,6 +163,19 @@ All notable changes are recorded here. Single source of truth for release notes.
   the surface feature) - only an explicit `false` disables it, which is what the
   card's Run already assumed.
 
+### Changed
+
+* **Stop now lives inside the OpenCode app too.** The plugin's panel and palette
+  carry Stop for the session's own run (`runStop` over the same `server-rpc` the
+  panel already uses, calling Perun's `/api/runs/{uid}/cancel` with Perun's token),
+  so it means exactly what the dashboard card's Stop means and cannot drift from
+  it: cancel a headless run, close the terminal Perun opened, or interrupt an app
+  chat's turn and leave every tab open. The reply is carried rather than assumed -
+  an idle app chat says nothing was interrupted instead of claiming a stop. It
+  refuses to act on a chat Perun never started (no run, so the app's own stop key
+  applies), and `perun.run` was deliberately not added: opening a tab is what the
+  app already does. See `docs/DESKTOP_PLUGIN_PRD.md` §24.
+
 ## v0.22.10
 
 *Released 2026-12-26.*

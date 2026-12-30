@@ -55,6 +55,7 @@ export default Plugin.define({
         service.attentionChoose(shape<{ id: number; option: string; confirm?: boolean }>(input)),
       appOpenAck: async (input) =>
         service.appOpenAck(shape<{ runUid: string; opened?: boolean; reason?: string }>(input)),
+      runStop: async (input) => service.runStop(shape<{ runUid: string }>(input)),
       runTail: async (input) =>
         service.runTail(shape<{ runUid: string; cursor?: string; limit?: number }>(input)),
       checks: async (input) => service.checks(shape<{ slug: string }>(input)),

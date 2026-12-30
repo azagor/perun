@@ -257,6 +257,36 @@ export const PERUN_RPC = {
         additionalProperties: false,
       },
     },
+    /**
+     * Stop the run this session is working in.
+     *
+     * The dashboard card's Stop, from the window: a headless run is cancelled, a
+     * terminal run closes the window Perun opened for it, and an app run's turn is
+     * interrupted through the OpenCode service while every tab stays open. It is
+     * the operator's own action on Perun's own record, so it needs no capability
+     * beyond `server-rpc` - the server half calls `/api/runs/{uid}/cancel` with
+     * Perun's token, exactly like the dashboard.
+     */
+    runStop: {
+      input: {
+        type: "object",
+        properties: { runUid: str("Perun run uid") },
+        required: ["runUid"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: bool("Perun accepted the stop"),
+          runUid: str("Perun run uid"),
+          cancelled: bool("the run is no longer active"),
+          interrupted: bool("an app session's turn was interrupted"),
+          reason: str("why nothing was stopped, empty when it was"),
+        },
+        required: ["ok", "runUid", "cancelled", "interrupted", "reason"],
+        additionalProperties: false,
+      },
+    },
     runTail: {
       input: {
         type: "object",

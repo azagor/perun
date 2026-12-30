@@ -82,6 +82,8 @@ interface FakePerun {
   lastChoice: () => string;
   /** What the window reported for an app run's tab, null until it reported. */
   appOpened: () => boolean | null;
+  /** The run uid that reached Perun's Stop, empty until one did. */
+  lastStop: () => string;
 }
 
 async function startFakePerun(port = 0): Promise<FakePerun> {
@@ -93,6 +95,8 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
   /** An app run Perun is waiting to have shown, until the ack clears it. */
   let appPending = true;
   let appOpened: boolean | null = null;
+  /** The run uid that reached `/cancel`, empty until one did. */
+  let stopped = "";
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -139,6 +143,27 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
         appOpened = JSON.parse(body || "{}").opened === true;
         if (appOpened) appPending = false;
         json(res, { ok: true, run_uid: path.split("/")[3] });
+      });
+      return;
+    }
+
+    if (req.method === "POST" && /^\/api\/runs\/[^/]+\/cancel$/.test(path)) {
+      const uid = path.split("/")[3];
+      req.on("data", () => {});
+      req.on("end", () => {
+        // A run Perun never had: the plugin must report the state, not throw.
+        if (uid === "ghost") {
+          res.writeHead(404, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ detail: "no such run" }));
+        }
+        stopped = uid;
+        json(res, {
+          ok: true,
+          cancelled: true,
+          via: "app",
+          interrupted: true,
+          reason: "",
+        });
       });
       return;
     }
@@ -245,6 +270,7 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
     lastAnswer: () => answered,
     lastChoice: () => chosen,
     appOpened: () => appOpened,
+    lastStop: () => stopped,
   };
 }
 
@@ -391,6 +417,22 @@ test("the service reads a live Perun, and the tail follows one run to its end", 
       "that ask is gone");
     assert.equal((await service.attentionChoose({ id: 0, option: "approve" })).reason,
       "no attention item selected");
+
+    // Stop is the dashboard card's Stop, here: Perun owns what it means, and the
+    // plugin must carry its answer rather than assume it worked.
+    const halted = await service.runStop({ runUid: RUN });
+    conforms("runStop", halted);
+    assert.deepEqual(halted, {
+      ok: true,
+      runUid: RUN,
+      cancelled: true,
+      interrupted: true,
+      reason: "",
+    });
+    assert.equal(fake.lastStop(), RUN, "the run reaches Perun by uid");
+    assert.equal((await service.runStop({ runUid: "   " })).reason, "no run selected");
+    assert.equal((await service.runStop({ runUid: "ghost" })).reason,
+      "that run is no longer in Perun's records");
   } finally {
     service.stop();
     server.closeAllConnections?.();
