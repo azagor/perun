@@ -602,13 +602,14 @@ export class PerunService {
   async runStop(input: { runUid: string }) {
     const runUid = String(input.runUid ?? "").trim();
     const failed = (reason: string) =>
-      ({ ok: false, runUid, cancelled: false, interrupted: false, idle: false, reason });
+      ({ ok: false, runUid, cancelled: false, via: "", interrupted: false, idle: false, reason });
     if (!runUid) return failed("no run selected");
     if (!this.client) return failed("Perun is not reachable");
     try {
       const res = await this.client.post<{
         ok?: boolean;
         cancelled?: boolean;
+        via?: string;
         interrupted?: boolean;
         idle?: boolean;
         reason?: string;
@@ -618,6 +619,9 @@ export class PerunService {
         ok: res?.ok !== false,
         runUid,
         cancelled: res?.cancelled !== false,
+        // Only `via` tells an app interrupt apart from a closed terminal: both
+        // answer `cancelled: true`, and only the app one can leave work running.
+        via: String(res?.via ?? ""),
         interrupted: res?.interrupted === true,
         idle: res?.idle === true,
         reason: String(res?.reason ?? ""),

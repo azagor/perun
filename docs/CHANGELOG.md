@@ -177,7 +177,9 @@ All notable changes are recorded here. Single source of truth for release notes.
   "nothing was running", so a service that refused the interrupt left the operator
   believing the turn had ended. The server now answers a third field, `idle`, and only
   that reads that way — on the card (`CardControls.stopOutcome`, unit-tested) and in
-  the app (`Toast.Error`, carrying Perun's reason) a refused interrupt is a failure.
+  the app (`Toast.Error`, carrying Perun's reason) a refused interrupt is a failure,
+  while a stop that closed a terminal still reads as done (`via` says which one it
+  was).
 * **A run could name another project's session.** `opencode_session_id` is taken from
   the caller, and Stop interrupts whatever that session is running — so a crafted
   request could end, and bill usage for, another project's work. Perun now asks the

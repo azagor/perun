@@ -417,6 +417,7 @@ export default plugin.defineWindow((ctx) => {
         ? (res.json as {
             ok?: boolean;
             cancelled?: boolean;
+            via?: string;
             interrupted?: boolean;
             idle?: boolean;
             reason?: string;
@@ -424,10 +425,13 @@ export default plugin.defineWindow((ctx) => {
         : null;
       if (out && out.ok !== false) {
         lastError = "";
-        // `interrupted: false` is not "nothing was running": Perun may have been
-        // refused, and the turn is then still working. Only `idle` says that, and a
-        // failure is shown as one instead of being toasted as a tidy stop.
-        if (out.interrupted) {
+        // Only an app run can leave work behind: its Stop interrupts a turn. A
+        // terminal or headless stop closed what Perun launched, so `interrupted`
+        // is simply false there. `idle` is the one outcome that means "nothing was
+        // running"; anything else from the app is a failure, shown as one.
+        if (out.via !== "app") {
+          Toast.Success("Stopped", "The run is no longer active");
+        } else if (out.interrupted) {
           Toast.Success("Stopped", "The app session's turn was interrupted; every tab stays open");
         } else if (out.idle) {
           Toast.Success("Stopped", "That chat was idle; Perun stopped tracking the run");
