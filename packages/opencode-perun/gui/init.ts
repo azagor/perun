@@ -406,6 +406,10 @@ export default plugin.defineWindow((ctx) => {
     const uid = String(runUid ?? "").trim();
     if (!uid || stopping) return;
     stopping = true;
+    // `refresh()` clears `lastError` on a successful read, so a refusal has to be
+    // held here and put back after it: the operator must not lose the sentence
+    // that says why Stop did nothing.
+    let problem = "";
     changed.Fire();
     try {
       const res = await Server.RpcAsync(RPC, "runStop", { runUid: uid });
@@ -426,13 +430,14 @@ export default plugin.defineWindow((ctx) => {
             : "The run is no longer active",
         );
       } else {
-        lastError = out?.reason || String(res.error ?? "the stop was refused");
+        problem = out?.reason || String(res.error ?? "the stop was refused");
       }
     } catch (error) {
-      lastError = String((error as Error)?.message ?? error);
+      problem = String((error as Error)?.message ?? error);
     } finally {
       stopping = false;
       await refresh();
+      if (problem) lastError = problem;
     }
   }
 
