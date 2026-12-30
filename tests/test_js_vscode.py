@@ -22,12 +22,25 @@ def test_the_project_card_has_a_vscode_badge_and_action():
 def test_the_project_config_has_an_ide_card():
     text = _js()
     assert "pc-vscode-linked" in text
-    assert "pc-vscode-mode" in text
     assert "pc-vscode-follow" in text
     assert "pc-vscode-status" in text
     assert "refreshVSCodeStatus" in text
     assert "/vscode/link" in text
     assert "/vscode/unlink" in text
+
+
+def test_the_surface_is_chosen_in_one_place_only():
+    """The IDE card used to offer "Launch TUI in", a second control for the same
+    decision. It could not express the app, and a project with an explicit
+    ``chat_surface`` ignored it outright - two controls, one of them a lie."""
+    text = _js()
+    assert "pc-chat-surface" in text
+    assert "pc-vscode-surface-change" in text
+    assert "Launch TUI in" not in text
+    assert "pc-vscode-mode" not in text
+    # Saving the IDE card must not fabricate a VS Code request for a project that
+    # never made one: the value is echoed, never defaulted from the form.
+    assert "launch_mode: ide.launch_mode || 'vscode-terminal'" in text
 
 
 def test_the_run_flow_can_host_the_tui_in_vscode():

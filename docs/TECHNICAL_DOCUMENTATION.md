@@ -1971,6 +1971,15 @@ it for one run. A Mode B request with no connected companion falls back to Mode 
 Linking is independent of the mode: both show the badge, open VS Code and follow
 edits. Switching modes applies to the next run.
 
+The project page no longer offers a second selector for this. `chat_surface`
+decides *where* a chat opens (including the app, which has no terminal at all),
+and `launch_mode` survives only as the pre-0.22 default for a project linked
+before that setting existed: `vscode-terminal` means "this project asked for VS
+Code" and resolves to the `vscode` surface until an explicit choice overrides
+it. Saving the VS Code card echoes the stored value instead of writing a fresh
+one, so linking a project for edit-follow cannot silently move a chat out of the
+app.
+
 **Folder first.** `vscode/open` opens the project *folder* by default, not the
 generated `.code-workspace`. A workspace file is a new VS Code trust scope and
 opens in Restricted Mode until the user trusts it, which would disable the

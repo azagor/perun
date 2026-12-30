@@ -134,6 +134,17 @@ All notable changes are recorded here. Single source of truth for release notes.
   app, a terminal, VS Code - also ends an older `surface='app'` run on it as
   *superseded*: an app run has no process to watch, so its Stop would otherwise
   interrupt whatever is running in that session now.
+* **The project page asked where the chat opens twice.** The VS Code card still
+  carried the pre-0.22 "Launch TUI in" select, which could name only two of the
+  three surfaces, contradicted the Chat surface card whenever a project had an
+  explicit choice, and - because the service reads a stored `launch_mode` as a
+  standing request for VS Code - could move a project out of the app just by saving
+  an unrelated checkbox. The Chat surface card is the only control now: the VS Code
+  card states the surface this project resolves to, offers a link to that control,
+  and saves `launch_mode` unchanged. Its App option also stops claiming "not
+  installed" when the answer is unknown (a dashboard served by a Perun older than
+  the surface feature) - only an explicit `false` disables it, which is what the
+  card's Run already assumed.
 
 ## v0.22.10
 

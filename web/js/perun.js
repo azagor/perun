@@ -4172,8 +4172,6 @@ function projectConfigForm(p) {
 
     const ide = p.ide || {};
     const linked = !!ide.vscode_linked;
-    const launchMode = ide.launch_mode === 'external-terminal'
-        ? 'external-terminal' : 'vscode-terminal';
 
     // Which surface Run opens. The rule lives in the card module (and in the
     // service) so the card, this page and the server cannot disagree.
@@ -4187,6 +4185,18 @@ function projectConfigForm(p) {
         vscode: 'VS Code terminal',
         app: 'OpenCode app',
     }[value] || 'External terminal (TUI)');
+    /* Why Run opens what it opens, in words rather than a source key. A project
+       linked with VS Code before this setting existed resolves to `legacy`, and
+       "Inherited (legacy)" explained nothing about a choice the operator never
+       made here. */
+    const sourceHint = (c) => {
+        if (c.reason) return c.reason;
+        if (c.source === 'legacy') {
+            return 'From this project\'s VS Code link — pick a surface here to override it.';
+        }
+        if (c.source === 'default') return 'Inherited from Settings.';
+        return '';
+    };
     const chatCard = el('div', { class: 'card' },
         `<div class="card-head"><h4>Chat surface</h4>
             <span class="badge ${chat.surface === 'app' ? 'gold' : 'muted'}" id="pc-chat-badge">${esc(surfaceLabel(chat.surface))}</span></div>
@@ -4198,9 +4208,9 @@ function projectConfigForm(p) {
                 <option value="" ${p.chat_surface ? '' : 'selected'}>Inherit from Settings (${esc(surfaceLabel(chatSettings.default_chat_surface))})</option>
                 <option value="tui" ${p.chat_surface === 'tui' ? 'selected' : ''}>External terminal (TUI)</option>
                 <option value="vscode" ${p.chat_surface === 'vscode' ? 'selected' : ''} ${linked ? '' : 'disabled'}>VS Code terminal${linked ? '' : ' - link VS Code first'}</option>
-                <option value="app" ${p.chat_surface === 'app' ? 'selected' : ''} ${chatSettings.chat_app_available ? '' : 'disabled'}>OpenCode app${chatSettings.chat_app_available ? '' : ' - not installed'}</option>
+                <option value="app" ${p.chat_surface === 'app' ? 'selected' : ''} ${chatSettings.chat_app_available === false ? 'disabled' : ''}>OpenCode app${chatSettings.chat_app_available === false ? ' - not installed' : ''}</option>
             </select></label>
-         <div class="meta" id="pc-chat-hint">${chat.reason ? esc(chat.reason) : (chat.source === 'project' ? '' : `Inherited (${esc(chat.source)})`)}</div>
+         <div class="meta" id="pc-chat-hint">${esc(sourceHint(chat))}</div>
          <div class="form-actions"><button class="btn primary" id="pc-chat-save">Save chat surface</button></div>`);
     chatCard.querySelector('#pc-chat-save').addEventListener('click', async () => {
         const surface = chatCard.querySelector('#pc-chat-surface').value;
@@ -4218,17 +4228,17 @@ function projectConfigForm(p) {
     const ideCard = el('div', { class: 'card' },
         `<div class="card-head"><h4>VS Code</h4>
             <span class="badge ${linked ? 'green' : 'muted'}" id="pc-vscode-badge">${linked ? 'linked' : 'not linked'}</span></div>
-         <p class="secondary">Link this project to a VS Code workspace. Linked projects open VS Code next to the
-            TUI, follow agent edits, and can host the TUI inside VS Code's terminal.</p>
+         <p class="secondary">Link this project to a VS Code workspace. A linked project follows agent edits
+            here and can host the chat in VS Code's terminal; an OpenCode app chat stays in the app.</p>
          <div id="pc-vscode-status" class="meta">checking companion…</div>
          <label class="opt"><input type="checkbox" id="pc-vscode-linked" ${linked ? 'checked' : ''}> Link with Visual Studio Code</label>
+         <p class="secondary" id="pc-vscode-surface">This project's chat opens in
+            <b>${esc(surfaceLabel(chat.surface))}</b> — that is the <b>Chat surface</b> choice above, not a
+            VS Code setting. A terminal chat can be hosted here; the OpenCode app never opens one.</p>
          <div class="form-row">
-            <label class="field"><span class="lab">Launch TUI in</span>
-                <select id="pc-vscode-mode">
-                    <option value="vscode-terminal" ${launchMode === 'vscode-terminal' ? 'selected' : ''}>VS Code terminal (seamless selection)</option>
-                    <option value="external-terminal" ${launchMode === 'external-terminal' ? 'selected' : ''}>External terminal (TUI survives VS Code)</option>
-                </select></label>
             <label class="opt"><input type="checkbox" id="pc-vscode-follow" ${ide.auto_follow_edits === false ? '' : 'checked'}> Follow agent edits</label>
+            <div class="field" style="justify-content:flex-end">
+                <button class="btn ghost" id="pc-vscode-surface-change">Change chat surface</button></div>
          </div>
          <label class="field"><span class="lab">Workspace file</span>
             <input type="text" id="pc-vscode-workspace" readonly value="${esc(ide.workspace_path || '(generated on save)')}"></label>
@@ -4239,9 +4249,18 @@ function projectConfigForm(p) {
             <button class="btn ghost" id="pc-vscode-regenerate">Regenerate workspace</button>
          </div>`);
     const idePayload = () => ({
-        launch_mode: ideCard.querySelector('#pc-vscode-mode').value,
+        // The Chat surface card owns where a chat opens now. Keep the value this
+        // project was linked with so saving the VS Code settings cannot silently
+        // move a project that has been asking for VS Code since v0.14 (the service
+        // treats an absent value as `vscode-terminal`, i.e. as that request).
+        launch_mode: ide.launch_mode || 'vscode-terminal',
         auto_follow_edits: ideCard.querySelector('#pc-vscode-follow').checked,
         workspace_in_project: ideCard.querySelector('#pc-vscode-inproject').checked,
+    });
+    ideCard.querySelector('#pc-vscode-surface-change').addEventListener('click', () => {
+        chatCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const select = chatCard.querySelector('#pc-chat-surface');
+        if (select) select.focus();
     });
     ideCard.querySelector('#pc-vscode-save').addEventListener('click', async () => {
         try {
