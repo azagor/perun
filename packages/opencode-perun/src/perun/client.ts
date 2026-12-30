@@ -155,17 +155,27 @@ export function backoffDelay(attempt: number, base = 500, cap = 30_000): number 
   return Math.round(Math.max(base, Math.min(cap, raw + jitter)));
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+/**
+ * Wait `ms`, or until `signal` aborts. Exported for the leak test: a reconnect loop
+ * calls it once per attempt, so a listener left behind accumulates per reconnect.
+ */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    // One listener per wait, removed on whichever path finishes first: an aborted
+    // stream is not the only way out - the timer always fires too, and leaving the
+    // listener behind accumulated one per reconnect on a long-lived signal (and
+    // eventually tripped Node's MaxListeners warning).
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
   });
 }
 

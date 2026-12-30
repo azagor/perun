@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { backoffDelay, parseSseStream, redact } from "../src/perun/client.ts";
+import { backoffDelay, parseSseStream, redact, sleep } from "../src/perun/client.ts";
 
 /** Build a ReadableStream that emits the given chunks verbatim. */
 function streamOf(...chunks: string[]): ReadableStream<Uint8Array> {
@@ -54,6 +54,21 @@ test("backoff grows exponentially and stays inside its bounds", () => {
     assert.ok(delay <= 30_000, `attempt ${attempt}: ${delay}`);
   }
   assert.ok(backoffDelay(3) < backoffDelay(9));
+});
+
+test("a backoff wait leaves no abort listener behind", async () => {
+  // The reconnect loop waits once per attempt on one long-lived signal. The
+  // listener used to survive the timer, so a stream that reconnected often
+  // accumulated them until Node complained about MaxListeners.
+  const { getEventListeners } = await import("node:events");
+  const controller = new AbortController();
+  await sleep(1, controller.signal);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+
+  // An already-aborted signal returns at once, and still leaves nothing behind.
+  controller.abort();
+  await sleep(60_000, controller.signal);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
 });
 
 test("redact removes tokens from URLs, headers and JSON", () => {

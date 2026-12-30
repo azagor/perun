@@ -192,6 +192,11 @@ All notable changes are recorded here. Single source of truth for release notes.
   ended *every* other app run on the session, so two runs admitted at nearly the same
   moment each closed the other and left the session with no active row: only rows
   older than the caller lose now.
+* **The plugin's reconnect loop leaked one abort listener per attempt.** `sleep()`
+  added an `abort` listener per backoff wait and never removed it when the timer won
+  the race, so a stream that reconnected often accumulated them on one long-lived
+  `AbortSignal` until Node warned about MaxListeners. The listener is removed on
+  either path now, and a test pins it.
 
 ### Changed
 
