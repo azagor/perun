@@ -73,10 +73,14 @@ All notable changes are recorded here. Single source of truth for release notes.
   pytest project on every model save, and three `/api/runs/tui` tests created an
   actual session. A full run therefore added ten `pytest-<n>` entries to the
   desktop app's project picker - 707 of them across six weeks, which is most of
-  what that picker showed. Tests now stub the client for those three runs and shim
-  only the process call behind the model probe, so the probe's own logic stays
-  testable; `tools/cleanup_opencode_pytest_projects.py` removes the rows already
-  left behind.
+  what that picker showed. Tests now stub the client for those three runs, shim
+  only the process call behind the model probe, and give the default OpenCode
+  client an unreachable stand-in for the whole suite (a test that injects its own
+  fake still wins), so no new test can write into the operator's OpenCode by
+  accident. The same leak was behind the `configuration normalization diagnostic`
+  warnings in the service log: OpenCode watched each registered temp project and
+  then read the `opencode.json` the config tests had written there.
+  `tools/cleanup_opencode_pytest_projects.py` removes the rows already left behind.
 * **The plugin could not survive Perun being down at startup.** The reconcile timer
   lived inside `openStream()`, which returned early when Perun was not yet resolved:
   a machine that booted before Perun left the plugin with no loop at all, answering

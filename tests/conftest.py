@@ -151,6 +151,46 @@ def _no_live_opencode_model_probe(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_opencode_service(monkeypatch):
+    """The default OpenCode client behaves like an unreachable service in a test.
+
+    OpenCode records a project for every directory it is *asked about*, and then
+    watches it: that is how the operator's project picker filled with
+    ``pytest-<n>`` entries, and why the service kept normalizing the temporary
+    ``opencode.json`` files the config tests write (`configuration normalization
+    diagnostic` in its log). The individual probes above are gated; this is the
+    blanket, so a new test cannot silently write into the operator's OpenCode.
+
+    Replacing the cached client keeps every existing seam working: a test that
+    calls ``opencode_api.set_default_api(fake)`` or monkeypatches ``default_api``
+    still wins, because this only fills the cache those paths start from.
+    """
+    from perun import opencode_api
+
+    class _Unreachable:
+        ready = False
+        base_url = ""
+
+        def close(self) -> None:
+            """`set_default_api` closes the client it replaces."""
+            return None
+
+        def __getattr__(self, name: str):
+            # Only real API methods refuse: dunders and `close` must behave.
+            if name.startswith("_"):
+                raise AttributeError(name)
+
+            def refuse(*_args, **_kwargs):
+                raise opencode_api.OpenCodeUnavailable(
+                    "the OpenCode service is not available in tests"
+                )
+
+            return refuse
+
+    monkeypatch.setattr(opencode_api, "_DEFAULT_API", _Unreachable())
+
+
+@pytest.fixture(autouse=True)
 def _no_perunchat_bridge_in_tests(monkeypatch):
     """The app lifespan must never dial the PerunChat gateway from a test.
 
