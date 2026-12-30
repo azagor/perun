@@ -43,6 +43,21 @@ def test_the_surface_is_chosen_in_one_place_only():
     assert "launch_mode: ide.launch_mode || 'vscode-terminal'" in text
 
 
+def test_a_stale_server_is_named_instead_of_a_405():
+    """The dashboard is static files read per request; the API routes are fixed
+    when the process starts. After an update the browser can therefore run a
+    ``perun.js`` newer than the server it talks to, and the SPA mount answers any
+    unrouted POST with ``405 Method Not Allowed`` - which reads as "this call is
+    wrong" and sends the operator to look at the wrong thing."""
+    text = _js()
+    assert "function staleServerMessage(err, what)" in text
+    assert "err.status === 404 || err.status === 405" in text
+    assert "started before ${what} existed" in text
+    # The two surface calls are the ones an upgrade turns into a 405.
+    assert "toast(staleServerMessage(e, 'chat surfaces'), 'err')" in text
+    assert "staleServerMessage(e, 'the OpenCode app surface')" in text
+
+
 def test_the_run_flow_can_host_the_tui_in_vscode():
     text = _js()
     assert "/vscode/open" in text

@@ -98,6 +98,24 @@ async function api(path, opts = {}) {
     return data;
 }
 
+/**
+ * The error to show when a dashboard control calls an endpoint the running
+ * server does not have.
+ *
+ * The SPA is mounted at `/`, so any POST to a path FastAPI does not route lands
+ * in the static handler and comes back **405 Method Not Allowed** - a stale
+ * server reads as a wrong-method bug, which sends the operator looking in the
+ * wrong place. Static files are read from disk on every request while routes are
+ * fixed when the process starts, so an updated `perun.js` can be served by a
+ * Perun that predates the endpoint it calls; that is the only way to see this.
+ */
+function staleServerMessage(err, what) {
+    if (err && (err.status === 404 || err.status === 405)) {
+        return `This Perun was started before ${what} existed. Restart it (perun restart), then reload the page.`;
+    }
+    return (err && err.message) || String(err);
+}
+
 /* ------------------------------------------------------------- toast ---- */
 function toast(msg, kind = '') {
     const t = el('div', { class: 'toast ' + kind }, esc(msg));
@@ -2371,7 +2389,15 @@ async function openProjectTui(p, opts = {}) {
         if (mode === 'app') {
             // The app has its own window and the plugin opens the session tab;
             // there is no terminal to start, so this returns here.
-            const res = await api('/api/runs/app', { method: 'POST', body: payload });
+            let res;
+            try {
+                res = await api('/api/runs/app', { method: 'POST', body: payload });
+            } catch (e) {
+                // A Perun started before the app surface answers this POST from the
+                // SPA mount (405), not from a route - say so instead of "Method Not
+                // Allowed", which reads as a bug in the call itself.
+                throw new Error(staleServerMessage(e, 'the OpenCode app surface'));
+            }
             const runUid = res.run && res.run.run_uid;
             if (!runUid) { throw new Error('Perun did not return a run id'); }
             toast('Started in the OpenCode app', 'ok');
@@ -4222,7 +4248,7 @@ function projectConfigForm(p) {
             toast(`Chat opens in ${surfaceLabel(resolved)}`, 'ok');
             await loadProjects();
             viewProject(p.slug);
-        } catch (e) { toast(e.message, 'err'); }
+        } catch (e) { toast(staleServerMessage(e, 'chat surfaces'), 'err'); }
     });
 
     const ideCard = el('div', { class: 'card' },
@@ -9219,11 +9245,11 @@ async function viewSettings() {
                 <select id="s-chat-surface">
                     <option value="tui" ${s.default_chat_surface === 'tui' ? 'selected' : ''}>External terminal (TUI)</option>
                     <option value="vscode" ${s.default_chat_surface === 'vscode' ? 'selected' : ''}>VS Code terminal (linked projects)</option>
-                    <option value="app" ${s.default_chat_surface === 'app' ? 'selected' : ''} ${s.chat_app_available ? '' : 'disabled'}>OpenCode app</option>
+                    <option value="app" ${s.default_chat_surface === 'app' ? 'selected' : ''} ${s.chat_app_available === false ? 'disabled' : ''}>OpenCode app</option>
                 </select>
-                <div class="meta">${s.chat_app_available
-                    ? 'A project with no choice of its own opens here. Perun records the run either way.'
-                    : 'The OpenCode desktop app was not found, so a chat opens in a terminal.'}</div></label>
+                <div class="meta">${s.chat_app_available === false
+                    ? 'The OpenCode desktop app was not found, so a chat opens in a terminal.'
+                    : 'A project with no choice of its own opens here. Perun records the run either way.'}</div></label>
          </div>
          <div class="form-row">
             <label class="field"><span class="lab">Embed model</span><select id="s-embed"><option value="nomic-embed-text" ${s.embed_model === 'nomic-embed-text' ? 'selected' : ''}>nomic-embed-text</option><option value="mxbai-embed-large" ${s.embed_model === 'mxbai-embed-large' ? 'selected' : ''}>mxbai-embed-large</option><option value="all-minilm" ${s.embed_model === 'all-minilm' ? 'selected' : ''}>all-minilm</option><option value="" ${!s.embed_model ? 'selected' : ''}>Custom…</option></select>

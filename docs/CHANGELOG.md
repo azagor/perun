@@ -67,6 +67,16 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **A dashboard newer than its server said "Method Not Allowed".** The SPA is
+  mounted at `/`, so a POST to a path the running FastAPI app does not route is
+  answered by the static handler with `405`, not `404`. Since `web/` is read from
+  disk on every request while the routes are fixed at process start, an updated
+  `perun.js` can be served by a Perun that predates the endpoint it calls -
+  exactly what happened after the chat-surface release, where picking
+  *OpenCode app* and pressing **Save chat surface** said only "Method Not
+  Allowed". A 404/405 from the surface calls now says the server predates the
+  feature and asks for a restart. The Settings page's App option also stops
+  reading "not installed" when the answer is unknown.
 * **The test suite no longer registers its temp projects in OpenCode's own
   store.** OpenCode records a project per directory it is started in, and Perun's
   tests reached the real install twice: `opencode models` ran with `cwd` set to the
