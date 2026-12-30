@@ -589,8 +589,19 @@ def focus_app_window(run: dict[str, Any] | None = None) -> dict[str, Any]:
         return {"focused": False,
                 "reason": "focusing the app window is only supported on Windows"}
     windows = _list_windows()
+    # One name lookup per process, and only for windows that can be the app: a
+    # desktop with thirty visible windows would otherwise open thirty psutil
+    # handles on every click, most of them for apps that are not the OpenCode app.
+    names: dict[int, str] = {}
+
+    def process_of(pid: int) -> str:
+        if pid not in names:
+            names[pid] = _process_name(pid)
+        return names[pid]
+
     ranked = _rank_app_windows(
-        [dict(w, process=_process_name(int(w.get("pid") or 0))) for w in windows],
+        [dict(w, process=process_of(int(w.get("pid") or 0)))
+         for w in windows if w.get("visible", True)],
         _app_title_hints(run or {}),
     )
     if not ranked:

@@ -48,7 +48,6 @@ const state = {
     // Chat the operator runs inside the OpenCode app: not runs (Perun cannot
     // stop them), but the cards must not call those projects idle.
     appSessions: [],
-    appAvailable: false,
     // The server says whether it can raise another process's terminal window
     // (Windows-only today); older servers omit it, so default to "show".
     focusSupported: true,
@@ -1079,7 +1078,6 @@ async function refreshPresence() {
         const res = await api('/api/runs/active');
         state.activeRuns = res.runs || [];
         state.appSessions = res.app_sessions || [];
-        state.appAvailable = res.app_available === true;
         state.focusSupported = res.focus_supported !== false;
     } catch (_) {
         state.activeRuns = [];
@@ -2499,7 +2497,7 @@ async function focusAppWindow() {
     try {
         const r = await api('/api/app/focus', { method: 'POST' });
         if (!r.focused) toast(r.reason || 'Could not raise the OpenCode app', 'err');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { toast(e.message || 'Could not raise the OpenCode app', 'err'); }
 }
 
 async function focusProjectTerminal(runUid) {
