@@ -7,11 +7,12 @@
  *   - read-only `perun_*` tools so an agent in a session can answer
  *     "what is Perun doing right now" without an MCP round trip.
  *
- * It projects what Perun already knows. The single exception is `attentionReply`:
- * an operator answering their own question, posted to Perun's own endpoint with
- * Perun's token, guard and audit. Nothing here touches a session, a file or a run,
- * and the agent-facing tools stay read-only on purpose — an agent must not be able
- * to answer a question that was asked *of* the operator.
+ * It projects what Perun already knows, with two exceptions, both of them the
+ * operator acting on their own work through Perun's own endpoints, token, guard and
+ * audit: `attentionReply` answers an ask, and `runStop` ends a run. Neither writes a
+ * file or opens a session, and the agent-facing tools stay read-only on purpose — an
+ * agent must not answer a question that was asked *of* the operator, nor stop work
+ * the operator started.
  */
 
 import { Plugin } from "@opencode/plugin";

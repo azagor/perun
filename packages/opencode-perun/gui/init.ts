@@ -13,9 +13,9 @@
  *    slow 30 s because those subscriptions are live-only: an event emitted while
  *    the window was disconnected is simply gone, and a panel that trusted push
  *    alone would freeze silently. The panel says which one it is currently using.
- *  - **The one mutation is the operator's.** Answering an ask posts to Perun's own
- *    attention endpoint through the server half. Nothing here writes a file or
- *    touches a session.
+ *  - **The mutations are the operator's.** Answering an ask and stopping this
+ *    session's run both go through the server half to Perun's own endpoints.
+ *    Nothing here writes a file or opens a session.
  */
 
 import plugin from "@opencode/plugin";

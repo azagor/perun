@@ -21,7 +21,8 @@ All notable changes are recorded here. Single source of truth for release notes.
   shows `live` vs `polling` instead of hiding which path is working.
 * **The inbox can be answered without leaving the app.** `attentionReply` posts to
   Perun's own `/api/attention/{id}/reply` with Perun's token, guard and audit —
-  the plugin's single mutation, and one that changes nothing in OpenCode. Refusals
+  one of the plugin's two mutations (the other is Stop), and one that changes
+  nothing in OpenCode. Refusals
   (`that ask is gone`, `already answered`, `needs its API token`) come back as a
   sentence in the panel. The panel shows the ask itself (the server-redacted
   `body`) and names the action for what Perun does with it: a typed answer to a

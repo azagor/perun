@@ -10,6 +10,10 @@ Dry run (the default) only reports. `--apply` first writes a JSON backup of ever
 row it is about to remove under `%PERUN_HOME%\\backups\\`, then deletes the project
 rows in one transaction with foreign keys on, so the cascade takes
 `session_v2`/`project_directory`/`permission`/`worktree`/`env_secret` rows with it.
+The backup covers the rows this tool knows how to count (`CASCADE_TABLES`); a
+future table that references `project` would be deleted by the same cascade
+without being in that file, which is fine for pytest temp projects (nothing in
+them is worth keeping) but worth knowing before pointing this at real data.
 
 Refuses to touch the database while OpenCode is running (the app or a TUI holds
 it), and never VACUUMs: reclaiming the file needs about as much free space as the

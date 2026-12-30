@@ -32,8 +32,9 @@ const service = new PerunService();
 await service.start();
 
 // `--reply <id> --text "..."`: the operator's answer, through the same method the
-// panel calls. It is the one mutation in the plugin, so it gets a CLI path too —
-// an untested mutation is how a plugin turns into an actor by accident.
+// panel calls. It is one of the plugin's two mutations (the other is Stop), so it
+// gets a CLI path too — an untested mutation is how a plugin turns into an actor by
+// accident.
 if (replyId !== null) {
   const result = await service.attentionReply({ id: replyId, text: replyText ?? "" });
   console.log(asJson ? JSON.stringify(result, null, 2) : `reply #${result.id}: ${result.ok ? (result.closed ? "sent, ask closed" : "sent") : result.reason}`);

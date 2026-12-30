@@ -1167,8 +1167,8 @@ Raise the terminal window that hosts a run's TUI session (the card's Focus butto
 * Activation restores the window, calls the user32 foreground API, retries via
   a thread-input attach, then falls back to SwitchToThisWindow; when Windows
   still refuses, the taskbar button is flashed (reported as `method: "flash"`).
-* `focus_app_window(run)` is the app surface's half: it raises the
-  the desktop app's window (`opencode-desktop`). Perun never spawned the app, so there is no
+* `focus_app_window(run)` is the app surface's half: it raises the desktop
+  app's window (`opencode-desktop`). Perun never spawned the app, so there is no
   marker and no pid to attribute - the process name **is** the evidence, and
   raising the wrong app would be visible and harmless. `_rank_app_windows` is the
   pure ranking (a window already showing the run's session title or the project
