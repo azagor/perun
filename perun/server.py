@@ -4028,6 +4028,13 @@ def _start_surface_run(payload: dict[str, Any], surface: str) -> dict[str, Any]:
     # the operator presses Finish. Without it Perun binds the session later, while
     # the terminal is open (see Orchestrator.refresh_open_usage).
     oc_sid = str(payload.get("opencode_session_id") or "").strip()
+    # A client-supplied session id is a claim, not a fact: Stop interrupts whatever
+    # that session is doing, so a crafted request could end - and bill usage for -
+    # another project's work. Perun created the sessions it hands out itself, except
+    # this one, which it can check against the service.
+    if oc_sid and not orchestrator.session_belongs_to(project, oc_sid):
+        raise HTTPException(status_code=400,
+                            detail="that session belongs to another project")
     session_pk = payload.get("session_pk")
     try:
         session_pk = int(session_pk) if session_pk else None

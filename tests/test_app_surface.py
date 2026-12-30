@@ -296,6 +296,28 @@ def test_a_malformed_session_never_breaks_the_presence_poll(project, fake_api,
     assert [s["session_id"] for s in res.json()["app_sessions"]] == ["ses_fine"]
 
 
+def test_a_session_from_another_project_is_refused(project, fake_api, app_installed,
+                                                   workdir):
+    """A client-supplied session id is a claim, and Stop would act on it.
+
+    Pointing a run at another project's chat let its Stop interrupt that project's
+    work and its usage land on the wrong project. Perun asks the service where the
+    session lives and refuses the run before recording it.
+    """
+    other_dir = Path(workdir) / "other"
+    other_dir.mkdir()
+    other = registry.add_project("OtherProj", str(other_dir))
+    fake_api.directory = other["path"]  # the service says the session lives there
+
+    with _client() as client:
+        res = client.post("/api/runs/app",
+                          json={"project": project["slug"],
+                                "opencode_session_id": "ses_other"})
+    assert res.status_code == 400
+    assert "another project" in res.json()["detail"]
+    assert registry.list_runs(project_id=int(project["id"])) == []
+
+
 def test_settings_says_whether_the_app_is_an_option(app_installed):
     with _client() as client:
         data = client.get("/api/settings").json()["settings"]

@@ -177,6 +177,13 @@ All notable changes are recorded here. Single source of truth for release notes.
   believing the turn had ended. The server now answers a third field, `idle`, and only
   that reads that way — on the card (`CardControls.stopOutcome`, unit-tested) and in
   the app (`Toast.Error`, carrying Perun's reason) a refused interrupt is a failure.
+* **A run could name another project's session.** `opencode_session_id` is taken from
+  the caller, and Stop interrupts whatever that session is running — so a crafted
+  request could end, and bill usage for, another project's work. Perun now asks the
+  service where the session lives and refuses the run (`400`) when it belongs
+  elsewhere: on the surface path, and in `Orchestrator.start_run` for headless runs and
+  MCP callers. A service that cannot answer does not block the request — the same
+  service is needed to act on the session at all.
 
 ### Changed
 

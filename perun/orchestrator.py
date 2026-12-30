@@ -829,6 +829,32 @@ APP_IDLE_REASON = "that session was not running"
 APP_NO_SESSION_REASON = "this run never got a session"
 
 
+def session_belongs_to(project: dict[str, Any], session_id: str) -> bool:
+    """Whether *session_id* really is a chat of *project*, as far as Perun can tell.
+
+    A token-holding client may name any session id it likes, and Stop interrupts
+    whatever that session is running: pointing a run at another project's chat let
+    one project end - and bill usage for - work that is not its own. Ask the service
+    where the session lives. A service that cannot answer is not evidence of guilt,
+    because the same service is required to do anything with the session at all, so
+    an unreachable or silent one lets the request through unchanged.
+    """
+    session_id = str(session_id or "").strip()
+    if not session_id:
+        return True
+    try:
+        from . import opencode_api
+
+        info = opencode_api.default_api().session(session_id, timeout=2.0) or {}
+    except Exception:
+        return True
+    directory = str((info.get("location") or {}).get("directory") or "").strip()
+    if not directory:
+        return True
+    owner = registry.get_project_by_path(directory)
+    return not owner or int(owner.get("id") or 0) == int(project.get("id") or 0)
+
+
 def foreign_run_agents(settings: Any = None) -> tuple[str, ...]:
     """Agent identities that run in a project without being its chat.
 
@@ -914,6 +940,8 @@ class Orchestrator:
             session = registry.get_session(session_pk)
             if not session or int(session.get("project_id") or 0) != int(project["id"]):
                 raise ValueError("session_pk does not belong to this project")
+        if not session_belongs_to(project, opencode_session_id):
+            raise ValueError("that session belongs to another project")
 
         prompt = (prompt or "").strip() or DEFAULT_SESSION_PROMPT
 
