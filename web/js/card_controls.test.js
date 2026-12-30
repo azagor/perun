@@ -93,6 +93,24 @@ test('visibleRuns tolerates empty inputs', () => {
     assert.deepEqual(controls.visibleRuns([null, undefined], [{ slug: 'a' }]), []);
 });
 
+test('an app chat that is merely open is awake, not working', () => {
+    // A TUI run owns a window Perun launched, so the row is the truth. An app run
+    // outlives its turn - Stop or the 24 h stale bound ends it - so the server says
+    // per run whether the session is running right now. The row keeps its Stop; it
+    // just stops claiming the agent is working.
+    const runs = [
+        { run_uid: '1', project_slug: 'a', surface: 'tui' },
+        { run_uid: '2', project_slug: 'b', surface: 'app', working_now: false },
+        { run_uid: '3', project_slug: 'c', surface: 'app', working_now: true },
+        { run_uid: '4', project_slug: 'd', surface: 'app' }, // an older server: no opinion
+    ];
+    assert.deepEqual(controls.workingRuns(runs).map((r) => r.run_uid), ['1', '3', '4']);
+    assert.deepEqual(controls.workingRuns(null), []);
+    assert.deepEqual(controls.workingRuns([null, undefined]), []);
+    // The idle app run is still a run: its Stop must remain exactly as it was.
+    assert.equal(controls.runControlSpec(runs[1]).kind, 'stop');
+});
+
 test('an idle card offers the new/choose caret next to Run', () => {
     const spec = controls.runMenuSpec(null);
     assert.equal(spec.kind, 'run-menu');

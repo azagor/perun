@@ -208,6 +208,38 @@ def test_active_runs_reports_chat_started_inside_the_app(project, fake_api, monk
     assert "ses_from_app" == body["app_sessions"][0]["session_id"]
 
 
+def test_an_app_run_is_working_only_while_its_session_is(project, fake_api,
+                                                         app_installed, monkeypatch):
+    """The row outlives the turn, so "working" cannot come from the row alone.
+
+    An app run has no process Perun can watch: it stays `running` until Stop or the
+    stale bound (24 h). The card used to light up for all of that time, for a chat
+    that had been idle for hours. The service knows better - a session that is
+    running appears in `app_sessions` - so the endpoint marks each app run with
+    `working_now` and the card stops claiming work it cannot see.
+    """
+    monkeypatch.setenv("PERUN_APP_PRESENCE", "1")
+    fake_api.directory = project["path"]
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+    session = run["opencode_session_id"]
+
+    server._APP_SESSION_CACHE.update({"at": 0.0, "value": []})
+    with _client() as client:
+        idle = client.get("/api/runs/active").json()["runs"][0]
+    assert idle["working_now"] is False
+    # The row is still there: Stop ends the record, and the card keeps the button.
+    assert idle["status"] == "running"
+
+    fake_api.active = {session: {"type": "running"}}
+    server._APP_SESSION_CACHE.update({"at": 0.0, "value": []})
+    with _client() as client:
+        body = client.get("/api/runs/active").json()
+    busy = body["runs"][0]
+    assert [s["session_id"] for s in body["app_sessions"]] == [session]
+    assert busy["working_now"] is True
+
+
 def test_settings_says_whether_the_app_is_an_option(app_installed):
     with _client() as client:
         data = client.get("/api/settings").json()["settings"]

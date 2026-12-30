@@ -795,7 +795,11 @@ function computePresence() {
     // never lists the hidden control plane, so its runs must not surface here
     // either (the Orchestrator page still shows its own chat).
     const working = new Set();
-    for (const r of CardControls.visibleRuns(state.activeRuns, state.projects)) {
+    for (const r of CardControls.workingRuns(
+        CardControls.visibleRuns(state.activeRuns, state.projects))) {
+        // An app run is a chat Perun opened in a window it does not own: the row
+        // lives until Stop or the stale bound, so only the server knows whether the
+        // agent is working *now*. A chat that is merely open stays "awake".
         if (r.project_slug) working.add(r.project_slug);
     }
     // A chat started inside the OpenCode app is not a run, so it would not be
@@ -893,6 +897,7 @@ const CardControls = window.CardControls || {
         return (runs || []).filter(
             (r) => r && r.project_slug && listed.has(r.project_slug));
     },
+    workingRuns: (runs) => (runs || []).filter((r) => r && r.working_now !== false),
 };
 if (!window.CardControls) {
     console.error('perun: card_controls.js did not load; card actions are degraded');
@@ -1022,8 +1027,10 @@ function renderWorkingNow(container) {
     if (!container) return;
     container.innerHTML = '';
     // Match the project grid: a run whose project the UI may not list (the
-    // hidden control plane on an installed copy) is not advertised here.
-    const runs = CardControls.visibleRuns(state.activeRuns, state.projects);
+    // hidden control plane on an installed copy) is not advertised here. "Working
+    // now" means working now: an app chat that is merely open is left out.
+    const runs = CardControls.workingRuns(
+        CardControls.visibleRuns(state.activeRuns, state.projects));
     if (!runs.length) return;
     const refreshBtn = el('button', { class: 'btn sm ghost', type: 'button' }, '⟳ Refresh');
     refreshBtn.addEventListener('click', async () => {

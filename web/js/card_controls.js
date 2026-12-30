@@ -260,9 +260,26 @@
             (r) => r && r.project_slug && listed.has(r.project_slug));
     }
 
+    /**
+     * Runs that are working *now*.
+     *
+     * A TUI run owns a window Perun launched, so its row is the truth: the window
+     * is open, the run is live. An app run is a chat opened inside a window Perun
+     * never spawned - the row outlives the turn and only Stop or the 24 h stale
+     * bound ends it - so the server marks it `working_now: false` while its session
+     * is idle. Such a run keeps its Stop (the record is still there to end); it just
+     * stops claiming the agent is working.
+     *
+     * @param {Array<object>|null|undefined} runs
+     * @returns {Array<object>}
+     */
+    function workingRuns(runs) {
+        return (runs || []).filter((run) => run && run.working_now !== false);
+    }
+
     return {
         runControlSpec, runControlAttr, runMenuSpec, focusControlSpec,
         surfaceOf, normalizeSurface, resolveSurface, appSessionsBySlug,
-        gridPlan, visibleRuns,
+        gridPlan, visibleRuns, workingRuns,
     };
 });

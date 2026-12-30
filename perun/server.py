@@ -3200,6 +3200,18 @@ def api_active_runs() -> dict[str, Any]:
 
     runs = registry.list_active_runs()
     app_sessions = _app_sessions()
+    # An app run is a chat Perun opened in a window it does not own, so its row
+    # says nothing about whether the agent is *working* right now. The service
+    # does, through `app_sessions`: a chat the operator is running there is
+    # reported there, and a chat that is merely open is not. Without this the
+    # card lit up for a session that had been idle for hours - up to the 24 h
+    # stale bound - because the row was still `running`.
+    live_sessions = {str(s.get("session_id") or "") for s in app_sessions}
+    for run in runs:
+        run["working_now"] = (
+            str(run.get("surface") or "tui") != "app"
+            or str(run.get("opencode_session_id") or "") in live_sessions
+        )
     slugs = sorted({r["project_slug"] for r in runs if r.get("project_slug")}
                    | {s["slug"] for s in app_sessions if s.get("slug")})
     # A standalone (TUI/app) run survives a restart, so it must not make the CLI

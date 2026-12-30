@@ -815,9 +815,11 @@ poll. Focus then raises the app window - attribution is the process name
 pid - and Stop **interrupts the session's turn** through the OpenCode API,
 marking the run `cancelled` while leaving the window open. There is no process to
 watch, so an app run nothing ends stays `running` and is swept as interrupted
-after `tui_run_stale_hours` (24 h by default); what keeps the card honest in the
-meantime is `app_sessions`, which reports a turn that is running *now* whatever
-any run row says. A chat the operator
+after `tui_run_stale_hours` (24 h by default). The row therefore cannot say
+whether the agent is *working*, which is why every run in `/api/runs/active`
+carries `working_now`: false for an app run whose session is not in
+`app_sessions` (the turn ended; the chat is merely open, and its Stop still ends
+Perun's record), true otherwise. A chat the operator
 started inside the app is not a run at all; `/api/runs/active` reports it in
 `app_sessions` (mapped to a project through the session's `location.directory`)
 so the card shows the project as working and offers Focus for it
@@ -1125,7 +1127,7 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 | POST | `/api/discover` | scan roots & register |
 | GET | `/api/discover/scan` | dry-run scan |
 | GET | `/api/runs` | recent runs (`?project=`, `?conversations=1` to keep only orchestrator chat conversations — no PerunChat room turn, coroutine fire, TUI terminal or docs session) |
-| GET | `/api/runs/active` | queued/running runs joined with their project (the live storm layer) plus `app_sessions` - chat the operator is running inside the OpenCode app, which is not a run but must light its card - `projects`, `blocking`, `focus_supported` and `app_available` |
+| GET | `/api/runs/active` | queued/running runs joined with their project (the live storm layer) plus `app_sessions` - chat the operator is running inside the OpenCode app, which is not a run but must light its card - `projects`, `blocking`, `focus_supported` and `app_available`; each run carries `working_now` (false for an app run whose session is not running, so an open-but-idle chat stops claiming work) |
 | POST | `/api/runs` | start a headless run `{project,prompt?,model?,agent?,session_pk?}`; `project` is optional and defaults to the orchestrator; an omitted `prompt` uses a default starter prompt; a `session_pk` from another project is refused with 400 |
 | POST | `/api/runs/tui` | create a lightweight `running` run record for an externally-launched TUI session `{project,prompt?,model?,agent?,opencode_session_id?,session_pk?}` (`runs.surface="tui"`); a `session_pk` from another project is refused with 400 |
 | POST | `/api/runs/app` | the same record for a chat the OpenCode app shows (`runs.surface="app"`), refused with 400 when the app executable is not installed and with 502 when Perun could not create the session (a window can only open a tab it can address, so a run with no session would sit pending until the stale sweep while the caller believed it succeeded); Perun creates the OpenCode session and nothing else - the app's plugin opens the tab |
@@ -3116,7 +3118,9 @@ a few seconds and lists all 37 tools.
   (`focusControlSpec`): only a `standalone` run with a persisted `pid` gets it,
   and `/api/runs/active` reports `focus_supported`. `visibleRuns(runs, projects)`
   drops runs whose project the UI may not list, so cards and "Working now" match
-  the project list (the hidden control plane on an installed copy).
+  the project list (the hidden control plane on an installed copy), and
+  `workingRuns(runs)` drops the rows the server marks `working_now: false` - an
+  app chat that is open but idle keeps its Stop and stops claiming to be working.
   The launch flow is single-flight per project (`tuiLaunchInFlight`), so a
   re-rendered card or the caret cannot open a second terminal while the session
   lookup is in flight; if the terminal launch fails, `openProjectTui()` finishes

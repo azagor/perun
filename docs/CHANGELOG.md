@@ -175,6 +175,13 @@ All notable changes are recorded here. Single source of truth for release notes.
   refuses to act on a chat Perun never started (no run, so the app's own stop key
   applies), and `perun.run` was deliberately not added: opening a tab is what the
   app already does. See `docs/DESKTOP_PLUGIN_PRD.md` §24.
+* **A working card no longer calls an idle app chat "working".** An app run has no
+  process to watch, so its row lived up to `tui_run_stale_hours` (24 h) and kept the
+  card lit the whole time. `/api/runs/active` now marks each run `working_now` -
+  false for an app run whose session is not running now - and the card leaves such
+  a run *awake*: the record and its Stop remain, the pip stops claiming work.
+  `app_sessions` already answered this for chats started inside the app; this is
+  the same fact applied to the run row.
 
 ## v0.22.10
 
