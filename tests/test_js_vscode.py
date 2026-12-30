@@ -58,6 +58,20 @@ def test_a_stale_server_is_named_instead_of_a_405():
     assert "staleServerMessage(e, 'the OpenCode app surface')" in text
 
 
+def test_stopping_an_app_run_says_what_stop_actually_did():
+    """An app run has no process of ours; Stop interrupts its turn.
+
+    The card used to answer every Stop with "Stop requested", including on a chat
+    that was merely idle and had nothing to interrupt - which reads as a Stop that
+    did not work. The surface card also described Stop for a terminal only.
+    """
+    text = _js()
+    assert "res.via === 'app'" in text
+    assert "Stopped the app session" in text
+    assert "That app chat was idle - Perun stopped tracking it" in text
+    assert "interrupts that session's turn and leaves every tab open" in text
+
+
 def test_the_run_flow_can_host_the_tui_in_vscode():
     text = _js()
     assert "/vscode/open" in text

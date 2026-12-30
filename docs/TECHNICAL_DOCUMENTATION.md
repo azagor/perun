@@ -813,7 +813,11 @@ acks it (`POST /api/runs/{uid}/app-open`), so a closed tab is never reopened by 
 poll. Focus then raises the app window - attribution is the process name
 (`opencode-desktop.exe`), since Perun never spawned it and there is no marker or
 pid - and Stop **interrupts the session's turn** through the OpenCode API,
-marking the run `cancelled` while leaving the window open. A chat the operator
+marking the run `cancelled` while leaving the window open. There is no process to
+watch, so an app run nothing ends stays `running` and is swept as interrupted
+after `tui_run_stale_hours` (24 h by default); what keeps the card honest in the
+meantime is `app_sessions`, which reports a turn that is running *now* whatever
+any run row says. A chat the operator
 started inside the app is not a run at all; `/api/runs/active` reports it in
 `app_sessions` (mapped to a project through the session's `location.directory`)
 so the card shows the project as working and offers Focus for it

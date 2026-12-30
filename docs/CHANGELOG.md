@@ -67,6 +67,13 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Fixed
 
+* **Stop on an app run said "Stop requested" whether or not anything stopped.**
+  An app run has no process of Perun's, so Stop interrupts the session's turn - and
+  a chat that was merely *idle* has nothing to interrupt, which the card reported
+  identically. It now says *Stopped the app session* when the turn was interrupted
+  and *That app chat was idle - Perun stopped tracking it* when it was not, and the
+  Chat surface card states what Stop does on this surface (interrupt and leave
+  every tab open) instead of describing only the terminal.
 * **A dashboard newer than its server said "Method Not Allowed".** The SPA is
   mounted at `/`, so a POST to a path the running FastAPI app does not route is
   answered by the static handler with `405`, not `404`. Since `web/` is read from

@@ -2604,8 +2604,17 @@ async function cancelProjectRun(runUid) {
     try {
         // /cancel ends both kinds of run: it cancels the orchestrator's run and,
         // for a TUI session Perun launched, closes the terminal it opened.
-        await api(`/api/runs/${runUid}/cancel`, { method: 'POST' });
-        toast('Stop requested', 'ok');
+        const res = await api(`/api/runs/${runUid}/cancel`, { method: 'POST' });
+        // An app run has no process of ours: Stop interrupts the turn. Saying
+        // "Stop requested" for a chat that was merely idle hid the truth - the
+        // session had nothing to interrupt, and only Perun's own record ended.
+        if (res && res.via === 'app') {
+            toast(res.interrupted
+                ? 'Stopped the app session'
+                : 'That app chat was idle - Perun stopped tracking it', 'ok');
+        } else {
+            toast('Stop requested', 'ok');
+        }
         await new Promise((r) => setTimeout(r, 500));
         await refreshPresence();
         await loadProjects();
@@ -4228,7 +4237,8 @@ function projectConfigForm(p) {
             <span class="badge ${chat.surface === 'app' ? 'gold' : 'muted'}" id="pc-chat-badge">${esc(surfaceLabel(chat.surface))}</span></div>
          <p class="secondary">Where <b>Run</b> opens this project's chat. A terminal is Perun's own window -
             <b>Stop</b> closes it and <b>Focus</b> raises it. The OpenCode app keeps the window you already use:
-            Perun records the run and the app opens the session tab, but never spawns or closes the app.</p>
+            Perun records the run and the app opens the session tab, but never spawns or closes the app -
+            there <b>Stop</b> interrupts that session's turn and leaves every tab open.</p>
          <label class="field"><span class="lab">Open the chat in</span>
             <select id="pc-chat-surface">
                 <option value="" ${p.chat_surface ? '' : 'selected'}>Inherit from Settings (${esc(surfaceLabel(chatSettings.default_chat_surface))})</option>
