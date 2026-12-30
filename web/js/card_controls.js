@@ -277,9 +277,39 @@
         return (runs || []).filter((run) => run && run.working_now !== false);
     }
 
+    /**
+     * What to say after Stop, from the server's answer.
+     *
+     * `/api/runs/{uid}/cancel` answers `{via, cancelled, interrupted, idle, reason}`.
+     * `interrupted: false` alone never means "nothing was running": the service may
+     * have refused the interrupt, and the turn is then still working in the app. Only
+     * `idle` reads that way, and it is the server's word, not a guess from the flag;
+     * everything else is reported as a failure carrying Perun's own reason.
+     *
+     * @param {object|null|undefined} res the cancel response
+     * @returns {{text: string, tone: string}} `tone` is "ok" or "err"
+     */
+    function stopOutcome(res) {
+        const body = res || {};
+        if (body.via !== 'app') return { text: 'Stop requested', tone: 'ok' };
+        if (body.interrupted) {
+            return { text: 'Stopped the app session - every tab stays open', tone: 'ok' };
+        }
+        if (body.idle) {
+            return { text: 'That app chat was idle - Perun stopped tracking it', tone: 'ok' };
+        }
+        const why = String(body.reason || '').trim();
+        return {
+            text: why
+                ? `Perun stopped tracking the run, but could not interrupt the session (${why})`
+                : 'Perun stopped tracking the run, but could not interrupt the session',
+            tone: 'err',
+        };
+    }
+
     return {
         runControlSpec, runControlAttr, runMenuSpec, focusControlSpec,
         surfaceOf, normalizeSurface, resolveSurface, appSessionsBySlug,
-        gridPlan, visibleRuns, workingRuns,
+        gridPlan, visibleRuns, workingRuns, stopOutcome,
     };
 });

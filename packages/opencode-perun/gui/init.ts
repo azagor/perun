@@ -418,17 +418,25 @@ export default plugin.defineWindow((ctx) => {
             ok?: boolean;
             cancelled?: boolean;
             interrupted?: boolean;
+            idle?: boolean;
             reason?: string;
           })
         : null;
       if (out && out.ok !== false) {
         lastError = "";
-        Toast.Success(
-          "Stopped",
-          out.interrupted
-            ? "The app session's turn was interrupted; every tab stays open"
-            : "The run is no longer active",
-        );
+        // `interrupted: false` is not "nothing was running": Perun may have been
+        // refused, and the turn is then still working. Only `idle` says that, and a
+        // failure is shown as one instead of being toasted as a tidy stop.
+        if (out.interrupted) {
+          Toast.Success("Stopped", "The app session's turn was interrupted; every tab stays open");
+        } else if (out.idle) {
+          Toast.Success("Stopped", "That chat was idle; Perun stopped tracking the run");
+        } else {
+          Toast.Error(
+            "Stop failed",
+            String(out.reason || "Perun stopped tracking the run but could not interrupt the session"),
+          );
+        }
       } else {
         problem = out?.reason || String(res.error ?? "the stop was refused");
       }

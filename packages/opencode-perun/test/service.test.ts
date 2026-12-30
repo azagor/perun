@@ -157,11 +157,24 @@ async function startFakePerun(port = 0): Promise<FakePerun> {
           return res.end(JSON.stringify({ detail: "no such run" }));
         }
         stopped = uid;
+        if (uid === "app-idle") {
+          return json(res, {
+            ok: true, cancelled: true, via: "app", interrupted: false, idle: true,
+            reason: "that session was not running",
+          });
+        }
+        if (uid === "app-refused") {
+          return json(res, {
+            ok: true, cancelled: true, via: "app", interrupted: false, idle: false,
+            reason: "could not interrupt the session: boom",
+          });
+        }
         json(res, {
           ok: true,
           cancelled: true,
           via: "app",
           interrupted: true,
+          idle: false,
           reason: "",
         });
       });
@@ -427,9 +440,21 @@ test("the service reads a live Perun, and the tail follows one run to its end", 
       runUid: RUN,
       cancelled: true,
       interrupted: true,
+      idle: false,
       reason: "",
     });
     assert.equal(fake.lastStop(), RUN, "the run reaches Perun by uid");
+    // `idle` is the only outcome the window half may render as "nothing was
+    // running"; a refused interrupt must survive as a failure with its reason.
+    const idle = await service.runStop({ runUid: "app-idle" });
+    conforms("runStop", idle);
+    assert.equal(idle.idle, true);
+    assert.equal(idle.interrupted, false);
+    const refused = await service.runStop({ runUid: "app-refused" });
+    conforms("runStop", refused);
+    assert.equal(refused.idle, false);
+    assert.equal(refused.interrupted, false);
+    assert.match(refused.reason, /could not interrupt/);
     assert.equal((await service.runStop({ runUid: "   " })).reason, "no run selected");
     assert.equal((await service.runStop({ runUid: "ghost" })).reason,
       "that run is no longer in Perun's records");

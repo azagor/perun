@@ -210,3 +210,29 @@ test('appSessionsBySlug only maps listed projects, one row per slug', () => {
     assert.equal(bySlug.get('a').session_id, 'first');
     assert.equal(controls.appSessionsBySlug(null, null).size, 0);
 });
+
+test('stopOutcome reads an idle app chat only when the server says idle', () => {
+    // A turn that was interrupted: say so, and never imply the app was closed.
+    const stopped = controls.stopOutcome({ via: 'app', interrupted: true, idle: false });
+    assert.equal(stopped.tone, 'ok');
+    assert.match(stopped.text, /Stopped the app session/);
+
+    // Nothing was running: the server's `idle` is the only source of that claim.
+    const idle = controls.stopOutcome({ via: 'app', interrupted: false, idle: true,
+        reason: 'that session was not running' });
+    assert.equal(idle.tone, 'ok');
+    assert.match(idle.text, /idle/);
+
+    // A refused interrupt leaves work behind: a failure, carrying Perun's reason.
+    const refused = controls.stopOutcome({ via: 'app', interrupted: false, idle: false,
+        reason: 'could not interrupt the session: boom' });
+    assert.equal(refused.tone, 'err');
+    assert.match(refused.text, /could not interrupt/);
+    assert.match(refused.text, /boom/);
+
+    // An older server that never sends `idle` is not treated as an idle chat.
+    assert.equal(controls.stopOutcome({ via: 'app', interrupted: false }).tone, 'err');
+
+    // Anything that is not an app run keeps the plain wording.
+    assert.deepEqual(controls.stopOutcome({ cancelled: true }), { text: 'Stop requested', tone: 'ok' });
+});

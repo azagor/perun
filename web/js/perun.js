@@ -898,6 +898,10 @@ const CardControls = window.CardControls || {
             (r) => r && r.project_slug && listed.has(r.project_slug));
     },
     workingRuns: (runs) => (runs || []).filter((r) => r && r.working_now !== false),
+    // Fallback for a stale cached card_controls.js: no claim beyond "asked".
+    stopOutcome: (res) => (res && res.via === 'app' && res.interrupted === false
+        ? { text: 'Perun stopped tracking the run', tone: 'ok' }
+        : { text: 'Stop requested', tone: 'ok' }),
 };
 if (!window.CardControls) {
     console.error('perun: card_controls.js did not load; card actions are degraded');
@@ -2612,16 +2616,13 @@ async function cancelProjectRun(runUid) {
         // /cancel ends both kinds of run: it cancels the orchestrator's run and,
         // for a TUI session Perun launched, closes the terminal it opened.
         const res = await api(`/api/runs/${runUid}/cancel`, { method: 'POST' });
-        // An app run has no process of ours: Stop interrupts the turn. Saying
-        // "Stop requested" for a chat that was merely idle hid the truth - the
-        // session had nothing to interrupt, and only Perun's own record ended.
-        if (res && res.via === 'app') {
-            toast(res.interrupted
-                ? 'Stopped the app session'
-                : 'That app chat was idle - Perun stopped tracking it', 'ok');
-        } else {
-            toast('Stop requested', 'ok');
-        }
+        // An app run has no process of ours: Stop interrupts the turn. Whether that
+        // worked is the server's answer to give - "interrupted: false" is an idle chat
+        // only when it also says `idle`, and a refused interrupt is a failure, not a
+        // stop. Saying "Stop requested" for a chat that was merely idle (or a turn
+        // that kept running) hid the truth.
+        const outcome = CardControls.stopOutcome(res);
+        toast(outcome.text, outcome.tone);
         await new Promise((r) => setTimeout(r, 500));
         await refreshPresence();
         await loadProjects();

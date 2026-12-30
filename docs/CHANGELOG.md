@@ -171,6 +171,12 @@ All notable changes are recorded here. Single source of truth for release notes.
   session refused the interrupt and may still be working. A finished row no longer
   reaches into whatever that session is doing now, and the row itself records the
   same words in `runs.error`.
+* **A refused app interrupt was toasted as an idle chat.** Both the dashboard's
+  `cancelProjectRun` and the plugin's `stopRun` treated every `interrupted: false` as
+  "nothing was running", so a service that refused the interrupt left the operator
+  believing the turn had ended. The server now answers a third field, `idle`, and only
+  that reads that way — on the card (`CardControls.stopOutcome`, unit-tested) and in
+  the app (`Toast.Error`, carrying Perun's reason) a refused interrupt is a failure.
 
 ### Changed
 

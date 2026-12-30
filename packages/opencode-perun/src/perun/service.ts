@@ -595,14 +595,14 @@ export class PerunService {
    * cancelled, a terminal run closes the window Perun opened for it, and an app
    * run's turn is interrupted through the OpenCode service while the app and
    * every other tab stay open. The window half must not invent its own rule, so
-   * this reports back what actually happened: `interrupted` is false when the app
-   * chat was merely idle and there was nothing to interrupt, which is the case
-   * the operator reads as "Stop did nothing".
+   * this reports back what actually happened: `idle` is true only when the app chat
+   * had nothing running, and `interrupted: false` with `idle: false` is a failure the
+   * window half shows as one.
    */
   async runStop(input: { runUid: string }) {
     const runUid = String(input.runUid ?? "").trim();
     const failed = (reason: string) =>
-      ({ ok: false, runUid, cancelled: false, interrupted: false, reason });
+      ({ ok: false, runUid, cancelled: false, interrupted: false, idle: false, reason });
     if (!runUid) return failed("no run selected");
     if (!this.client) return failed("Perun is not reachable");
     try {
@@ -610,6 +610,7 @@ export class PerunService {
         ok?: boolean;
         cancelled?: boolean;
         interrupted?: boolean;
+        idle?: boolean;
         reason?: string;
       }>(`/api/runs/${encodeURIComponent(runUid)}/cancel`, {});
       await this.refresh().catch(() => this.state);
@@ -618,6 +619,7 @@ export class PerunService {
         runUid,
         cancelled: res?.cancelled !== false,
         interrupted: res?.interrupted === true,
+        idle: res?.idle === true,
         reason: String(res?.reason ?? ""),
       };
     } catch (error) {
