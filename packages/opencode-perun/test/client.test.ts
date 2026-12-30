@@ -60,7 +60,11 @@ test("a backoff wait leaves no abort listener behind", async () => {
   // The reconnect loop waits once per attempt on one long-lived signal. The
   // listener used to survive the timer, so a stream that reconnected often
   // accumulated them until Node complained about MaxListeners.
-  const { getEventListeners } = await import("node:events");
+  // The host's `node:events` types predate `getEventListeners` (it exists at
+  // runtime), so the shape is asserted rather than imported.
+  const { getEventListeners } = (await import("node:events")) as unknown as {
+    getEventListeners: (target: unknown, name: string) => unknown[];
+  };
   const controller = new AbortController();
   await sleep(1, controller.signal);
   assert.equal(getEventListeners(controller.signal, "abort").length, 0);
