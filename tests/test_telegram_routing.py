@@ -40,6 +40,10 @@ class FakeOrch:
     def cancel(self, uid: str) -> bool:  # noqa: ARG002
         return False
 
+    def stop_app_run(self, uid: str, run=None) -> dict:  # noqa: ANN001, ARG002
+        return {"cancelled": True, "interrupted": False, "idle": True,
+                "reason": orchestrator.APP_IDLE_REASON, "session_id": ""}
+
 
 @pytest.fixture()
 def orch():
@@ -319,6 +323,72 @@ def test_stop_reports_a_clean_cancel_when_the_turn_was_stopped(bridge):
 
     assert "Cancelling" in bridge.sent[-1]
     assert "may still be running" not in bridge.sent[-1]
+
+
+# ---- /stop on an app run interrupts the turn, never a window ----------------- #
+
+def _app_run(proj, uid: str = "app1", status: str = "running") -> str:
+    registry.create_run(uid, proj["id"], "work in the app", standalone=True,
+                        surface="app", opencode_session_id="ses_app")
+    registry.update_run(uid, status=status, started_at=registry.now_iso())
+    return uid
+
+
+def test_stop_on_an_app_run_interrupts_the_turn(bridge, monkeypatch):
+    """An app run has no process of Perun's: Stop means "interrupt the turn"."""
+    bridge._runs["1"] = _app_run(_add("A", r"C:\a"))
+    seen: list[str] = []
+
+    def stop(uid, run=None):  # noqa: ANN001
+        seen.append(uid)
+        return {"interrupted": True, "idle": False, "reason": ""}
+
+    monkeypatch.setattr(bridge.orch, "stop_app_run", stop)
+    bridge.handle_command("1", "/stop", 1)
+
+    assert seen == ["app1"]
+    assert "Interrupted the turn" in bridge.sent[-1]
+
+
+def test_stop_on_an_idle_app_chat_says_nothing_was_running(bridge, monkeypatch):
+    bridge._runs["1"] = _app_run(_add("A", r"C:\a"))
+    monkeypatch.setattr(bridge.orch, "stop_app_run",
+                        lambda uid, run=None: {"interrupted": False, "idle": True,
+                                               "reason": orchestrator.APP_IDLE_REASON})
+    bridge.handle_command("1", "/stop", 1)
+
+    assert "Nothing was running" in bridge.sent[-1]
+
+
+def test_stop_never_claims_an_app_interrupt_it_did_not_make(bridge, monkeypatch):
+    """A refused interrupt leaves the agent working; the reply must say so.
+
+    The generic path marked the row cancelled and announced "Cancelling…" while the
+    window kept running the turn - the same dishonesty the dashboard removed.
+    """
+    bridge._runs["1"] = _app_run(_add("A", r"C:\a"))
+    monkeypatch.setattr(
+        bridge.orch, "stop_app_run",
+        lambda uid, run=None: {"interrupted": False, "idle": False,
+                               "reason": "could not interrupt the session: boom"})
+    bridge.handle_command("1", "/stop", 1)
+
+    reply = bridge.sent[-1]
+    assert "may still be working" in reply
+    assert "boom" in reply
+    assert "Cancelling" not in reply
+
+
+def test_stop_on_a_finished_app_run_reports_nothing_running(bridge, monkeypatch):
+    """A stale row must not interrupt whatever the session is doing now."""
+    bridge._runs["1"] = _app_run(_add("A", r"C:\a"), status="done")
+    called: list[str] = []
+    monkeypatch.setattr(bridge.orch, "stop_app_run",
+                        lambda uid, run=None: called.append(uid) or {"interrupted": True})
+    bridge.handle_command("1", "/stop", 1)
+
+    assert called == []
+    assert "Nothing is running" in bridge.sent[-1]
 
 
 # ---- deterministic command guards ----------------------------------------- #

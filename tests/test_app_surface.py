@@ -190,7 +190,36 @@ def test_stop_on_a_sleeping_app_session_is_honest(project, fake_api, app_install
         res = client.post(f"/api/runs/{run['run_uid']}/cancel")
     assert res.json()["cancelled"] is True
     assert res.json()["interrupted"] is False
+    assert res.json()["idle"] is True
     assert "not running" in res.json()["reason"]
+
+
+def test_a_failed_interrupt_is_never_reported_as_an_idle_chat(project, fake_api,
+                                                               app_installed):
+    """A service that refuses the interrupt leaves work behind - say so.
+
+    The dashboard and the plugin both toast on this body, and treating every
+    ``interrupted:false`` as "nothing was running" told the operator a turn had
+    ended while the agent was still working. ``idle`` is the only outcome that may
+    be read that way, and the run row carries the same words for the record.
+    """
+    with _client() as client:
+        run = client.post("/api/runs/app", json={"project": project["slug"]}).json()["run"]
+    fake_api.active = {run["opencode_session_id"]: {"type": "running"}}
+
+    def boom(session_id):
+        raise RuntimeError("the service said no")
+
+    fake_api.interrupt = boom
+    with _client() as client:
+        res = client.post(f"/api/runs/{run['run_uid']}/cancel")
+    body = res.json()
+    assert body["interrupted"] is False
+    assert body["idle"] is False
+    assert "could not interrupt" in body["reason"]
+    stored = registry.get_run(run["run_uid"]) or {}
+    assert stored["status"] == "cancelled"
+    assert "could not interrupt" in str(stored.get("error") or "")
 
 
 def test_active_runs_reports_chat_started_inside_the_app(project, fake_api, monkeypatch):

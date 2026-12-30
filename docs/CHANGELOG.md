@@ -162,6 +162,15 @@ All notable changes are recorded here. Single source of truth for release notes.
   installed" when the answer is unknown (a dashboard served by a Perun older than
   the surface feature) - only an explicit `false` disables it, which is what the
   card's Run already assumed.
+* **Telegram's `/stop` announced a stop it had not made.** An app run has no process
+  of Perun's, so `/stop` marked the row cancelled and answered "🛑 Cancelling…" while
+  the agent kept working in the OpenCode window - the same dishonesty the dashboard
+  shed in this release. The bridge now takes the same path as the dashboard
+  (`Orchestrator.stop_app_run`) and reports exactly one of three things: the turn was
+  interrupted, nothing was running in that chat, or the record was closed but the
+  session refused the interrupt and may still be working. A finished row no longer
+  reaches into whatever that session is doing now, and the row itself records the
+  same words in `runs.error`.
 
 ### Changed
 

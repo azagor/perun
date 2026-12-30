@@ -968,6 +968,30 @@ class PerunTelegramBridge:
             return True
         if root in ("/stop", "/cancel"):
             uid = self.run_for(chat_id)
+            run = (registry.get_run(uid) or {}) if uid else {}
+            if (uid and str(run.get("surface") or "tui") == "app"
+                    and str(run.get("status") or "") not in orchestrator.FINAL_STATUSES):
+                # An app run has no process of Perun's, so Stop means "interrupt the
+                # turn". Taking the generic path marked the row cancelled while the
+                # agent kept working in the window, and the bridge announced a stop
+                # that never happened - the dishonesty the dashboard already fixed.
+                result = self.orch.stop_app_run(uid, run)
+                if result.get("interrupted"):
+                    self.send(chat_id,
+                              "🛑 Interrupted the turn — the app's tabs stay open.",
+                              reply_to=message_id)
+                elif result.get("idle"):
+                    self.send(chat_id,
+                              "🛑 Nothing was running in that app chat — Perun stopped"
+                              " tracking it.", reply_to=message_id)
+                else:
+                    # The row is closed, but the turn is not: say both, so nobody
+                    # believes work ended that may still be running.
+                    self.send(chat_id,
+                              "🛑 Stopped tracking the run, but the session could not be"
+                              f" interrupted, so it may still be working. ({result.get('reason') or 'refused'})",
+                              reply_to=message_id)
+                return True
             if uid and self.orch.cancel(uid):
                 # Same path as the dashboard's Stop: cancel the orchestrator run
                 # *and* close the terminal Perun opened for it. The tracker falls

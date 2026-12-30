@@ -3259,37 +3259,14 @@ def api_get_run(run_uid: str) -> dict[str, Any]:
 
 
 def _cancel_app_run(run_uid: str, run: dict[str, Any]) -> dict[str, Any]:
-    """Stop an app run: interrupt the turn, never touch the app.
+    """Stop an app run - the same implementation the Telegram bridge uses.
 
-    The window belongs to the operator and may hold other sessions, so there is
-    no process of Perun's to kill. Interrupting is the only honest meaning of
-    Stop here, and the session itself stays in the app - reopening it is a
-    click, and closing the operator's window is not Perun's call.
+    The window belongs to the operator and may hold other sessions, so there is no
+    process of Perun's to kill: Stop interrupts the turn and leaves the app alone.
+    The work lives in :meth:`Orchestrator.stop_app_run` so both callers report exactly
+    what happened instead of one of them announcing a stop that never took place.
     """
-    from . import opencode_api
-
-    session_id = str(run.get("opencode_session_id") or "").strip()
-    interrupted = False
-    reason = ""
-    if session_id:
-        try:
-            api = opencode_api.default_api()
-            if api.session_active(session_id):
-                api.interrupt(session_id)
-                interrupted = True
-            else:
-                reason = "that session was not running"
-        except Exception as exc:  # pragma: no cover - service unavailable
-            reason = f"could not interrupt the session: {exc}"
-    else:
-        reason = "this run never got a session"
-    if run.get("status") in ("queued", "running"):
-        registry.update_run(run_uid, status="cancelled",
-                            ended_at=registry.now_iso())
-    if run.get("project_id"):
-        registry.log_activity(int(run["project_id"]), "run",
-                              f"Stopped app session ({run_uid})", {"session": session_id})
-    return _ok(cancelled=True, via="app", interrupted=interrupted, reason=reason)
+    return _ok(via="app", **ORCH.stop_app_run(run_uid, run))
 
 
 @app.post("/api/runs/{run_uid}/cancel")

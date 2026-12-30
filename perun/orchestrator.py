@@ -822,6 +822,12 @@ CANCEL_REASON = "cancelled by user"
 CANCEL_REASON_UNSTOPPED = ("cancelled by user (the session could not be interrupted;"
                            " it may still be running)")
 
+#: Why ``stop_app_run()`` did or did not interrupt anything, in the operator's words.
+#: The dashboard and the bridge print these, so they are sentences rather than codes,
+#: and ``APP_IDLE_REASON`` is the only one that means "nothing was running".
+APP_IDLE_REASON = "that session was not running"
+APP_NO_SESSION_REASON = "this run never got a session"
+
 
 def foreign_run_agents(settings: Any = None) -> tuple[str, ...]:
     """Agent identities that run in a project without being its chat.
@@ -1031,6 +1037,13 @@ class Orchestrator:
             # Already final: cancelling again would resurrect a finished run and
             # emit a second "end". Report it as a no-op.
             return False
+        if str(run.get("surface") or "tui") == "app":
+            # An app run has no process of ours to kill, so "cancel" means
+            # "interrupt the turn". Delegating here keeps every caller honest -
+            # the bridge used to mark the row cancelled and announce success while
+            # the agent kept working in the window.
+            self.stop_app_run(run_uid, run)
+            return True
         with self._lock:
             proc = self._procs.get(run_uid)
             self._cancelled.add(run_uid)
@@ -1063,6 +1076,53 @@ class Orchestrator:
         self._emit_end(run_uid, {"type": "end", "run": run_uid, "status": "cancelled",
                                  "turn_stopped": turn_stopped})
         return True
+
+    def stop_app_run(self, run_uid: str, run: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Stop an app run: interrupt its turn, never touch the app.
+
+        The window belongs to the operator and may hold other sessions, so there is
+        no process of Perun's to kill. Interrupting is the only honest meaning of
+        Stop here, and the session itself stays in the app - reopening it is a click,
+        and closing the operator's window is not Perun's call.
+
+        Returns ``{"cancelled", "interrupted", "idle", "reason", "session_id"}``. The
+        caller reports those words as they are: ``idle`` is the *only* outcome that
+        may be called "nothing was running" - a refused or failed interrupt still
+        leaves work behind.
+        """
+        from . import opencode_api
+
+        run = run if run is not None else (registry.get_run(run_uid) or {})
+        session_id = str(run.get("opencode_session_id") or "").strip()
+        interrupted = False
+        idle = False
+        reason = ""
+        if not session_id:
+            reason = APP_NO_SESSION_REASON
+        else:
+            try:
+                api = opencode_api.default_api()
+                if api.session_active(session_id):
+                    api.interrupt(session_id)
+                    interrupted = True
+                else:
+                    idle = True
+                    reason = APP_IDLE_REASON
+            except Exception as exc:  # pragma: no cover - service unavailable
+                reason = f"could not interrupt the session: {exc}"
+        if run.get("status") in ("queued", "running"):
+            registry.update_run(
+                run_uid, status="cancelled", ended_at=registry.now_iso(),
+                error=CANCEL_REASON if interrupted else f"cancelled by user ({reason})")
+        if run.get("project_id"):
+            registry.log_activity(int(run["project_id"]), "run",
+                                  f"Stopped app session ({run_uid})",
+                                  {"session": session_id, "interrupted": interrupted})
+        self._publish_run_event(registry.get_run(run_uid) or run, "cancelled")
+        self._emit_end(run_uid, {"type": "end", "run": run_uid, "status": "cancelled",
+                                 "turn_stopped": interrupted})
+        return {"cancelled": True, "interrupted": interrupted, "idle": idle,
+                "reason": reason, "session_id": session_id}
 
     def is_cancelled(self, run_uid: str) -> bool:
         with self._lock:
