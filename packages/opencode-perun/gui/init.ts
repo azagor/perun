@@ -564,14 +564,69 @@ export default plugin.defineWindow((ctx) => {
     await stopRun(uid);
   }
 
-  /** Open a Perun page in the system browser: the server half builds the URL. */
+  /**
+   * Open a Perun page in the app's own browser pane, reusing the tab that already
+   * shows it.
+   *
+   * `System.OpenExternal` is the wrong tool for a page this window owns: the OS
+   * browser reads every call as "open this URL", so a second click is a second tab
+   * and the operator ends up hunting for the dashboard they already had open. The
+   * app's pane keeps one page per session and can select it — `Show()` brings the
+   * tab that is already there to the front and only a first click creates one.
+   *
+   * The test is the origin, not the whole URL: every Perun page is one document with
+   * a hash route, so `#/attention` and `#/runs` are the same tab on a different route
+   * — navigate the reused tab instead of opening a second copy of the app.
+   *
+   * The system browser stays as the fallback for a build with no browser engine, and
+   * for a pane that refuses the URL, so the button always does something.
+   */
   function openDashboard(link: string): void {
     if (!link) return;
     try {
-      System.OpenExternal(link);
+      const browser = (ctx as any).GetService("Browser");
+      if (browser && browser.Available()) {
+        // The tab lives in one session's side region, so reuse is scoped to that
+        // session: a dashboard opened while working on project A must not be
+        // dragged into project B's pane. Without props (the settings page), the
+        // routed session is the one the operator is looking at.
+        const target = sessionId || String((Sessions as any)?.Routed?.()?.id ?? "");
+        const tabs = (browser.Tabs(target || undefined) ?? []) as any[];
+        const same = tabs.find(
+          (tab) => tab && typeof tab.IsOpen === "function" && tab.IsOpen()
+            && sameSite(String(tab.Url() ?? ""), link),
+        );
+        if (same) {
+          if (String(same.Url() ?? "") !== link) same.Navigate(link);
+          same.Show(target ? { sessionId: target } : {});
+          return;
+        }
+        void browser.OpenAsync({ url: link, sessionId: target || undefined })
+          .then((tab: any) => {
+            // The pane answers `null` when it cannot take the page: fall back rather
+            // than leave a button that did nothing.
+            if (!tab) System.OpenExternal(link);
+          })
+          .catch((error: unknown) => {
+            lastError = String((error as Error)?.message ?? error);
+            System.OpenExternal(link);
+          });
+        return;
+      }
     } catch (error) {
       lastError = String((error as Error)?.message ?? error);
     }
+    System.OpenExternal(link);
+  }
+
+  /** Scheme, host and port: one document, whatever its hash route. */
+  function sameSite(left: string, right: string): boolean {
+    return originOf(left) !== "" && originOf(left) === originOf(right);
+  }
+
+  function originOf(url: string): string {
+    const match = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)/i.exec(String(url ?? "").trim());
+    return match ? match[1].toLowerCase() : "";
   }
 
   function startPolling(): void {
