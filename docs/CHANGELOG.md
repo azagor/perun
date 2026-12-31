@@ -220,6 +220,24 @@ All notable changes are recorded here. Single source of truth for release notes.
   a run *awake*: the record and its Stop remain, the pip stops claiming work.
   `app_sessions` already answered this for chats started inside the app; this is
   the same fact applied to the run row.
+* **The desktop plugin read the RPC envelope as if it were the answer.** The app
+  answers `/api/rpc/perun/<method>` with `{"output": <the method's return value}>`,
+  and `Server.RpcAsync(...).json` is that whole body. The window half took it for the
+  payload, so every field of the snapshot was `undefined`: `overview.appOpen` did not
+  exist and "Run in the app" never opened the tab Perun had already recorded, while
+  the panel died on `ui.text(null)` the first time it painted. The envelope is
+  unwrapped in one place (`unwrap()`), and a payload this build cannot read now costs
+  its own fields instead of the surface: status words fall back through
+  `statusLabel()`/`statusBadge()`, a partial snapshot keeps its defaults
+  (`normaliseOverview()`), an unexpected shape is logged once to the app's stderr, and
+  optional props are omitted rather than passed as `undefined`. Measured on 2.6.7: a
+  pending app run opened its session tab and acked within one 30 s poll
+  (`app_open_at` cleared).
+* **The status command no longer claims the command palette's key.** `mod+shift+p`
+  is the app's own `command.palette` binding (`mod+k, mod+shift+p` in the 2.6.7
+  binary), so the shortcut opened the palette instead of the command and read as a
+  dead key. It is `mod+shift+u`, which the app's command catalog leaves free. See
+  `docs/DESKTOP_PLUGIN_PRD.md` §17.
 
 ## v0.22.10
 

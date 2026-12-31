@@ -431,6 +431,60 @@ bound to the plugin's file hashes. The lesson generalises: **when a GUI half doe
 server log for `ignoring invalid ./gui-experimental` before suspecting the manifest's contents** — a
 wrong export target and a wrong `contract` produce the same silence on screen.
 
+**What a live window added** (measured 2026‑12‑31, on 2.6.7 with the operator at the
+keyboard). The rest could not be answered by reading the binary.
+
+**`--plugin-dir <dir> --plugin-hot` is the only way a dev plugin reaches a window.**
+Launched plainly, the app's GUI plugin registry is empty — `drafts.sqlite` has
+`plugin(id, enabled, manifest, revision)` with **zero rows**, and there is no panel, no
+composer pill, no palette entry, no tab opening, and no error either. `--plugin-index`
+proves the manifest parses and lists the contributions; it does not prove the window
+loads them. Under `--plugin-hot` an edit lands without a restart:
+
+```
+plugin perun: reloaded: compile 1.402 ms off the UI thread, swap 1.500 ms on it
+```
+
+**`--write-plugin-types <dir>` is the schema oracle.** It writes `opencode.d.ts`,
+`types/ui.d.ts`, `types/plugin.d.ts`, `plugin.schema.json` and `tsconfig.json`, and
+prints the contract the build actually speaks (`contract 1.23` on 2.6.7). When the docs
+and the build disagree, this is the build. The manifest schema confirms nothing about
+*when* a plugin runs: there is no activation field, only `entry` (window half) and
+`app` (app half), `capabilities`, `os`, `channels`, `stores`, `settings_search`.
+
+**A plugin's own errors land in the app's stderr**, prefixed `plugin <id>:`. A render
+that throws shows up per frame, with the plugin's stack — which is how the first real
+bug was found:
+
+```
+plugin perun: Error: ui.text needs a string, got null
+    at <anonymous> (init.ts:556:15)
+```
+
+**The RPC envelope is `{"output": …}`.** `Server.RpcAsync(id, method, input)` resolves
+to `{ok, status, json, text, error}`; for `/api/rpc/<id>/<method>` the parsed `json` is
+`{"output": <the method's return value>}`. Reading `json` as the result makes every
+field `undefined` — no exception, no log, no tab, and then a `ui.text(null)` crash the
+moment something indexes a map with `undefined`. Unwrap once, at the transport edge.
+
+**A window half is dormant until something displays it.** The host says so itself for
+its own plugin — `plugins: goal sleeps again (nothing shows it)` — and parks plugins in
+`apps/desktop/src/plugin_host/runtime/dormant.rs`. A poll started at module scope is
+therefore not guaranteed to run on a bare app launch, so an app run Perun records may
+wait for the first panel or palette use. This is the one open question: the experiment
+is a fresh launch with a pending app run, and no click.
+
+**Keybinds are readable, so do not guess them.** `command.catalog.v1` in `drafts.sqlite`
+lists the catalog's bindings; the binary holds the defaults (`mod+k, mod+shift+p` →
+`command.palette`, `mod+shift+u` free). A plugin command bound to a host key opens the
+host's thing and looks broken.
+
+**Verification recipe.** `POST /api/runs/app` with `{project, prompt}` creates the
+session and the run; `app_open_at` set means "not opened yet". A window that claims it
+clears the field (`POST /api/runs/{uid}/app-open` with `opened: true`), which is the
+only end-to-end signal that the tab really opened — the session appearing in
+`active_sessions` only says a turn is running.
+
 ---
 
 ## 18. P2 as delivered — headless half (2026‑12‑29)
