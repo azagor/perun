@@ -79,6 +79,19 @@ All notable changes are recorded here. Single source of truth for release notes.
   installer used to fetch was `opencode-ai`, which stopped at 1.19.6: a V1 CLI
   ignores `plugins[]`, the plugin and the ambient `AGENTS.md`, so it now installs
   `@opencode/cli` (V2) and treats an existing V1 as missing.
+* **The wizard ships Hex, and the chat can dictate into it.** Hex (`anoma.ly/hex`,
+  free and MIT) types into whichever field has focus, so Perun's whole side of
+  dictation is *saying that the shortcut exists*: `perun/dictation.py` reads Hex's
+  own receipt (`%APPDATA%\hex\current-version` and the `versions\<version>\hex.exe`
+  it names - never a launch, and never raising on a folder that is missing, stale
+  or unreadable), `/api/health` reports it as `dictation.hex`, and
+  `dictationNote()` turns that into one line under the orchestrator chat's
+  composer. No Hex means no line at all, rather than advice the operator cannot
+  follow. The wizard installs it as its own component, per user and as the
+  original user (`%APPDATA%\hex`, `HKCU` `PATH`), pinned to the publisher's
+  content-addressed artifact (`anoma.ly/release/hex/files/<sha256>/HexSetup.exe`,
+  3.9.1) and driven with Inno's silent switches (`/VERYSILENT /SUPPRESSMSGBOXES
+  /NORESTART`); an installed copy is left alone, because Hex updates itself.
 
 ### Fixed
 

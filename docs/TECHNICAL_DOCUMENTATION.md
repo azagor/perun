@@ -1057,7 +1057,7 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/health` | version, uptime, project count, active runs, `control` slug |
+| GET | `/api/health` | version, uptime, project count, active runs, `control` slug, and `dictation.hex` (`installed`, `version`, `exe`, `cli`) for the chat's dictation hint |
 | GET/POST | `/api/health/check` | check and optionally fix missing agent files (`perunchat`, `perun-shared`) across OpenCode config dirs, and re-sync every shared project's `opencode.json` so `perun-guard`/`perun-proposals` carry `PERUN_PROJECT_PATH`; returns `{ok, fixes, issues}` |
 | GET | `/api/update/check` | latest GitHub release vs running version; `update_available`, `release`, install `mode`; cached 30 min |
 | GET | `/api/update/status` | persisted update job (`state`, `progress`, `log`, `from_version`, `to_version`) plus live `current` version |
@@ -2764,7 +2764,20 @@ For end-user distribution, the repo ships an **Inno Setup** project that builds
    replace a newer build with the version it pins. The same component can be
    unticked; Perun runs without the app. The app is the surface Perun's panel
    lives in (`packages/opencode-perun`), which is why the wizard offers it.
-3. Optionally installs missing prerequisites:
+3. Installs **Hex** (`install-hex.ps1`), the free local dictation app, again per
+   user and as the *original* user: it lives in `%APPDATA%\hex`, puts
+   `%APPDATA%\hex\bin` on the user's `PATH` and writes `HKCU`. Its release service
+   is content addressed, so the pinned URL *is* the SHA256
+   (`anoma.ly/release/hex/files/<sha256>/HexSetup.exe`) and the bytes cannot
+   change under it; `HexSetup.exe` is an Inno Setup installer requesting
+   `asInvoker`, so the script calls Inno's own switches
+   (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=<file>`). An installed copy is
+   left alone - Hex updates itself. Perun has no code that talks to Hex: the
+   orchestrator chat's composer is a `<textarea>`, dictation types into whatever
+   has focus, and `/api/health` reports whether the shortcut exists so the chat
+   can say so (see "Dictation" below). Unticking the component costs the hint
+   and nothing else.
+4. Optionally installs missing prerequisites:
    * **Python 3.12.10** — downloaded from python.org, installed to
      `{app}\Python`, and `PERUN_PYTHON` is set.
    * **Git for Windows** — downloaded from the Git for Windows releases page.
@@ -2779,21 +2792,21 @@ For end-user distribution, the repo ships an **Inno Setup** project that builds
 
    Downloaded installers are verified against a built-in SHA256 table before
    execution.
-4. Runs `python -m pip install -r requirements.txt`.
-5. Runs `python -m perun install --machine` to wire the global OpenCode
+5. Runs `python -m pip install -r requirements.txt`.
+6. Runs `python -m perun install --machine` to wire the global OpenCode
    integration: the MCP server, the ambient `AGENTS.md`, the `/perun-*`
-   commands — and the `plugins[]` entry naming `{app}\packages\opencode-perun`,
+   commands - and the `plugins[]` entry naming `{app}\packages\opencode-perun`,
    which is what puts the panel in the app. The entry is not a grant: the app
    keeps its own `plugin_trust(id, sha256, trusted_at)` record and asks the
    operator once before the plugin runs. The `PerunBridge` task is not registered
    unless the installer passes `--task`.
-6. Creates Start Menu and optional desktop shortcuts for `Perun.cmd`.
+7. Creates Start Menu and optional desktop shortcuts for `Perun.cmd`.
 
 Uninstall runs `python -m perun install --uninstall` and
 `python -m perun install --machine --uninstall` to remove the global integration
 (the `plugins[]` entry included), the bridge task, then removes `PERUN_PYTHON`.
-The OpenCode app is left installed: it is a separate product the operator may
-keep using without Perun.
+The OpenCode app and Hex are left installed: they are separate products the
+operator may keep using without Perun.
 
 The wizard logs what it did to two places: `{app}\installer.log` for the Python
 and dependency side, and `%USERPROFILE%\.perun\install-app.log` (plus
@@ -3099,8 +3112,19 @@ a few seconds and lists all 37 tools.
   control), and the chat's decisions are pure functions covered by `node --test
   web/js/orchestrator_chat.test.js` (run from `tests/test_js_orchestrator_chat.py`).
   The event shapes themselves are pinned by `tests/test_session_runner.py` against
-  payloads captured from a live OpenCode 2.2.5 service — the lane whose absence let
+  payloads captured from a live OpenCode 2.2.5 service - the lane whose absence let
   a delta-shaped stream reach a part-shaped renderer.
+* **Dictation.** The composer is a plain `<textarea>`, so a system-wide dictation
+  app needs no integration: Hex (`anoma.ly/hex`, installed by the wizard) types
+  into whatever has focus, and Perun's whole side of it is saying that the
+  shortcut exists - `dictationNote()` in `orchestrator_chat.js`, fed by
+  `perun/dictation.py` through `/api/health`'s `dictation.hex`. That row is read
+  from Hex's own receipt (`%APPDATA%\hex\current-version` plus the
+  `versions\<version>\hex.exe` it names, never a launch), so a machine without Hex
+  shows no hint at all rather than advice it cannot follow, and a stale receipt
+  after a manual delete reads as "not installed". macOS and Linux installs are not
+  detected - the same deliberate gap as `chat_surface.app_path()`, because a
+  guessed path is a wrong answer with a plausible shape.
 * **Providers view (`#/providers`).** Shows active LLM providers merged from
   `opencode auth list` and providers configured in `opencode.json[c]`. API-key
   and local providers can be added/edited directly: the dashboard writes the

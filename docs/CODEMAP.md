@@ -1174,6 +1174,22 @@ Raise the terminal window that hosts a run's TUI session (the card's Focus butto
   pure ranking (a window already showing the run's session title or the project
   name wins, then z-order); several app windows are reported as `ambiguous`.
 
+### `perun/dictation.py`
+Whether a local dictation app is installed, so the orchestrator chat can say the
+shortcut exists (it has no other side: Hex types into whatever has focus, and the
+composer is a `<textarea>`).
+* `root()` - `PERUN_HEX_ROOT`, else Hex's own support folder under `%APPDATA%`,
+  else nothing (macOS and Linux are deliberately not detected - the same gap as
+  `chat_surface.app_path()`, since a guessed path is a wrong answer with a
+  plausible shape).
+* `status()` -> `{installed, version, exe, cli}`, read from Hex's own receipt: the
+  `current-version` pointer and the executable under `versions` that it names,
+  with the version shape Hex's installer itself accepts (`_VERSION_RE`). Never
+  launches anything and never raises: a missing folder, an unreadable receipt or a
+  stale receipt after a manual delete all read as "not installed".
+* Served as `dictation.hex` by `/api/health`; `dictationNote()` in
+  `web/js/orchestrator_chat.js` turns it into the one sentence under the composer.
+
 ### `perun/chat_surface.py`
 Which surface opens a project's chat: `tui` (a terminal Perun tracks), `vscode`
 (the linked companion's terminal) or `app` (the OpenCode desktop app).
@@ -2324,7 +2340,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   measured budget because the browser paints it in the same box),
   `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
   by you*, `interrupted` → *outcome unknown*, `timeout` → *stopped (timeout)*,
-  `failed`/`provider_error` → *failed*; never "done"), and `mount(host, opts)`
+  `failed`/`provider_error` → *failed*; never "done"), `dictationNote(info)` (the one line under the composer when
+  `/api/health` reports an installed Hex, and `''` - no element, no advice - when
+  it does not), and `mount(host, opts)`
   (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
   frame). Exposed as `window.PerunOrchestratorChat` and as a CommonJS module.
 * `web/js/chat_core.js` — pure dashboard-chat decisions, moved out of
@@ -2500,10 +2518,16 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
     `opencodeapp` component runs `install-app.ps1` as the *original* user (the
     app's setup is per user; elevated, UAC can resolve to another account);
     `GetPrereqSwitches()` maps the other components onto `install-prereqs.ps1`.
-  * `install-app.ps1` — installs the OpenCode desktop app (the surface Perun's
+  * `install-app.ps1` - installs the OpenCode desktop app (the surface Perun's
     panel and a `app`-surface chat live in) silently and per user, from one pinned
     version and its SHA256, and leaves an installed copy alone. Logs to
     `%USERPROFILE%\.perun\install-app.log`.
+  * `install-hex.ps1` - installs Hex, the local dictation app, the same way (per
+    user, as the original user), pinned to the content-addressed
+    `anoma.ly/release/hex/files/<sha256>/HexSetup.exe` and run with Inno's own
+    silent switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`); an installed
+    copy is left alone because Hex updates itself. Logs to
+    `%USERPROFILE%\.perun\install-hex.log` (`hex-setup.log` beside it).
   * `install-prereqs.ps1` — prerequisite installer (Python, git, OpenCode CLI V2,
     Ollama) and Perun machine setup; invoked by the wizard. A V1 `opencode` on
     PATH is replaced, because V1 ignores `plugins[]` and the ambient `AGENTS.md`.
