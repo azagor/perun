@@ -95,5 +95,23 @@
         return [];
     }
 
-    return { shouldRender, shouldSend, payloadKey, proposalIds, proposalActions };
+    /**
+     * A message's moment: the time alone for today, the date and the time before.
+     *
+     * The room showed "3:12:00 AM" for everything, so two messages a day apart looked
+     * simultaneous and a conversation could not be placed in time at all. `now` is a
+     * parameter so the rule is testable without a clock.
+     */
+    function stamp(iso, now) {
+        const at = new Date(iso || 0);
+        if (!iso || Number.isNaN(at.getTime())) return '';
+        const ref = now instanceof Date ? now : new Date(now == null ? Date.now() : now);
+        const sameDay = at.getFullYear() === ref.getFullYear()
+            && at.getMonth() === ref.getMonth()
+            && at.getDate() === ref.getDate();
+        const time = at.toLocaleTimeString();
+        return sameDay ? time : at.toLocaleDateString() + ', ' + time;
+    }
+
+    return { shouldRender, shouldSend, payloadKey, proposalIds, proposalActions, stamp };
 });

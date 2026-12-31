@@ -2371,7 +2371,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   `shouldSend(lastText, lastAt, text, now, windowMs)` (double Enter/click
   guard), `proposalIds(text)` (the `prop_…` ids named in a message, unique and in
   first-seen order, used to render actionable chips), `proposalActions(status)`
-  (the management actions the peek offers for a state), and `payloadKey(payload)`
+  (the management actions the peek offers for a state), `stamp(iso, now)` (the time
+  alone for today's messages, the date *and* the time for older ones - a room open
+  for days showed every message as "3:12:00 AM", so two days looked simultaneous),
+  and `payloadKey(payload)`
   (a stable identity for string/object frames, so object payloads dedupe
   correctly instead of collapsing as `[object Object]`). Exposed as
   `window.ChatCore` and as a CommonJS module.

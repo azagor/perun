@@ -35,6 +35,9 @@ const ChatCore = window.ChatCore || {
     // the fallback would throw on exactly the stale-cache path it exists for.
     proposalIds: () => [],
     proposalActions: () => [],
+    // Without the module a message falls back to the raw time: worse than the date,
+    // but never "Invalid Date" and never a throw.
+    stamp: (iso) => (iso ? new Date(iso).toLocaleTimeString() : ''),
 };
 if (!window.ChatCore) {
     console.error('perun: chat_core.js did not load; chat dedupe is disabled');
@@ -7831,7 +7834,7 @@ async function viewPerunChat() {
         if (isOperator) msg._perunOperator = true;
         const own = formatSenderLabel(msg.sender, isOperator);
         const ownColor = isOperator ? 'var(--green)' : 'var(--gold)';
-        const ts = msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString() : '';
+        const ts = msg.timestamp ? ChatCore.stamp(msg.timestamp) : '';
         let replyHtml = '';
         if (msg.in_reply_to) {
             const original = messageHistory.find(m => m.id === msg.in_reply_to);

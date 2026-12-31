@@ -109,6 +109,17 @@ All notable changes are recorded here. Single source of truth for release notes.
   session's tokens, cache reads, dollars and the per-model breakdown, warns when the
   snapshot is partial, and adds the machine-wide and per-project roll-up for a
   window. It is a read: no call to the OpenCode service.
+* **A PerunChat message shows its date once it is not from today.** Every message was
+  stamped with `toLocaleTimeString()` alone, so a room that stays open for days showed
+  "3:12:00 AM" for yesterday's and today's alike and a conversation could not be placed
+  in time. `ChatCore.stamp(iso, now)` keeps the time for today and prefixes the date
+  before that - with a fallback for a cached `perun.js` that loaded without the module.
+* **When the ask tool fails, the room asks by name instead.** The room persona is
+  allowed `perun_perun_ask_operator`, but a failed call (a wrong action name, the tool
+  missing from its list) left it telling the room that "the ask tool is erroring". Its
+  instructions now say: do not retry and do not announce a broken tool - mention the
+  operator by name, because the bridge forwards a mention to the same Telegram and
+  posts the reply back. Both routes reach the same person; only one needs the tool.
 
 ### Fixed
 

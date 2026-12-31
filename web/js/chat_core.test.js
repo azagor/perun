@@ -146,3 +146,25 @@ test('a huge payload key is reduced to a short stable hash', () => {
     assert.equal(core.payloadKey(a), ka);
     assert.notEqual(ka, kb);
 });
+
+// ---------------------------------------------------------------------------
+// A room that stays open for days must still say which day
+// ---------------------------------------------------------------------------
+test('a message from today shows the time, an older one shows the date too', () => {
+    const now = new Date('2026-12-31T03:12:00');
+
+    const today = core.stamp('2026-12-31T02:12:00', now);
+    assert.equal(today, new Date('2026-12-31T02:12:00').toLocaleTimeString());
+    assert.doesNotMatch(today, /\d{4}/, 'no date on a message from today');
+
+    const older = core.stamp('2026-12-30T22:05:00', now);
+    assert.ok(older.endsWith(new Date('2026-12-30T22:05:00').toLocaleTimeString()), older);
+    assert.ok(older.length > today.length, 'the date is what tells them apart');
+    assert.match(older, new RegExp(new Date('2026-12-30T22:05:00').toLocaleDateString().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('a missing or unusable timestamp says nothing rather than "Invalid Date"', () => {
+    assert.equal(core.stamp(''), '');
+    assert.equal(core.stamp(null), '');
+    assert.equal(core.stamp('not a date'), '');
+});
