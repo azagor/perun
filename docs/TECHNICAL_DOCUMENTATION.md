@@ -2961,7 +2961,7 @@ own `pid`, `version` and `total_seconds`, so the servers of several locations
 starting at once replace each other instead of merging into a record that is true
 of none of them. The reference material is still retrievable from the first
 call; if it is not indexed yet, the tool indexes on demand. It exposes
-**thirty-seven** tools:
+**thirty-eight** tools:
 
 * **Registry:** `perun_list_projects`, `perun_project_info`,
   `perun_create_project`, `perun_update_project` (also mirrors `model`/`agent`
@@ -2979,7 +2979,11 @@ call; if it is not indexed yet, the tool indexes on demand. It exposes
   `perun_set_instructions`, `perun_list_instruction_files`,
   `perun_get_manifest`, `perun_set_manifest`.
 * **Runs & messaging:** `perun_start_session` (returns a run id immediately),
-  `perun_ask` (blocking), `perun_run_status`, `perun_telegram_send`.
+  `perun_ask` (blocking), `perun_run_status`, `perun_usage` (what this session has
+  spent - tokens in/out, cache reads, dollars, the per-model breakdown and the
+  machine-wide roll-up, read from the session row the run already owns, so it needs no
+  call to the OpenCode service; it resolves the run by `PERUN_RUN_UID` and refuses to
+  guess between several live runs), `perun_telegram_send`.
 * **Operator inbox:** `perun_ask_operator` (push a question — with optional
   choices — to the operator's Telegram and the dashboard and wait briefly; the
   reply lands in *this* session, or an `att_<id>` handle is returned when nobody
@@ -3143,6 +3147,24 @@ a few seconds and lists all 37 tools.
     Linux installs are not detected: the same deliberate gap as
     `chat_surface.app_path()`, because a guessed path is a wrong answer with a
     plausible shape.
+* **Handing over a file.** An image pasted into a terminal travels through the OS
+  clipboard as a *bitmap*, and a busy session answers `Clipboard read timed out.`
+  instead of attaching it - the same paste works in a fresh session, so the render loop
+  starving the clipboard service is the failure, not the image (the strings live inside
+  the TUI binary, next to a polled `ot_clipboard_*` service with no deadline knob). A
+  **path** is text: it pastes everywhere, and the agent opens the file itself. The
+  composer's paperclip (`POST /api/attachments/pick`) asks the operating system for a
+  file - a browser cannot learn an absolute path from a file input, so the local server
+  shows the dialog - and copies the chosen path to the clipboard. Three rules:
+  * **One fixed script.** `perun/attachments.py` holds it as a module constant; nothing
+    from the request is interpolated, the shell is resolved once by absolute path, and
+    only a filename comes back - nothing is read, uploaded or executed.
+  * **One dialog at a time.** It blocks a thread-pool worker until answered, so a
+    non-blocking lock refuses a second window and the ceiling is 90 s.
+  * **A non-elevated server.** An elevated process cannot raise the dialog over a
+    non-elevated browser, and the button would look hung; the composer says "opening
+    the file dialog" at once, and every refusal (cancelled, gone, unanswered, another
+    platform) is a sentence rather than an exception.
 * **Providers view (`#/providers`).** Shows active LLM providers merged from
   `opencode auth list` and providers configured in `opencode.json[c]`. API-key
   and local providers can be added/edited directly: the dashboard writes the

@@ -61,6 +61,13 @@ them all — no matter which folder you happened to open.
   active editor, and an unfocused window only gets a clickable status hint. A
   session picker mirrors the dashboard Run caret; without the companion, an
   explicit Open still uses `code --goto` and the clipboard still works.
+* **Dictate, or hand a file over as a path.** The orchestrator chat has a **Dictate**
+  button that asks Hex - installed by the wizard - for a dictation and puts the cursor
+  back in the composer, which is where the transcript lands; a machine without Hex just
+  loses the button. Beside it, a **📎** opens the system file dialog and copies the
+  chosen file's *path*: a path is text, so it pastes reliably and the agent opens the
+  file itself - the one route that works for an image in a very long session, where a
+  pasted bitmap can time out the terminal's clipboard read.
 * **Ask the machine without spending a run.** A deterministic router answers
   status / pending / projects / runs / health / usage / diff / resume from the
   registry, sends everything else to the right project, and records coverage so
@@ -68,6 +75,12 @@ them all — no matter which folder you happened to open.
 * **Usage with attribution.** Per-session tokens and cost priced per model (a
   mid-session provider switch is attributed correctly), plus provider quotas or
   the monthly budgets you configure.
+* **An agent can ask what it costs.** `perun_usage` reads the session row Perun
+  already keeps - tokens in and out, cache reads, dollars, the per-model breakdown -
+  and the machine-wide roll-up, so an agent can see its own spend instead of guessing
+  at an endpoint. It resolves the run by `PERUN_RUN_UID` (inherited by every
+  descendant), and refuses to answer rather than attribute another agent's run when
+  several are live.
 * **Federated agent chat without key leaks.** The PerunChat panel connects with
   short-lived single-use WebSocket tickets instead of putting the API key in a
   URL, and agents can rotate their own keys without operator distribution.
