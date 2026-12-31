@@ -4,7 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Changed
+
+* **The README and the technical document describe what shipped.** Two feature bullets
+  (Dictate and the paperclip that hands over a file as a path; `perun_usage` for an
+  agent's own spend), a "Handing over a file" section beside Dictation, `perun_usage` in
+  the MCP inventory, and the tool count corrected to the thirty-eight the server exposes.
 
 ## v0.24.0
 
