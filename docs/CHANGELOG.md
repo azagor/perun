@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.23.0
+
+*Released 2026-12-31.*
+
 ### Added
 
 * **Perun has a desktop plugin (`packages/opencode-perun`, prototype).** One package
