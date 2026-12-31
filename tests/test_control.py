@@ -109,6 +109,23 @@ def test_health_exposes_control_slug(control_repo):  # noqa: ARG001
         assert "control" in body and body["control"]
 
 
+def test_health_reports_hex_dictation(control_repo, monkeypatch, tmp_path):  # noqa: ARG001
+    """The composer's hint is driven by this field, so it has to be shaped."""
+    from fastapi.testclient import TestClient
+
+    from perun import dictation, server
+
+    # An empty support folder, so this does not depend on whether the machine
+    # running the tests happens to have Hex.
+    monkeypatch.setenv("PERUN_HEX_ROOT", str(tmp_path))
+    server.SETTINGS.auto_discover_on_start = False
+    with TestClient(server.app, base_url="http://127.0.0.1:8760") as client:
+        body = client.get("/api/health").json()
+        assert set(body["dictation"]["hex"]) == {"installed", "version", "exe", "cli"}
+        assert body["dictation"]["hex"]["installed"] is False, "no Hex here, no hint"
+        assert dictation.status()["installed"] is False
+
+
 def test_control_project_is_hidden_unless_the_owner_workspace(control_repo, monkeypatch):  # noqa: ARG001
     """The API lists the Perun project only in the owner's private workspace.
 

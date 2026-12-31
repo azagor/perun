@@ -5091,6 +5091,9 @@ async function viewOrchestrator() {
 
     const chat = PerunOrchestratorChat.mount(v, {
         renderMarkdown,
+        // Hex types into whichever field has focus, so the composer needs no
+        // special handling - only a line that tells the operator it is there.
+        dictation: (state.health && state.health.dictation) || null,
         onSend: (text) => sendPrompt(text),
         onStop: () => stopRun(),
     });

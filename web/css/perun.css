@@ -593,6 +593,9 @@ select { cursor: pointer; }
 .chat-composer { display: flex; gap: 10px; align-items: flex-end; padding: 14px 16px; border-top: 1px solid var(--border); background: var(--bg-secondary); }
 .chat-composer textarea { flex: 1; resize: none; min-height: 44px; max-height: 160px; }
 .chat-composer .btn { height: 44px; }
+/* Hex dictation, when it is installed: a line under the composer, never a button
+   of ours - the shortcut belongs to Hex and Perun does not know its keys. */
+.orch-dictation { padding: 0 16px 12px; background: var(--bg-secondary); color: var(--text-secondary); font-size: .78rem; }
 
 /* ---------- perunchat view ---------- */
 .perunchat-chat-log { height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin: 12px 0; background: var(--bg-inset); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }

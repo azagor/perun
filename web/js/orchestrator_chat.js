@@ -463,6 +463,21 @@
 
     // ------------------------------------------------------------------ DOM
 
+    /**
+     * What to say about dictation, or `''` when there is nothing installed.
+     *
+     * Hex types into whichever field has focus, so Perun does not need to know
+     * that it was Hex - only that the shortcut exists on this machine, which
+     * `/api/health` reports. A machine without it gets no hint at all rather
+     * than advice it cannot follow.
+     */
+    function dictationNote(info) {
+        var hex = info && info.hex;
+        if (!hex || !hex.installed) { return ''; }
+        var suffix = hex.version ? ' ' + hex.version : '';
+        return 'Hex' + suffix + ' is installed - hold your Hex shortcut to dictate into this box.';
+    }
+
     function el(tag, attrs, text) {
         var node = document.createElement(tag);
         if (attrs) {
@@ -511,6 +526,10 @@
         chat.appendChild(log);
         chat.appendChild(jump);
         chat.appendChild(composer);
+        var dictation = el('div', { class: 'orch-dictation', role: 'note' },
+            dictationNote(options.dictation));
+        dictation.hidden = !dictation.textContent;
+        chat.appendChild(dictation);
         host.appendChild(chat);
 
         var thread = emptyThread();
@@ -747,6 +766,7 @@
         historyOptionText: historyOptionText,
         fitToWidth: fitToWidth,
         statusView: statusView,
+        dictationNote: dictationNote,
         mount: mount,
     };
 });

@@ -41,7 +41,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
 from . import (__version__, action_proposals, checks, config, context, control,
-               context_governor, coroutines, db, discovery, git, local_llm,
+               context_governor, coroutines, db, dictation, discovery, git, local_llm,
                manifest, memory, model_manager, projects, providers, registry,
                scaffold, shared_projects, shared_project_sync, vscode_bridge,
                vscode_workspace)
@@ -753,6 +753,10 @@ def health() -> dict[str, Any]:
         # Slug of the control-plane project, so the dashboard can open a chat
         # with the orchestrator even when nothing else is registered.
         "control": _control_slug(),
+        # Whether a local dictation app is installed, so the orchestrator chat
+        # can point at it. Nothing here is required: an absent Hex is an empty
+        # `installed` and no hint, which is the same page as before this existed.
+        "dictation": {"hex": dictation.status()},
     }
 
 

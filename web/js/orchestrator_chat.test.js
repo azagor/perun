@@ -446,3 +446,27 @@ test('an interrupted run is marked terminal so the UI can stop waiting', () => {
     assert.equal(thread.turns.r1.done, true);
     assert.equal(chat.statusView(thread.turns.r1.status, thread.turns.r1).terminal, true);
 });
+
+// ------------------------------------------------------------------ dictation
+// Hex types into whichever field has focus, so the composer needs no protocol -
+// only a line that tells the operator the shortcut exists. A machine without
+// Hex gets nothing: advice it cannot follow is worse than silence.
+
+test('the dictation hint names the installed version', () => {
+    const note = chat.dictationNote({ hex: { installed: true, version: '3.9.1' } });
+    assert.match(note, /Hex 3\.9\.1 is installed/);
+    assert.match(note, /shortcut/);
+});
+
+test('no hint when Hex is absent, half-removed, or the health call failed', () => {
+    assert.equal(chat.dictationNote({ hex: { installed: false, version: '3.9.1' } }), '');
+    assert.equal(chat.dictationNote({ hex: { installed: false } }), '');
+    assert.equal(chat.dictationNote({}), '');
+    assert.equal(chat.dictationNote(null), '');
+    assert.equal(chat.dictationNote(undefined), '');
+});
+
+test('an installed Hex with no readable version still gets the hint', () => {
+    const note = chat.dictationNote({ hex: { installed: true, version: '' } });
+    assert.match(note, /^Hex is installed/);
+});
