@@ -90,6 +90,27 @@ def test_an_explicit_run_wins_and_an_unknown_one_is_reported(monkeypatch):
     assert "No such run: nope" in mcp_mod.perun_usage(run_id="nope")
 
 
+def test_two_live_runs_are_reported_rather_than_guessed(monkeypatch):
+    """Reporting another agent's spend as this session's would be a wrong answer."""
+    monkeypatch.delenv("PERUN_RUN_UID", raising=False)
+    monkeypatch.setattr(mcp_mod, "_resolve_project", lambda project: {"id": 7, "slug": "perun"})
+    monkeypatch.setattr(mcp_mod.registry, "list_runs", lambda project_id=None, limit=10, **k: [
+        {"run_uid": "aaa", "status": "running"},
+        {"run_uid": "bbb", "status": "running"},
+        {"run_uid": "ccc", "status": "done"},
+    ])
+    monkeypatch.setattr(mcp_mod.registry, "usage_totals",
+                        lambda hours=24, **k: {"sessions": 0, "tokens_in": 0,
+                                              "tokens_out": 0, "cache_read": 0,
+                                              "cost_usd": 0.0})
+
+    out = mcp_mod.perun_usage()
+
+    assert "2 runs are live" in out
+    assert "pass run_id" in out, "the operator (or agent) is told how to disambiguate"
+    assert "aaa" in out and "bbb" in out
+
+
 def test_without_an_attributable_run_the_rollup_is_still_answered(monkeypatch):
     """A session outside any run still gets the machine's number, and a reason."""
     monkeypatch.delenv("PERUN_RUN_UID", raising=False)

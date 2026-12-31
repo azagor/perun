@@ -136,7 +136,8 @@ def test_the_module_exports_its_pure_surface():
     src = (JS_DIR / "orchestrator_chat.js").read_text(encoding="utf-8")
     for name in ("emptyThread", "applyEvent", "fromRuns", "groupSessions",
                  "historyLabel", "historyOptionText", "fitToWidth", "statusView",
-                 "retarget", "dictationNote", "dictateLabel", "dictationNext", "mount"):
+                 "retarget", "dictationNote", "dictateLabel", "dictationNext",
+                 "questionView", "mount"):
         assert f"{name}: {name}" in src or f"{name}: function" in src, name
 
 

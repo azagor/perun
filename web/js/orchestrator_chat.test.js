@@ -572,6 +572,13 @@ test('a question is accepted already parsed, and in the single-question shape', 
     const single = chat.questionView({ header: 'Pick', options: ['A', 'B'] });
     assert.equal(single[0].header, 'Pick');
     assert.deepEqual(single[0].options, [{ label: 'A', description: '' }, { label: 'B', description: '' }]);
+
+    // Perun's own `perun_ask_operator` takes `question` + plain option strings, and
+    // arrives under whatever name the service gave the MCP tool - the shape is what
+    // the renderer keys on, never the name.
+    const perun = chat.questionView({ question: 'Run it here or there?', options: ['Here', 'There'] });
+    assert.equal(perun[0].question, 'Run it here or there?');
+    assert.deepEqual(perun[0].options.map((o) => o.label), ['Here', 'There']);
 });
 
 test('something that is not a question is left to the raw view', () => {

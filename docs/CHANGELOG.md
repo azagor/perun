@@ -118,7 +118,9 @@ All notable changes are recorded here. Single source of truth for release notes.
   question with two explained options was sliced inside the second description. A
   question now keeps `QUESTION_INPUT_LIMIT` (4 000), and the chat renders it as a card
   - header, question, and each option with the sentence explaining it
-  (`questionView()`) - instead of a `<pre>` of raw JSON.
+  (`questionView()`) - instead of a `<pre>` of raw JSON. The *shape* of the arguments
+  decides that, not the tool's name: OpenCode's `question`, its `ask_user` and Perun's
+  own `perun_ask_operator` arrive under different names and all render the same.
 
 * **Stop no longer appears on an idle chat.** `.btn` sets its own `display`, which
   beats the browser rule for the `hidden` attribute, so `stop.hidden = !running`

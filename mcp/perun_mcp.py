@@ -700,13 +700,13 @@ def perun_memory_search(query: str = "", project: str | None = None, k: int = 5,
         project: Project slug/path to scope the search. Omit for the current
             project. ``slug`` is accepted as the same argument.
         k: Maximum number of results (1-8). ``limit`` is accepted as the same
-            argument.
+            argument and wins when both are given.
         all_projects: Search the document store across every project.
     """
     query = query or q
     if not query:
         return "[perun] A `query` is required (keywords or a question)."
-    if limit and int(limit) != 5:
+    if limit:
         k = limit
     k, error = _safe_int(k, "k", min_val=1, max_val=8)
     if error:
@@ -1691,26 +1691,32 @@ def perun_run_status(run_id: str) -> str:
     return "\n".join(lines)
 
 
-def _current_run() -> dict | None:
-    """The run this process belongs to: the TUI's marker, else the project's live run.
+def _current_run() -> tuple[dict | None, str]:
+    """The run this process belongs to, and how it was found (or why it was not).
 
     Perun launches a run's terminal with ``PERUN_RUN_UID`` in its environment, and
     every descendant - ``opencode``, and this MCP server under it - inherits it. That
-    is exact. The fallback is a guess with a reason, so the answer says which one was
-    used.
+    is exact. The fallback is a guess with a reason: one live run in the project
+    answers, and several do not, because reporting another agent's spend as this
+    session's is worse than asking for a ``run_id``.
     """
     uid = str(os.environ.get("PERUN_RUN_UID", "") or "").strip()
     if uid:
         run = registry.get_run(uid)
         if run:
-            return run
+            return run, "by PERUN_RUN_UID"
     project = _resolve_project(None)
     if not project:
-        return None
-    for run in registry.list_runs(project_id=int(project["id"]), limit=10):
-        if str(run.get("status") or "") == "running":
-            return run
-    return None
+        return None, "no project for this directory"
+    live = [r for r in registry.list_runs(project_id=int(project["id"]), limit=10)
+            if str(r.get("status") or "") == "running"]
+    if len(live) == 1:
+        return live[0], "as this project's only live run"
+    if len(live) > 1:
+        names = ", ".join(str(r.get("run_uid")) for r in live[:4])
+        return None, (f"{len(live)} runs are live in this project ({names}); pass "
+                      "run_id - guessing would report another agent's spend")
+    return None, "this project has no live run"
 
 
 def _usage_model_lines(raw: str) -> list[str]:
@@ -1750,15 +1756,15 @@ def perun_usage(run_id: str = "", hours: int = 24) -> str:
             belongs to (``PERUN_RUN_UID``, else the newest live run of this project).
         hours: Window for the machine-wide and per-project roll-up (default 24).
     """
-    run = registry.get_run(run_id) if run_id else _current_run()
+    run, why = (registry.get_run(run_id), "by run id") if run_id else _current_run()
     if run_id and not run:
         return f"[perun] No such run: {run_id}"
 
     lines: list[str] = []
     session: dict = {}
     if not run:
-        lines.append("[perun] No run is attributable to this session, so there is no "
-                     "per-session line. The roll-ups below are still real.")
+        lines.append(f"[perun] No run is attributable to this session ({why}), so there "
+                     "is no per-session line. The roll-ups below are still real.")
     else:
         pk = run.get("session_pk")
         session = (registry.get_session(int(pk)) if pk else None) or {}
@@ -1768,10 +1774,8 @@ def perun_usage(run_id: str = "", hours: int = 24) -> str:
                 session = registry.find_session_by_opencode(
                     int(run.get("project_id") or 0), oc_sid) or {}
         project = registry.get_project(int(run.get("project_id") or 0)) or {}
-        how = "by run id" if run_id else (
-            "by PERUN_RUN_UID" if os.environ.get("PERUN_RUN_UID") else "as this project's live run")
         lines.append(f"[perun] run {run.get('run_uid')} ({project.get('slug', '?')}, "
-                     f"{run.get('surface') or 'headless'}, {run.get('status')}), matched {how}")
+                     f"{run.get('surface') or 'headless'}, {run.get('status')}), matched {why}")
         lines.append(f"  started:  {run.get('started_at') or '-'}")
         lines.append(f"  model:    {run.get('model') or '-'}   agent: {run.get('agent') or '-'}")
         if not session:

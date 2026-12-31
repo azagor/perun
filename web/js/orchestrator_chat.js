@@ -527,12 +527,13 @@
     }
 
     /**
-     * A `question` call's arguments, as something an operator can read.
+     * A tool call's arguments, as a question an operator can read - or `null`.
      *
-     * The tool's arguments *are* the message - a header, the question, and each
-     * option with the sentence explaining it - so a question is only worth showing
-     * if it is shown as one. `null` means "not a question I understand": the caller
-     * then keeps the raw arguments it would have shown anyway.
+     * The shape is the contract, not the tool's name: OpenCode's `question`, its
+     * `ask_user`, Perun's `perun_ask_operator` and whatever prefix the service puts
+     * on them all carry a header, the question, and options with the sentence
+     * explaining each. `null` means "not a question I understand": the caller then
+     * keeps the raw arguments it would have shown anyway.
      */
     function questionView(input) {
         var data = input;
@@ -785,16 +786,20 @@
                 var first = !node.firstChild;
                 var expanded = !!(node.firstChild && node.firstChild.open);
                 node.innerHTML = '';
+                // The *shape* decides, not the tool's name: `question`, OpenCode's
+                // `ask_user`, Perun's own `perun_ask_operator` and whatever the
+                // service prefixes them with all carry the same arguments, and a
+                // name that does not match exactly would silently render raw JSON.
+                var asked = questionView(card.input);
                 var det = el('details', { class: 'orch-tool', dataset: { status: card.status || 'running' } });
                 // A question is the point of the turn, so its card opens itself once;
                 // after that the operator's own expand/collapse wins.
-                det.open = expanded || (first && card.tool === 'question');
+                det.open = expanded || (first && !!asked);
                 var sum = el('summary', {});
                 sum.appendChild(el('span', { class: 'orch-tool-name' }, card.tool || 'tool'));
                 if (card.title) { sum.appendChild(el('span', { class: 'orch-tool-title' }, card.title)); }
                 sum.appendChild(el('span', { class: 'orch-tool-status' }, card.status || 'running'));
                 det.appendChild(sum);
-                var asked = card.tool === 'question' ? questionView(card.input) : null;
                 if (asked) {
                     asked.forEach(function (item) { det.appendChild(questionNode(item)); });
                 } else if (card.input) {

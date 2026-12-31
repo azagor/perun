@@ -54,6 +54,27 @@ def test_project_any_prefers_the_explicit_name_and_ignores_an_empty_one(monkeypa
     assert seen == ["perun", "other", "first"]
 
 
+def test_an_administrative_tool_keeps_the_hidden_project_scope(monkeypatch):
+    """`perun` is hidden: reachable only from inside its checkout, in both spellings.
+
+    Sharing `_project_any` gave update/delete the scope they used to skip. That is the
+    safe direction (and what AGENTS.md asks for), so it is asserted rather than
+    reverted - an administrative tool must not reach a hidden project from elsewhere.
+    """
+    hidden = {"slug": "perun", "id": 1, "name": "Perun", "path": "/elsewhere/perun",
+              "kind": "opencode", "hidden": 1}
+    monkeypatch.setattr(mcp_mod.registry, "get_project", lambda ref: hidden)
+    monkeypatch.setattr(mcp_mod.registry, "get_project_by_path", lambda ref: None)
+
+    monkeypatch.setattr(mcp_mod, "_cwd_within", lambda path: False)
+    assert "No such project" in mcp_mod.perun_delete_project(slug="perun", confirm=True)
+    assert "No such project" in mcp_mod.perun_update_project(project="perun", name="x")
+
+    monkeypatch.setattr(mcp_mod, "_cwd_within", lambda path: True)
+    assert mcp_mod._project_any("perun") is hidden
+    assert mcp_mod._project_any(slug="perun") is hidden
+
+
 def test_memory_search_without_a_query_says_what_is_missing():
     """No `query` and no `q` is a usage error the caller can act on, not a search."""
     assert "A `query` is required" in mcp_mod.perun_memory_search()

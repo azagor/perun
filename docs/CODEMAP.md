@@ -2359,9 +2359,10 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   it does not), `dictateLabel(recording)` and `dictationNext(state, action, res,
   info)` (the Dictate button's whole state after one answer, so the paths that are
   awkward to click through - a Hex that is closed, one that dies mid-recording - are
-  testable), `questionView(input)` (a `question` call's arguments as a header, the
-  question and its options; `null` when it is not one, so the caller keeps the raw
-  arguments), and `mount(host, opts)`
+  testable), `questionView(input)` (any tool call whose arguments parse as a question -
+  a header, the question and its options; the *shape* decides, not the tool's name, so
+  OpenCode's `question`/`ask_user` and Perun's `perun_ask_operator` all render; `null`
+  leaves the raw arguments), and `mount(host, opts)`
   (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
   frame). Exposed as `window.PerunOrchestratorChat` and as a CommonJS module.
 * `web/js/chat_core.js` — pure dashboard-chat decisions, moved out of
