@@ -221,15 +221,22 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ### Changed
 
-* **The panel's Dashboard button opens one page, not one more per click.** It used
-  `System.OpenExternal`, so every press handed the URL to the OS browser and every press
-  was another tab — the dashboard already on screen could not be focused from there. The
-  page now opens in the app's own side pane (`Browser.OpenAsync`), and a press with a
-  Perun page already open selects that tab instead (`BrowserTab.Show()`), navigating it
-  when the requested route differs. Reuse is matched on the origin, because every Perun
-  page is one document with a hash route, and the pane is scoped to the session whose
-  side region holds the tab. `System.OpenExternal` remains the fallback for a build with
-  no browser engine, so the button always does something.
+* **The panel's Dashboard button shows the page that is already open, instead of one
+  more per click.** Three host facts had to be found in a running window before it
+  could: the browser pane is gated behind the `embeds` capability and is *silently*
+  refused without it (so the button fell through to `System.OpenExternal`, i.e. a new
+  OS-browser tab every press); `Browser.OpenAsync` resolves `null` and says nothing,
+  while `Contracts.Use("browser")` is the documented way in (`canOpen(session)`,
+  `open(session, url)`); and a stored tab whose page is not running is listed without
+  an address (`browser:4(closed):no-url`), so matching by URL can never find it. Reuse
+  is therefore by tab *name*: `Layout.StoredPanels` names the session's tabs,
+  `Layout.OpenPanel("browser:4", {mode:"select"})` shows one and starts its page, and
+  the name is remembered per session in the plugin store. The page is also the
+  dashboard itself now, not its inbox - the button says Dashboard, and an item that
+  needs the operator carries its own inbox link. Measured on 2.6.7 with the plugin
+  installed by config entry and one trust click: the first press opened a page, every
+  later press reported `selected browser:11` with no new tab. See
+  `docs/DESKTOP_PLUGIN_PRD.md` §25.
 * **A fresh app launch opens a pending app run's tab with no click.** Measured on 2.6.7:
   the host parks plugins it is not showing (`plugins: goal sleeps again`), which suggested
   the window half's poll needed a panel first. It does not — `startPolling()` in the setup

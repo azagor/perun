@@ -102,7 +102,7 @@ opencode-perun/
 │   │   └── project.ts           # directory → slug (longest-prefix), session → run
 │   └── tui.ts                   # TUI part: status slot + 3 commands
 ├── gui/
-│   ├── plugin.toml              # contract = "1.22", capabilities = ["server-rpc"]
+│   ├── plugin.toml              # contract = "1.22", capabilities = ["server-rpc", "embeds"]
 │   ├── init.ts                  # contributions (window half)
 │   ├── app.js                   # app half: one background SSE watchdog (optional)
 │   ├── views/                   # panel.tsx, inbox.tsx, overview.tsx, palette.tsx
@@ -140,14 +140,19 @@ contract = "1.22"
 entry = "init.ts"
 app = "app.js"
 description = "Perun overseer: project status, runs, attention"
-capabilities = ["server-rpc"]
+capabilities = ["server-rpc", "embeds"]
 [[stores]]
 name = "prefs"
 ```
 
-**Capability budget: 1.** `server-rpc` is the whole grant. Deliberately absent:
-`network` (proxy handles HTTP), `workspace-write`, `terminal`, `process`, `secrets`,
-`clipboard-read`, `servers`, `shaders`, `embeds`, `windows`.
+**Capability budget: 2, each tied to a call site.** `server-rpc` reads Perun through the
+server half; `embeds` is what the host requires before it lets a plugin put a page in the
+window's own browser pane (`Contracts.Use("browser").open()`). `embeds` was added on
+2026-12-31 after the dashboard button turned out to be silently degrading to
+`System.OpenExternal`: the host refuses the browser service to a plugin that did not
+declare the capability, and `Available()` then reads false with no error anywhere.
+Deliberately absent: `network` (proxy handles HTTP), `workspace-write`, `terminal`,
+`process`, `secrets`, `clipboard-read`, `servers`, `shaders`, `windows`.
 Any future part needing more ships as an **opt-in flag** that adds the capability to the
 manifest, so the approval prompt visibly changes.
 
@@ -269,7 +274,7 @@ and so the plugin's own panel and the agent see the same snapshot. **No tool may
 
 | Property | How |
 |---|---|
-| Least privilege | `capabilities = ["server-rpc"]`; the approval dialog shows one line |
+| Least privilege | `capabilities = ["server-rpc", "embeds"]`; the approval dialog shows two lines |
 | Approval is hash-pinned | Any file change in the plugin re-triggers OpenCode's approval — documented, not worked around |
 | Credential containment | Token read per call in the server part; never in a payload, a log line, a store, or an event |
 | No writes into Perun's data | Only Perun REST endpoints; no `sqlite3`, no config edits, no `opencode.json` rewriting |
@@ -332,7 +337,8 @@ Explicitly rejected designs: token in `localStorage`; a `?token=` query param; a
 
 **Fitness functions** (fail the build, not the review):
 
-1. GUI `capabilities` ⊆ `["server-rpc"]` in v1.
+1. GUI `capabilities` ⊆ `["server-rpc", "embeds"]`, and each declared capability is
+   matched by a call in `gui/**` in both directions.
 2. No `fetch(` in `gui/**` — only `Server.RpcAsync`.
 3. No string matching `api-token|X-Perun-Token` in `gui/**`.
 4. Every RPC method has `input` + `output` with `additionalProperties: false`.
@@ -360,7 +366,7 @@ Explicitly rejected designs: token in `localStorage`; a `?token=` query param; a
 |---|---|---|
 | D1 | Server part owns all Perun I/O | token in renderer (credential in a UI sandbox) |
 | D2 | Read-only RPC in v1, extended only by the operator's own reports (`attentionReply`, `attentionChoose`, `appOpenAck`) | full CRUD (approval surface without the pinned-hash view) |
-| D3 | One capability | `network` + direct REST (double transport, double auth) |
+| D3 | One capability per called host service (`server-rpc`, then `embeds` for the browser pane) | `network` + direct REST (double transport, double auth); declaring a capability "just in case" (an approval for something unused) |
 | D4 | Plugin is a projection, not a control plane | reimplementing run/lease logic (two sources of truth) |
 | D5 | GUI + TUI share the RPC contract | separate clients per surface (drift) |
 | D6 | No terminal/`process` capability, ever | spawning `opencode` from the plugin (Perun's `ProcessTracker` owns that) |
@@ -434,16 +440,29 @@ wrong export target and a wrong `contract` produce the same silence on screen.
 **What a live window added** (measured 2026‑12‑31, on 2.6.7 with the operator at the
 keyboard). The rest could not be answered by reading the binary.
 
-**`--plugin-dir <dir> --plugin-hot` is the only way a dev plugin reaches a window.**
-Launched plainly, the app's GUI plugin registry is empty — `drafts.sqlite` has
-`plugin(id, enabled, manifest, revision)` with **zero rows**, and there is no panel, no
-composer pill, no palette entry, no tab opening, and no error either. `--plugin-index`
-proves the manifest parses and lists the contributions; it does not prove the window
-loads them. Under `--plugin-hot` an edit lands without a restart:
+**The config entry is the install; `--plugin-dir` is only the dev override.** The app's
+own onboarding says it ("help me add a plugin to my global OpenCode config"), and that is
+literally enough: with `plugins: ["…/opencode-perun"]` in `~/.config/opencode/opencode.json`
+the sidecar advertises the window half on `GET /api/plugin` (`features: {server, rpc, gui}`)
+and `GET /api/plugin/gui?id=perun` answers with its directory, manifest and a content
+revision. The app then keeps its own record — `plugin_trust(id='perun', sha256=…,
+trusted_at=…)` in `RUNE_STORAGE_V2` (`%APPDATA%\rune-opencode.stable\opencode.sqlite`,
+**not** the older `ai.opencode.desktop\drafts.sqlite`) — and launches it with no flags.
+An empty `plugin` table is not "disabled": `enabled` defaults to 1 and the trust row is
+what decides. Changing the manifest (a capability, a version, any byte) changes the
+revision, so the app records a new `sha256` and asks again; that is the operator's click
+and not something a tool may pre-seed. `--plugin-dir <dir> --plugin-hot` remains the fastest
+loop for development: under it an edit lands without a restart, as a *Dev* plugin that
+skips the trust record entirely.
 
 ```
 plugin perun: reloaded: compile 1.402 ms off the UI thread, swap 1.500 ms on it
 ```
+
+**`--plugin-index` proves the manifest parses, not that a window loaded it.** It lists
+the contributions (`panel: perun.perun Perun`, `perun.perun-status`, `Dev, On`) with
+`--plugin-dir`; a plain launch prints nothing about the plugin at all, and that silence is
+the same whether the entry is wrong, the trust record is missing, or the export misses.
 
 **`--write-plugin-types <dir>` is the schema oracle.** It writes `opencode.d.ts`,
 `types/ui.d.ts`, `types/plugin.d.ts`, `plugin.schema.json` and `tsconfig.json`, and
@@ -673,7 +692,7 @@ the string and watching it fail).
 |---|---|
 | The manifest resolves | fresh `opencode serve` → `GET /api/plugin` → `features: {server: true, rpc: true, gui: true}` |
 | The bundle is exactly what the app reads | `GET /api/plugin/gui?id=perun&include=files` → `gui/init.ts`, `gui/plugin.toml`, `revision` sha256 (the approval hash) |
-| The manifest survived editing | `capabilities = ["server-rpc"]` still in the served `plugin.toml`; `contract = "1.22"` |
+| The manifest survived editing | `capabilities = ["server-rpc", "embeds"]` in the served `plugin.toml`; `contract = "1.22"` |
 | The RPC surface is live and conforms | six methods called over HTTP and validated against `PERUN_RPC` |
 | Push reaches the window | `rpc.perun.state` frames on `/api/event` |
 | The window half is not guesswork | `tsc` against the shipped 1.23 declarations |
@@ -784,8 +803,9 @@ card could only focus a terminal *it* had spawned, so a chat living in the deskt
 ### The one hop that needed the window
 
 The plugin had to open the session's tab, and the contract already had the tool: `Tabs.Open({ sessionId })`
-in the window half, **no extra capability** (the schema lists none for `Tabs` or `Layout`, so `server-rpc`
-stays the only capability and the approval is unchanged except for the file hashes). The hop is a handshake,
+in the window half, **no extra capability** (the schema lists none for `Tabs` or `Layout`; `embeds` was added
+later and only for putting a *page* in the side pane, which `Tabs` never does — that grant is what the
+Dashboard button needed and what §25 is about). The hop is a handshake,
 not a command channel:
 
 1. Perun sets `runs.app_open_at`; `overview` carries it as `appOpen: [{runUid, slug, sessionId, requestedAt}]`.
@@ -883,3 +903,44 @@ lived - up to 24 h - because an app run has no process to watch. `/api/runs/acti
 run as *awake*: the record and its Stop are still there, but the pip no longer claims the agent is
 working. `app_sessions` already reported a turn that is running now; this is the same fact applied to
 the run row itself.
+
+## 25. The Dashboard button, and what the host kept silent about (2026-12-31)
+
+The operator asked for one thing: pressing Dashboard must not add another page every time. Four
+presses produced four pages, three times in a row, because each layer of the host answers a different
+question and says nothing when it refuses.
+
+* **The capability is the gate, and its refusal is invisible.** The browser service and the `browser`
+  contract both require `embeds`. Without it in the manifest, `Browser.Available()` reads false, the
+  service is refused without an error, and the panel's fallback (`System.OpenExternal`) hands the URL
+  to the OS browser - which cannot focus a tab it already opened, so every press was a new browser tab.
+  Nothing in any log said "capability". The manifest now declares `["server-rpc", "embeds"]`, and the
+  fitness test ties each declared capability to a call site in both directions.
+* **`Browser.OpenAsync` is not the entry point.** It resolves `null` when it declines, and `null` is all
+  it says. `Contracts.Use("browser")` is the documented door: `canOpen(session)` answers whether this
+  session may take a page (false unless it is the routed, browser-eligible one) and `open(session, url)`
+  puts it in the side pane. A press is also the sign of intent that starts the engine, so it is
+  `Browser.Prepare(20)` then `open`.
+* **`Browser.Tabs()` cannot see the pages this plugin opened.** A page opened through the contract is
+  `agentDriven`, and the live list left them out entirely - a press with two of them on screen logged
+  `0 page(s) open`. The stored list knows: `Layout.StoredPanels(session)` names the side-region tabs
+  (`browser:4`), `Browser.List(session, names)` turns those names into records.
+* **A closed tab has no address, so it cannot be matched by URL.** After a restart the record reads
+  `browser:4(closed):no-url`: the tab exists, the address is gone. Matching on origin therefore found
+  nothing and opened another page - the bug, stated by the host itself. The name survives, so reuse is
+  by name: the tab this button opened is remembered per session (`Store.SessionValue`) and restored with
+  `Layout.OpenPanel("browser:4", { mode: "select" })`, which starts the page in the existing tab.
+* **The page is the overview, not the inbox.** The snapshot published `/#/attention` as `dashboard`, so
+  the button named "Dashboard" landed on "Needs you" on every press. It publishes `/#/dashboard`; an item
+  that needs the operator carries its own `/#/attention` link, and a test now pins both.
+* **One line per press, in the plugin console.** `dashboard: opened … (0 stored tab(s) […])`,
+  `dashboard: selected browser:11`, or `dashboard: opening in the system browser (<reason>)`. A button
+  whose failure mode is "nothing happened, or something extra happened" has to say which it did; every
+  round of this bug was diagnosed from that line.
+
+Measured on 2.6.7 with the plugin installed the ordinary way (config entry + one trust click, no flags):
+press 1 opened a page and recorded it, presses 2 and 3 reported `selected browser:11` with no new tab.
+
+**The trade-off, stated once.** A page in the side pane can be focused, navigated and closed with the
+session it belongs to; a page in the OS browser survives the app but cannot be focused by any caller.
+Perun chooses the pane, because "don't make a second one" is impossible in the other direction.
