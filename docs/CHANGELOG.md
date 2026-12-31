@@ -4,7 +4,21 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Added
+
+* **A file can be handed over as a path, which is the only way an image survives a long
+  session.** A bitmap pasted into a terminal travels through the OS clipboard, and a busy
+  session reports `Clipboard read timed out.` instead of attaching it - the same paste
+  works in a fresh session, so the failure is the render loop starving the clipboard
+  service, not the image. `perun/attachments.py` opens the operating system's own dialog
+  (`POST /api/attachments/pick`; a browser cannot learn an absolute path from a file
+  input, so the local server asks), and the chat's new paperclip copies the chosen path
+  to the clipboard: a path is text, pastes anywhere, and the agent opens the file itself.
+  Nothing is read or uploaded - only the name of a file comes back - and every refusal
+  (cancelled, not a file any more, unanswered in time, another platform) is a sentence in
+  the composer. Verified end to end in this very session: a PNG read by path at 439k
+  tokens, image processed, no clipboard involved.
+
 
 ## v0.23.0
 
@@ -138,6 +152,14 @@ _No unreleased changes yet._
   rather than a percentage, since Perun knows that number and not the model's window.
 
 ### Fixed
+
+* **A long room id no longer runs out of the friends card.** A room with no alias is
+  labelled with its id - 44 characters of hex for a private room - and the flex child
+  had no `min-width: 0`, so the id ran past the card and the six-character suffix chip
+  landed on top of it (`...b0 3799b0`). The name now ellipsizes while the chip, which is
+  the only thing telling two such rooms apart, never does; the chip is shown only when
+  the label really is the id; and a public room reads as its name (`#general`) instead
+  of its raw id.
 
 * **A question reached the dashboard cut off mid-word.** `tool_input_text()` bounded
   every tool's arguments at `TOOL_INPUT_STREAM_LIMIT` (400 characters), which is right
@@ -4128,7 +4150,21 @@ a dedicated restricted docs agent; it is tracked in `docs/AUDIT_2026-11-01.md`.
 
 *Released 2026-10-30.*
 
-_No unreleased changes yet._
+### Added
+
+* **A file can be handed over as a path, which is the only way an image survives a long
+  session.** A bitmap pasted into a terminal travels through the OS clipboard, and a busy
+  session reports `Clipboard read timed out.` instead of attaching it - the same paste
+  works in a fresh session, so the failure is the render loop starving the clipboard
+  service, not the image. `perun/attachments.py` opens the operating system's own dialog
+  (`POST /api/attachments/pick`; a browser cannot learn an absolute path from a file
+  input, so the local server asks), and the chat's new paperclip copies the chosen path
+  to the clipboard: a path is text, pastes anywhere, and the agent opens the file itself.
+  Nothing is read or uploaded - only the name of a file comes back - and every refusal
+  (cancelled, not a file any more, unanswered in time, another platform) is a sentence in
+  the composer. Verified end to end in this very session: a PNG read by path at 439k
+  tokens, image processed, no clipboard involved.
+
 
 ### Fixed
 
@@ -4141,7 +4177,21 @@ _No unreleased changes yet._
 
 *Released 2026-10-30.*
 
-_No unreleased changes yet._
+### Added
+
+* **A file can be handed over as a path, which is the only way an image survives a long
+  session.** A bitmap pasted into a terminal travels through the OS clipboard, and a busy
+  session reports `Clipboard read timed out.` instead of attaching it - the same paste
+  works in a fresh session, so the failure is the render loop starving the clipboard
+  service, not the image. `perun/attachments.py` opens the operating system's own dialog
+  (`POST /api/attachments/pick`; a browser cannot learn an absolute path from a file
+  input, so the local server asks), and the chat's new paperclip copies the chosen path
+  to the clipboard: a path is text, pastes anywhere, and the agent opens the file itself.
+  Nothing is read or uploaded - only the name of a file comes back - and every refusal
+  (cancelled, not a file any more, unanswered in time, another platform) is a sentence in
+  the composer. Verified end to end in this very session: a PNG read by path at 439k
+  tokens, image processed, no clipboard involved.
+
 
 ### Fixed
 
@@ -7712,25 +7762,3 @@ OpenCode projects.
   but a sibling wanted `topic=`. Every project tool now accepts `project` and `slug`,
   `perun_memory_search` also takes `q=`/`limit=`, each docstring names the alias, and a
   query-less search says what is missing.
-* **A long room id no longer runs out of the friends card.** A room with no alias is
-  labelled with its id - 44 characters of hex for a private room - and the flex child
-  had no `min-width: 0`, so the id ran past the card and the six-character suffix chip
-  landed on top of it (`...b0 3799b0`). The name now ellipsizes while the chip, which is
-  the only thing telling two such rooms apart, never does; the chip is shown only when
-  the label really is the id; and a public room reads as its name (`#general`) instead
-  of its raw id.
-  rather than a percentage, since Perun knows that number and not the model's window. A row
-  that records a `failed` or `refused` compaction is never settled: an after-value for a
-  compaction that did not run would be the ledger claiming more than it did.
-* **A file can be handed over as a path, which is the only way an image survives a long
-  session.** A bitmap pasted into a terminal travels through the OS clipboard, and a busy
-  session reports `Clipboard read timed out.` instead of attaching it - the same paste
-  works in a fresh session, so the failure is the render loop starving the clipboard
-  service, not the image. `perun/attachments.py` opens the operating system's own dialog
-  (`POST /api/attachments/pick`; a browser cannot learn an absolute path from a file
-  input, so the local server asks), and the chat's new paperclip copies the chosen path
-  to the clipboard: a path is text, pastes anywhere, and the agent opens the file itself.
-  Nothing is read or uploaded - only the name of a file comes back - and every refusal
-  (cancelled, not a file any more, unanswered in time, another platform) is a sentence in
-  the composer. Verified end to end in this very session: a PNG read by path at 439k
-  tokens, image processed, no clipboard involved.
