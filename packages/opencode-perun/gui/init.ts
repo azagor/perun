@@ -699,7 +699,10 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddCommand({
     id: "perun-status",
     title: "Perun: status",
-    bind: "mod+shift+p",
+    // Not mod+shift+p: the app binds that to `command.palette` (read out of the
+    // 2.6.7 binary), so the shortcut would open the palette instead of this
+    // command and read as a dead key. `mod+shift+u` is free in its catalog.
+    bind: "mod+shift+u",
     slash: { name: "perun" },
     run: () => {
       mounted = true;
