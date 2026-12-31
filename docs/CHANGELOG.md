@@ -7677,3 +7677,9 @@ OpenCode projects.
 ---
 ## [0.7.44] - 2026-10-24
 - PerunChat: native typing indicator (application/perun-typing) with 3-minute hard timeout
+* **The MCP tools answer to both project names.** `perun_delete_project(slug=)` and
+  `perun_project_info(project=)` disagreed about what to call a project, so a call
+  copied from one into the other was rejected; `perun_memory_search` wanted `query=`
+  but a sibling wanted `topic=`. Every project tool now accepts `project` and `slug`,
+  `perun_memory_search` also takes `q=`/`limit=`, each docstring names the alias, and a
+  query-less search says what is missing.

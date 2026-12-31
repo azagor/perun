@@ -215,6 +215,17 @@ def _visible(project: dict | None) -> dict | None:
     return project
 
 
+def _project_any(project: str | None = None, slug: str = "") -> dict | None:
+    """The same lookup under either name.
+
+    Tools here take ``project=`` and some take ``slug=`` (``update_project``,
+    ``delete_project``). An agent that has just used one signature reaches for it
+    again, and a rejected call is a whole round-trip per guess, so both spellings are
+    accepted and the canonical one is named in each docstring.
+    """
+    return _resolve_project(project or (slug or None))
+
+
 def _resolve_project(project: str | None) -> dict | None:
     if project:
         p = registry.get_project(project) or registry.get_project_by_path(project)
@@ -471,16 +482,17 @@ def perun_list_projects() -> str:
 
 
 @mcp.tool
-def perun_project_info(project: str | None = None) -> str:
+def perun_project_info(project: str | None = None, slug: str = "") -> str:
     """Details for one project: counts, model/agent, and recent activity.
 
     Args:
         project: Project slug or absolute path. Omit to use the current
-            working directory's project.
+            working directory's project. ``slug`` is accepted as the same
+            argument (this tool's sibling `perun_delete_project` calls it that).
     """
-    p = _resolve_project(project)
+    p = _project_any(project, slug)
     if not p:
-        target = project or os.getcwd()
+        target = project or slug or os.getcwd()
         return (f"[perun] No project found for '{target}'. Try "
                 "`perun_list_projects`.")
     detail = registry.get_project(p["slug"]) or p
@@ -551,14 +563,15 @@ def perun_create_project(name: str = "", path: str = "", method: str = "existing
 
 
 @mcp.tool
-def perun_update_project(slug: str, name: str = "", description: str = "",
+def perun_update_project(slug: str = "", name: str = "", description: str = "",
                          tags: str = "", model: str = "", agent: str = "",
                          agent_models: str = "", color: str = "",
-                         instructions: str = "") -> str:
+                         instructions: str = "", project: str = "") -> str:
     """Update a project's registry metadata (empty fields are left unchanged).
 
     Args:
-        slug: The project slug to update.
+        slug: The project slug to update (``project`` is accepted as the same
+            argument, as every other project tool spells it).
         name/description/tags/model/agent/color: New values (omit to keep).
         agent_models: JSON string with a map of agent id → model id (e.g.
             ``{\"plan\":\"provider/model\",\"build\":\"provider/other\"}``).
@@ -569,9 +582,9 @@ def perun_update_project(slug: str, name: str = "", description: str = "",
     """
     from perun import orchestrator
 
-    p = registry.get_project(slug)
+    p = _project_any(project, slug)
     if not p:
-        return f"[perun] No such project: {slug}"
+        return f"[perun] No such project: {project or slug}"
     fields: dict[str, Any] = {}
     for key, value in (("name", name), ("description", description),
                        ("tags", tags), ("model", model), ("agent", agent),
@@ -613,19 +626,20 @@ def perun_update_project(slug: str, name: str = "", description: str = "",
 
 
 @mcp.tool
-def perun_delete_project(slug: str, confirm: bool = False) -> str:
+def perun_delete_project(slug: str = "", confirm: bool = False, project: str = "") -> str:
     """Remove a project from the Perun registry. **Files on disk are kept.**
 
     Destructive: the registry entry, its sessions/runs, and its Perun memory are
     removed. The directory itself is never touched. Requires ``confirm=True``.
 
     Args:
-        slug: The project slug to remove.
+        slug: The project slug to remove (``project`` is accepted as the same
+            argument).
         confirm: Must be ``True`` — guards against accidental deletions.
     """
-    p = registry.get_project(slug)
+    p = _project_any(project, slug)
     if not p:
-        return f"[perun] No such project: {slug}"
+        return f"[perun] No such project: {project or slug}"
     if control.is_control(p):
         return "[perun] Refused: the Perun orchestrator project cannot be removed."
     if not confirm:
@@ -672,24 +686,32 @@ def perun_discover(roots: str = "", max_depth: int = 1, index: bool = False,
 
 @mcp.tool
 @_budgeted_memory
-def perun_memory_search(query: str, project: str | None = None, k: int = 5,
-                        all_projects: bool = False) -> str:
+def perun_memory_search(query: str = "", project: str | None = None, k: int = 5,
+                        all_projects: bool = False, slug: str = "",
+                        q: str = "", limit: int = 0) -> str:
     """Search Perun's unified memory (facts + indexed docs) across projects.
 
     Use this for questions whose answer may live in *another* project's docs or
     in previously stored facts.
 
     Args:
-        query: Natural-language question or keywords.
+        query: Natural-language question or keywords (``q`` is accepted as the
+            same argument).
         project: Project slug/path to scope the search. Omit for the current
-            project.
-        k: Maximum number of results (1-8).
+            project. ``slug`` is accepted as the same argument.
+        k: Maximum number of results (1-8). ``limit`` is accepted as the same
+            argument.
         all_projects: Search the document store across every project.
     """
+    query = query or q
+    if not query:
+        return "[perun] A `query` is required (keywords or a question)."
+    if limit and int(limit) != 5:
+        k = limit
     k, error = _safe_int(k, "k", min_val=1, max_val=8)
     if error:
         return error
-    p = _resolve_project(project)
+    p = _project_any(project, slug)
     results = memory.unified_search(query, p["id"] if p else 0, k=k,
                                     all_projects=all_projects)
     if not results:
@@ -1616,18 +1638,20 @@ def perun_start_session(prompt: str, project: str | None = None,
 
 @mcp.tool
 def perun_ask(prompt: str, project: str | None = None, model: str = "",
-              agent: str = "", session: str = "", timeout: int = 1800) -> str:
+              agent: str = "", session: str = "", timeout: int = 1800,
+              slug: str = "") -> str:
     """Run a prompt in a project's agent and wait for the reply.
 
     Args:
         prompt: Question/instruction for the agent.
-        project: Project slug/path. Omit for the current project.
+        project: Project slug/path. Omit for the current project. ``slug`` is
+            accepted as the same argument.
         model: Optional model override.
         agent: Optional agent override.
         session: Optional OpenCode session id to continue.
         timeout: Seconds to wait (default 1800).
     """
-    p = _resolve_project(project)
+    p = _project_any(project, slug)
     if not p:
         return "[perun] No project resolved; pass `project`."
     orch = _mcp_orchestrator()
