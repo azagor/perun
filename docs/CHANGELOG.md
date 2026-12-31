@@ -7696,3 +7696,10 @@ OpenCode projects.
   but a sibling wanted `topic=`. Every project tool now accepts `project` and `slug`,
   `perun_memory_search` also takes `q=`/`limit=`, each docstring names the alias, and a
   query-less search says what is missing.
+* **A long room id no longer runs out of the friends card.** A room with no alias is
+  labelled with its id - 44 characters of hex for a private room - and the flex child
+  had no `min-width: 0`, so the id ran past the card and the six-character suffix chip
+  landed on top of it (`...b0 3799b0`). The name now ellipsizes while the chip, which is
+  the only thing telling two such rooms apart, never does; the chip is shown only when
+  the label really is the id; and a public room reads as its name (`#general`) instead
+  of its raw id.

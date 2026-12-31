@@ -6507,7 +6507,13 @@ async function viewPerunChat() {
     // instead of pattern-matching hashes and slugs.
     function roomDisplayLabel(rid) {
         const m = /^grp:perun:([^:]+):chat$/.exec(rid || '');
-        if (!m) return '';
+        if (!m) {
+            // A public room's id carries its name: `pub:global:general` is #general.
+            // A private id does not, so it keeps the id as its label - and the row
+            // ellipsizes it instead of spilling over the card.
+            const pub = /^pub:[^:]+:(.+)$/.exec(rid || '');
+            return pub ? '#' + pub[1] : '';
+        }
         const proj = (state.projects || []).find((p) => p.slug === m[1]);
         return `${proj ? proj.name : m[1]} (project chat)`;
     }
@@ -7342,10 +7348,10 @@ async function viewPerunChat() {
                 style: 'justify-content:space-between; gap:8px; border-bottom:1px solid var(--border); padding:6px 0;',
             });
             const open = el('button', {
-                class: 'pc-friend-chat-open grow',
+                class: 'pc-friend-chat-open',
                 style: 'display:block; text-align:left; background:none; border:0; padding:0; cursor:pointer; color:inherit;',
             },
-                `<span>${esc(label)} <span class="muted" style="font-size:11px;">${esc(room.value.slice(-6))}</span></span>
+                `<span class="pc-room-line"><span class="pc-room-name">${esc(label)}</span>${label === room.value ? `<span class="pc-room-tail muted">${esc(room.value.slice(-6))}</span>` : ''}</span>
                  <span class="muted" style="font-size:11px; display:block;">${ids.length} participant${ids.length === 1 ? '' : 's'} · ${esc(relativeActivity(activity))}</span>`);
             open.addEventListener('click', () => openRoomInChat(room.value));
             const rename = el('button', {

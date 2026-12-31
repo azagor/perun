@@ -639,6 +639,16 @@ select { cursor: pointer; }
 .pc-friend-status { flex: none; line-height: 1; }
 .pc-friend-name { min-width: 0; overflow-wrap: anywhere; }
 .pc-friend-actions { flex: 0 1 auto; min-width: 14ch; margin-left: auto; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+/* A room with no alias is labelled with its id - 44 characters of hex for a private
+   room. Without `min-width: 0` that flex child cannot shrink, so the id ran past the
+   card and the 6-character suffix chip landed on top of it ("…b0 3799b0"). The name
+   ellipsizes; the chip, which is the only thing telling two such rooms apart, never
+   does. */
+.pc-friend-chat-row { min-width: 0; }
+.pc-friend-chat-open { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.pc-room-line { display: flex; gap: 6px; min-width: 0; align-items: baseline; }
+.pc-room-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pc-room-tail { flex: 0 0 auto; font-size: 11px; }
 .perunchat-reply-bar { display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: rgba(201, 162, 39, 0.08); border: 1px solid var(--border-strong); font-size: 13px; }
 
 /* ==========================================================================
