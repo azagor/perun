@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -187,3 +188,83 @@ def test_installer_dependency_check_covers_requirements():
     declared = check_line.split('ns="', 1)[1].split('"', 1)[0].split()
 
     assert names == declared, "update the package list in install-prereqs.ps1"
+
+
+# --------------------------------------------------------------------------- #
+# The OpenCode app and Perun's plugin (the wizard ships both)
+# --------------------------------------------------------------------------- #
+def _parse_ps1(path: Path) -> None:
+    ps = shutil.which("powershell")
+    if not ps:
+        pytest.skip("powershell not available")
+    cmd = (
+        f"try {{ [scriptblock]::Create((Get-Content -Raw '{path}')) }} "
+        "catch { Write-Output $_.Exception.Message; exit 1 }"
+    )
+    res = subprocess.run(
+        [ps, "-NoProfile", "-Command", cmd],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_app_installer_script_parses():
+    path = REPO_ROOT / "installer" / "install-app.ps1"
+    assert path.is_file()
+    _parse_ps1(path)
+
+
+def test_app_installer_pins_a_verified_download():
+    """A setup that installs whatever the stable channel serves cannot be verified."""
+    content = (REPO_ROOT / "installer" / "install-app.ps1").read_text(encoding="utf-8")
+
+    # A versioned URL and its SHA256, not the moving /update/ redirect.
+    assert "opencode-desktop-win-x64.exe" in content
+    url = next(line for line in content.splitlines() if line.strip().startswith("$Url"))
+    assert "files/bin/" in url, "pin the release the hash belongs to"
+    assert "api/latest" not in url
+    pinned = next(line for line in content.splitlines() if line.strip().startswith("$Sha256"))
+    assert re.search(r"[0-9A-F]{64}", pinned), "pin the SHA256 of the exact bytes"
+
+    # The app's own silent switches: --silent installs without a window and
+    # neither launches the app nor adds a desktop shortcut unless asked.
+    assert "--silent" in content
+    assert "--log" in content
+
+
+def test_app_installer_leaves_an_installed_copy_alone():
+    """The app updates itself; setup must not replace a newer build."""
+    content = (REPO_ROOT / "installer" / "install-app.ps1").read_text(encoding="utf-8")
+    assert "already installed" in content
+    # Same lookup order as perun/chat_surface.py, or Perun and the wizard
+    # disagree about whether the app is there.
+    assert "PERUN_APP_EXE" in content
+    assert "ai.opencode.desktop" in content
+
+
+def test_wizard_runs_the_app_installer_as_the_original_user():
+    """Per user, so elevated it would land in whichever profile UAC resolved."""
+    content = (REPO_ROOT / "installer" / "PerunSetup.iss").read_text(encoding="utf-8")
+
+    components = content.split("[Components]", 1)[1].split("[", 1)[0]
+    assert "opencodeapp" in components
+
+    run = content.split("[Run]", 1)[1].split("[", 1)[0]
+    line = next(l for l in run.splitlines() if "install-app.ps1" in l)
+    assert "runasoriginaluser" in line
+    assert "Components: opencodeapp" in line
+
+    files = content.split("[Files]", 1)[1].split("[", 1)[0]
+    assert "install-app.ps1" in files, "the wizard cannot run a script it does not ship"
+
+
+def test_installer_installs_the_v2_cli():
+    """V1 ignores `plugins[]`, so Perun's plugin would never load."""
+    content = (REPO_ROOT / "installer" / "install-prereqs.ps1").read_text(encoding="utf-8")
+
+    assert "@opencode/cli" in content
+    assert "npm install -g opencode-ai" not in content
+    assert "releases/download/v2." in content, "the standalone fallback follows the same line"

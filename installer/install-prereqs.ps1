@@ -8,6 +8,10 @@
     It can install Python, git, the OpenCode CLI, and Ollama if they are
     missing, then install Perun's Python dependencies and run the machine
     installer.
+
+    The OpenCode desktop app is deliberately *not* here: its setup is per user
+    and must not be elevated, so it runs from ``install-app.ps1`` as the
+    original user while this script runs as the administrator.
 #>
 [CmdletBinding()]
 param(
@@ -51,7 +55,7 @@ $DownloadHashes = @{
     'python-3.12.10-amd64.exe' = '67B5635E80EA51072B87941312D00EC8927C4DB9BA18938F7AD2D27B328B95FB'
     'Git-2.56.0.2-64-bit.exe'  = '52188F917B378F00C70EC136BCF090005F30D44FBC4EBA0BCE759CC6592D60F6'
     'node-v22.14.0-x64.msi'    = '2c0cc97ec64c1e4111362e1e32e0547fd870e4d9c79ec844c117da583f21b386'
-    'opencode-windows-x64.zip' = 'E4CE9117F55FC068414513789F8C7D1049F855D7518BB4E350B9170A3A20D8C3'
+    'opencode-windows-x64.zip' = 'F4C6984BF4C2A1992DDABA521FFB6D2010928257B625A73C503F7F793C0DD7FA'
     'OllamaSetup-v0.40.5.exe'  = 'EA0B50685D382BC0AF164ABDBF9B41BD89ABB98DE14FC51E4890A7176757A519'
 }
 
@@ -253,16 +257,39 @@ function Install-NodeJS {
 }
 
 function Test-Opencode {
-    return Find-OnPath 'opencode'
+    <#
+        The CLI Perun drives has to be OpenCode V2. V1 ignores the `plugins[]`
+        entry, so Perun's plugin, panel and ambient AGENTS.md would be installed
+        and never loaded - a success that behaves like nothing happened. A V1
+        executable on PATH is therefore reported and replaced, not accepted.
+    #>
+    $oc = Find-OnPath 'opencode'
+    if (-not $oc) { return '' }
+    $version = ''
+    try {
+        $version = (@(& $oc --version 2>$null) | Select-Object -First 1)
+    } catch {}
+    if (-not $version) { return $oc }  # an unreadable version beats none at all
+    if ($version -match '(\d+)\.') {
+        if ([int]$Matches[1] -lt 2) {
+            Write-Log "OpenCode CLI at $oc is V1 ($version); V2 is required - installing it" -Level 'WARN'
+            return ''
+        }
+    }
+    return $oc
 }
 
 function Install-Opencode {
-    # Prefer the official npm package if npm is available.
+    # OpenCode V2 is the `@opencode/cli` package. The old `opencode-ai` package
+    # stopped at 1.19.6, and a V1 CLI is not a fallback here but another product:
+    # it ignores the `plugins[]` entry, the Perun panel and the ambient AGENTS.md
+    # that the global install writes, so installing it would look like success
+    # and behave like nothing happened.
     $npm = Find-OnPath 'npm'
     if ($npm) {
-        Write-Log "Installing OpenCode CLI via npm ..."
-        & $npm install -g opencode-ai
-        if ($LASTEXITCODE -ne 0) { throw "npm install -g opencode-ai failed" }
+        Write-Log "Installing OpenCode CLI via npm (@opencode/cli) ..."
+        & $npm install -g '@opencode/cli'
+        if ($LASTEXITCODE -ne 0) { throw "npm install -g @opencode/cli failed" }
         $oc = Find-OnPath 'opencode'
         if ($oc) {
             $state.opencode = $oc
@@ -271,9 +298,9 @@ function Install-Opencode {
         }
     }
 
-    # Fallback to the standalone Windows binary.
+    # Fallback to the standalone Windows binary of the same release line.
     $target = Join-Path $PerunDir 'OpenCode'
-    $url = 'https://github.com/anomalyco/opencode/releases/download/v1.19.3/opencode-windows-x64.zip'
+    $url = 'https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-windows-x64.zip'
     $zip = Join-Path $env:TEMP 'opencode-windows-x64.zip'
 
     Write-Log "Downloading OpenCode CLI standalone binary ..."

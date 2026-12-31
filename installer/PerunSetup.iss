@@ -37,11 +37,13 @@ Name: "python"; Description: "Python 3.12.10 (required if Python 3.10+ is not in
 Name: "git"; Description: "Git for Windows (required for project discovery)"; Types: full
 Name: "nodejs"; Description: "Node.js 22.14.0 LTS (required by OpenCode CLI)"; Types: full
 Name: "opencode"; Description: "OpenCode CLI"; Types: full
+Name: "opencodeapp"; Description: "OpenCode desktop app (Perun's panel and chat surface)"; Types: full
 Name: "ollama"; Description: "Ollama (for semantic memory)"; Types: full
 
 [Files]
 Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "\.git,\.gitignore,perun.md,AGENTS.md,README.md,docs,.perun,*.pyc,__pycache__,.pytest_cache,node_modules,installer\Output,installer\*.exe,installer\*.iss,installer\certs,installer\vscode\*.vsix,extensions\vscode\node_modules,extensions\vscode\dist,extensions\vscode\tests"
 Source: "install-prereqs.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
+Source: "install-app.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "uninstall.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "..\web\assets\perun.ico"; DestDir: "{app}\web\assets"; Flags: ignoreversion
 Source: "vscode\perun-overseer.vsix"; DestDir: "{app}\vscode"; Flags: ignoreversion skipifsourcedoesntexist
@@ -55,6 +57,13 @@ Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "A
 Name: "vscodeext"; Description: "Install the Perun companion for Visual Studio Code (if code is on PATH)"; GroupDescription: "Editor integration:"; Flags: checkedonce
 
 [Run]
+; The OpenCode desktop app first, and as the original user: its own setup is per
+; user (no administrator, %LOCALAPPDATA%\Programs\ai.opencode.desktop) and it
+; writes HKCU. Elevated, UAC can resolve to another account and the app would
+; land in that account's profile, so the same "runasoriginaluser" that keeps the
+; VS Code companion in the right place applies here. --silent inside the script,
+; so it neither launches the app nor adds a desktop shortcut.
+Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\installer\install-app.ps1"""; StatusMsg: "Installing the OpenCode desktop app..."; Flags: runhidden waituntilterminated runasoriginaluser; Components: opencodeapp
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\installer\install-prereqs.ps1"" -PerunDir ""{app}""{code:GetPrereqSwitches}"; StatusMsg: "Installing dependencies and finishing Perun setup..."; Flags: runhidden waituntilterminated
 Filename: "cmd.exe"; Parameters: "/c code --install-extension ""{app}\vscode\perun-overseer.vsix"" --force"; StatusMsg: "Installing the Perun VS Code companion..."; Flags: runhidden waituntilterminated runasoriginaluser; Tasks: vscodeext
 
