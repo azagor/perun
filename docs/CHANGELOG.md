@@ -11,7 +11,8 @@ All notable changes are recorded here. Single source of truth for release notes.
   holding a Perun token, and a window part that draws a session-scoped panel —
   project, paused state, active runs, 24 h spend, the open attention inbox and a
   live tail of the run this session owns — plus a title-bar item and a `/perun`
-  command. One capability (`server-rpc`); the token is read per call from
+  command. Capabilities are declared per call site (`server-rpc`, plus `embeds`
+  for the app's browser pane); the token is read per call from
   `<PERUN_HOME>/api-token` and never crosses into the renderer.
 * **The panel updates by push, with the poll as the net.** The server half emits
   `state` (≤4 Hz) and `run.tail` (150 ms windows) as RPC events; the window half
@@ -65,6 +66,19 @@ All notable changes are recorded here. Single source of truth for release notes.
   *inside* the app, which `/api/runs/active` reports as `app_sessions` so the card
   stops calling that project idle. `/api/runs/active` also reports
   `app_available`; the caret menu offers "Run in the OpenCode app" only when it is.
+* **The Windows installer now installs the app and registers the plugin.** The
+  wizard offers the OpenCode desktop app as its own component and installs it
+  silently, per user, as the original user (its setup needs no administrator and
+  writes `HKCU`; elevated, UAC can resolve to another account and the app would
+  land in that profile). It pins one version and its SHA256 instead of following
+  the moving stable channel, and it leaves an installed copy alone, because the
+  app updates itself. The global OpenCode config gains a `plugins[]` entry naming
+  Perun's package - the same directory the app reads `gui/init.ts` from, with
+  nothing to build - which is what makes the panel appear; it is not a grant,
+  because the app still records its own approval before running it. The CLI the
+  installer used to fetch was `opencode-ai`, which stopped at 1.19.6: a V1 CLI
+  ignores `plugins[]`, the plugin and the ambient `AGENTS.md`, so it now installs
+  `@opencode/cli` (V2) and treats an existing V1 as missing.
 
 ### Fixed
 

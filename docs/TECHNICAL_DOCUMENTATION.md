@@ -2693,7 +2693,18 @@ action.
      environment: {PERUN_HOME: ~/.perun}}` (the pinned home keeps the MCP server
      pointed at the running server's database even if a session overrides the env),
    * appends the instructions path to `instructions[]`,
-   * adds `command.perun-projects` / `command.perun-ask` / `command.logwork` / `command.update-docs`;
+   * adds `command.perun-projects` / `command.perun-ask` / `command.logwork` / `command.update-docs`,
+   * appends `<repo>/packages/opencode-perun` to `plugins[]` — absolute, in forward
+     slashes, because a relative entry is resolved against the config directory and
+     would name a different plugin from every project. This is what puts Perun's
+     panel inside the OpenCode app; OpenCode reads `gui/init.ts` from that directory
+     and compiles it itself, so there is nothing to build. The entry is **not** a
+     grant: the app keeps its own `plugin_trust(id, sha256, trusted_at)` record and
+     asks the operator once before the plugin's code runs, so an installer can
+     register the plugin but never approve it. An entry that differs only in
+     slashes or case is recognised as the same plugin (not added twice), and
+     `uninstall()` removes exactly ours, never another `opencode-perun*` path. A
+     `plugins` value that is not a list is reported and left alone;
 3. **backs up** the prior config to `PERUN_HOME/backups/opencode/opencode.json-<ts>`
    (same helper as the project writer, newest five kept) — but only when the merge
    actually changes the file, so re-running the installer no longer piles up
@@ -2742,27 +2753,52 @@ For end-user distribution, the repo ships an **Inno Setup** project that builds
 `PerunSetup.exe`. The wizard:
 
 1. Installs Perun to `{autopf}\Perun` (administrative install).
-2. Optionally installs missing prerequisites:
+2. Installs the **OpenCode desktop app** (`install-app.ps1`), per user, as the
+   *original* user rather than elevated: the app's own setup needs no
+   administrator, unpacks into `%LOCALAPPDATA%\Programs\ai.opencode.desktop` and
+   writes `HKCU`, so an elevated run could install it into whichever profile UAC
+   resolved. The script pins one version and its SHA256 (verified against the
+   publisher's own update feed) instead of following the moving stable channel,
+   calls the app's documented silent switches (`--silent --log <file>`), and
+   leaves an installed copy alone — the app updates itself, and Perun must not
+   replace a newer build with the version it pins. The same component can be
+   unticked; Perun runs without the app. The app is the surface Perun's panel
+   lives in (`packages/opencode-perun`), which is why the wizard offers it.
+3. Optionally installs missing prerequisites:
    * **Python 3.12.10** — downloaded from python.org, installed to
      `{app}\Python`, and `PERUN_PYTHON` is set.
    * **Git for Windows** — downloaded from the Git for Windows releases page.
-   * **OpenCode CLI** — installed with `npm install -g opencode-ai` if npm is
-     available, otherwise the standalone `opencode-windows-x64.zip` binary is
-     downloaded and extracted.
+   * **OpenCode CLI** — installed with `npm install -g @opencode/cli` if npm is
+     available, otherwise the standalone `opencode-windows-x64.zip` binary of the
+     same release is downloaded and extracted. V2 only: a V1 executable on `PATH`
+     (`opencode-ai`, which stopped at 1.19.6) is reported and replaced, because a
+     V1 CLI ignores the `plugins[]` entry, the plugin and the ambient `AGENTS.md`,
+     so Perun would look installed and behave as if it were not.
    * **Ollama** - installed with `winget install Ollama.Ollama` if winget is
      available, otherwise a pinned `OllamaSetup.exe` is downloaded.
 
    Downloaded installers are verified against a built-in SHA256 table before
    execution.
-3. Runs `python -m pip install -r requirements.txt`.
-4. Runs `python -m perun install --machine` to wire the global OpenCode
-   integration. The `PerunBridge` task is not registered unless the installer
-   passes `--task`.
-5. Creates Start Menu and optional desktop shortcuts for `Perun.cmd`.
+4. Runs `python -m pip install -r requirements.txt`.
+5. Runs `python -m perun install --machine` to wire the global OpenCode
+   integration: the MCP server, the ambient `AGENTS.md`, the `/perun-*`
+   commands — and the `plugins[]` entry naming `{app}\packages\opencode-perun`,
+   which is what puts the panel in the app. The entry is not a grant: the app
+   keeps its own `plugin_trust(id, sha256, trusted_at)` record and asks the
+   operator once before the plugin runs. The `PerunBridge` task is not registered
+   unless the installer passes `--task`.
+6. Creates Start Menu and optional desktop shortcuts for `Perun.cmd`.
 
 Uninstall runs `python -m perun install --uninstall` and
 `python -m perun install --machine --uninstall` to remove the global integration
-and the bridge task, then removes `PERUN_PYTHON`.
+(the `plugins[]` entry included), the bridge task, then removes `PERUN_PYTHON`.
+The OpenCode app is left installed: it is a separate product the operator may
+keep using without Perun.
+
+The wizard logs what it did to two places: `{app}\installer.log` for the Python
+and dependency side, and `%USERPROFILE%\.perun\install-app.log` (plus
+`opencode-setup.log` beside it) for the app, which is the only one the operator
+can read without elevation.
 
 Build it with:
 

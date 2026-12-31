@@ -455,6 +455,28 @@ and not something a tool may pre-seed. `--plugin-dir <dir> --plugin-hot` remains
 loop for development: under it an edit lands without a restart, as a *Dev* plugin that
 skips the trust record entirely.
 
+**Both halves of that install are now the wizard's job.** `PerunSetup.exe` offers the
+OpenCode desktop app as its own component and runs `installer/install-app.ps1` **as the
+original user**: the app's setup is per user (`%LOCALAPPDATA%\Programs\ai.opencode.desktop`,
+`HKCU`), so an elevated run could install it into whichever profile UAC resolved — the same
+trap the VS Code companion step has always avoided with `runasoriginaluser`. The script pins
+one version and its SHA256 (checked against the publisher's own update feed, not the moving
+stable redirect) and calls the app's documented silent switches (`--silent --log <file>`,
+which neither launches the app nor adds a desktop shortcut), and it leaves an installed copy
+alone because the app updates itself. The plugin side is one `plugins[]` entry, written by
+`python -m perun install` into the global config: the wizard registers the plugin, the
+operator still approves it in the app, and an uninstall removes exactly that entry. A
+machine without the app keeps the dashboard, the terminal surfaces and Telegram; the only
+thing lost is the panel.
+
+Two gaps are deliberate, and recorded so nobody "fixes" them by guessing. The macOS
+`.pkg` does not fetch the app: it registers the plugin as part of `perun install`, but
+`chat_surface.app_path()` only knows the Windows locations, so an installed app there
+would still degrade to a terminal — with a reason, which is honest but not a feature. And
+the web and cold-start installers (`setup.ps1`, `setup.sh`, `bootstrap.ps1`) do not
+download it either: they clone a checkout and wire it, and the wizard is the path that
+installs software.
+
 ```
 plugin perun: reloaded: compile 1.402 ms off the UI thread, swap 1.500 ms on it
 ```

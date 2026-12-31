@@ -2141,9 +2141,14 @@ before a final force-exit fallback.
 Idempotent, additive global install into `~/.config/opencode` (honours
 `XDG_CONFIG_HOME` and `OPENCODE_CONFIG`).
 * `config_dir()`, `opencode_json()`, `perun_dir()`, `instructions_target()`,
-  `agents_target()`.
+  `agents_target()`, `plugin_dir()` (the `packages/opencode-perun` copy the app
+  loads, the same path in a checkout and an install), `plugin_entry()` (that path
+  for `plugins[]`: absolute, forward slashes, because OpenCode resolves a relative
+  entry against the config dir), `_same_plugin()` (whole-path, case-insensitive
+  comparison, so an `opencode-perunary` entry is never mistaken for this one).
 * `AGENTS_BEGIN`, `AGENTS_END`, `INSTRUCTIONS_FILE`, `AGENTS_FILE`, `MCP_NAME`,
-  `PERUN_SUBDIR` — the managed block markers and install names.
+  `PERUN_SUBDIR`, `PLUGIN_PACKAGE`, `PLUGIN_SUBDIR` — the managed block markers and
+  install names.
 * `_INSTRUCTIONS_POINTER` — the thin pointer written to `perun/INSTRUCTIONS.md`
   so OpenCode's `instructions[]` array no longer duplicates the full kernel.
 * `kernel_text()` — renders the **context kernel** from
@@ -2161,9 +2166,14 @@ Idempotent, additive global install into `~/.config/opencode` (honours
   installed CLI understands (`mcp.servers.perun` on V2, flat `mcp.perun` on V1)
   through `mcp_servers.mcp_style()` / `entry_for_style()` / `set_server_entries()`,
   so a flat entry is migrated once; `uninstall()` and `status()` read either
-  shape via `mcp_servers.server_entries()`. `install()` also calls
-  `handbook.ensure_indexed()` so the reference material is retrievable
-  immediately.
+  shape via `mcp_servers.server_entries()`. `install()` also writes the
+  `plugins[]` entry (`plugin_entry()`), which is what makes the app load Perun's
+  window half; it is registration, not approval — the app's own `plugin_trust`
+  row stays the operator's click, `uninstall()` removes exactly that one entry,
+  and a `plugins` value that is not a list is left untouched with a warning.
+  `install()` also calls `handbook.ensure_indexed()` so the reference material is
+  retrievable immediately. `status()` reports `plugin: {path, present,
+  registered}`.
 * Templates under `perun/integrations/templates/`:
   * `INSTRUCTIONS.md` — the **kernel template** (the always-on global block).
   * `command_perun-projects.md`, `command_perun-ask.md`, `command_logwork.md`,
@@ -2486,9 +2496,17 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 ## Root files
 
 * `installer/` — installer source.
-  * `PerunSetup.iss` — Inno Setup script that produces `PerunSetup.exe`.
-  * `install-prereqs.ps1` — prerequisite installer (Python, git, OpenCode CLI,
-    Ollama) and Perun machine setup; invoked by the wizard.
+  * `PerunSetup.iss` — Inno Setup script that produces `PerunSetup.exe`. The
+    `opencodeapp` component runs `install-app.ps1` as the *original* user (the
+    app's setup is per user; elevated, UAC can resolve to another account);
+    `GetPrereqSwitches()` maps the other components onto `install-prereqs.ps1`.
+  * `install-app.ps1` — installs the OpenCode desktop app (the surface Perun's
+    panel and a `app`-surface chat live in) silently and per user, from one pinned
+    version and its SHA256, and leaves an installed copy alone. Logs to
+    `%USERPROFILE%\.perun\install-app.log`.
+  * `install-prereqs.ps1` — prerequisite installer (Python, git, OpenCode CLI V2,
+    Ollama) and Perun machine setup; invoked by the wizard. A V1 `opencode` on
+    PATH is replaced, because V1 ignores `plugins[]` and the ambient `AGENTS.md`.
   * `uninstall.ps1` — reverses the global OpenCode integration and removes the
     `PerunBridge` task during uninstall.
   * `build.ps1` — compiles `installer\Output\PerunSetup.exe`. Builds
