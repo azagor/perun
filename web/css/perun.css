@@ -252,6 +252,11 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
 .btn.sm, .btn.small { padding: 5px 10px; font-size: .76rem; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn:disabled:hover { border-color: var(--border-strong); color: var(--text-primary); }
+/* `.btn` sets its own `display`, which beats the UA rule for the `hidden`
+   attribute: `stop.hidden = !running` therefore painted a Stop button beside
+   Send on an idle composer, and left the Dictate button sharing a row with a
+   control that should not have been there. */
+.btn[hidden] { display: none; }
 
 /* ---------- forms ---------- */
 label.field { display: block; margin-bottom: 12px; }
@@ -579,7 +584,7 @@ select { cursor: pointer; }
   .orch-field > #orch-agent-host { width: auto; flex: 1 1 auto; max-width: 250px; min-width: 0; }
   .orch-head-tools > .orch-field > .orch-history { width: auto; flex: 1 1 auto; max-width: 400px; min-width: 0; }
 }
-.chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: calc(100vh - var(--topbar-h) - 200px); min-height: 340px; }
+.chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: calc(100vh - var(--topbar-h) - 232px); min-height: 340px; }
 .chat-log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .chat-msg { display: flex; flex-direction: column; gap: 5px; max-width: 88%; }
 .chat-msg.user { align-self: flex-end; align-items: flex-end; }
@@ -593,14 +598,25 @@ select { cursor: pointer; }
 .chat-composer { display: flex; gap: 10px; align-items: flex-end; padding: 14px 16px; border-top: 1px solid var(--border); background: var(--bg-secondary); }
 .chat-composer textarea { flex: 1; resize: none; min-height: 44px; max-height: 160px; }
 .chat-composer .btn { height: 44px; }
-/* Hex dictation, the way the OpenCode app offers it: a Voice button under the
-   composer when Hex is installed, an install tip when it is not. The recording
-   and the transcript belong to Hex - Perun only asks. */
-.orch-dictation { padding: 0 16px 12px; background: var(--bg-secondary); color: var(--text-secondary); font-size: .78rem; }
+/* Hex dictation, the way the OpenCode app offers it: a Voice button beside the
+   composer when Hex is installed, an install tip just above it when it is not.
+   The hint sits *above* the composer, and `.chat` is 32px shorter than it used to
+   be because that band used to be hidden below the fold (the card is a fixed
+   `calc()` and `.view` scrolls): the composer has to stay fully visible.
+   The recording and the transcript belong to Hex - Perun only asks. */
+.orch-dictation { padding: 8px 16px; border-top: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font-size: .78rem; }
 #orch-dictate.recording { border-color: var(--red, #c0392b); color: var(--red, #c0392b); }
 .orch-tip { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font-size: .8rem; }
 .orch-tip a { color: var(--amber, #e0a83c); }
 .orch-tip-x { margin-left: auto; border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 1rem; line-height: 1; }
+
+/* At this width the composer's three controls leave the textarea a sliver
+   (measured 34px at 340px), and `body` hides the overflow, so the box is not
+   even reachable. Give the input its own line and keep the buttons together. */
+@media (max-width: 640px) {
+  .chat-composer { flex-wrap: wrap; }
+  .chat-composer textarea { flex: 1 1 100%; }
+}
 
 /* ---------- perunchat view ---------- */
 .perunchat-chat-log { height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin: 12px 0; background: var(--bg-inset); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }

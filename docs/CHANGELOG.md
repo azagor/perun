@@ -96,10 +96,28 @@ All notable changes are recorded here. Single source of truth for release notes.
   `HKCU` `PATH`), pinned to the publisher's content-addressed artifact
   (`anoma.ly/release/hex/files/<sha256>/HexSetup.exe`, 3.9.1) and driven with Inno's
   silent switches (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`); an installed copy is
-  left alone, because Hex updates itself.
+  left alone, because Hex updates itself. The button's whole state after an answer
+  is a pure function with its own tests - including the path that is awkward to
+  click through, a Hex that dies *while* recording, which now leaves the composer
+  ready to start a dictation instead of sending `stop` to a dead app - and Hex's
+  reply is decoded as UTF-8 rather than with the locale codec.
 
 ### Fixed
 
+* **Stop no longer appears on an idle chat.** `.btn` sets its own `display`, which
+  beats the browser rule for the `hidden` attribute, so `stop.hidden = !running`
+  painted a Stop button beside Send whether or not a run was live - and the new
+  Dictate button then had to share its row. `btn[hidden]` is now hidden; on a narrow
+  window the composer puts the textarea on its own line instead of squeezing it to a
+  sliver; and the dictation hint sits above the composer, with the card 32px shorter
+  so that line does not push the composer below the fold.
+* **The app installer no longer calls a non-zero exit code a failure when it
+  installed.** Its setup can return non-zero (a restart request, a file it moved
+  aside) after unpacking anyway, so the installed folder is the truth and the code
+  only decorates the log; the CLI is re-checked as V2 after `npm install` rather
+  than merely found on `PATH`, because a V1 shim earlier on `PATH` would be accepted
+  and then ignore `plugins[]`; and the `plugins[]` entry is written only when Perun's
+  plugin package really exists, since a path the app cannot read fails every launch.
 * **Stop on an app run said "Stop requested" whether or not anything stopped.**
   An app run has no process of Perun's, so Stop interrupts the session's turn - and
   a chat that was merely *idle* has nothing to interrupt, which the card reported

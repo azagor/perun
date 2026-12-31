@@ -6,9 +6,9 @@
 .DESCRIPTION
     Hex (anoma.ly/hex, MIT licensed) is free, offline voice dictation: hold a
     shortcut, speak, and it types into whichever field has focus. That is
-    exactly why Perun ships it and has no code that calls it - the orchestrator
-    chat's composer is a textarea, so dictation already works there, and the
-    dashboard only has to say that the shortcut exists.
+    exactly why Perun ships it - the orchestrator chat's composer is a textarea,
+    so dictation already works there, and the dashboard only has to ask Hex for a
+    dictation and put the cursor back.
 
     Hex's own install is per user and self-updating: %APPDATA%\hex holds
     current-version, versions\<version>\hex.exe, bin\hex.com and install.json,

@@ -109,13 +109,19 @@ try {
         '--log'
         "`"$appLog`""
     )
-    if ($proc.ExitCode -ne 0) {
-        throw "OpenCode app setup exited with code $($proc.ExitCode)"
-    }
     Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
 
+    # Trust the installed folder, not the exit code: a setup can return non-zero
+    # (a restart request, a file it moved aside) after installing anyway, and
+    # reporting that as a failure would be wrong twice. The code only decorates
+    # the log.
     $app = Get-InstalledApp
-    if (-not $app) { throw "$ExeName not found after install" }
+    if (-not $app) {
+        throw "the app's setup exited with code $($proc.ExitCode) and installed nothing (see $appLog)"
+    }
+    if ($proc.ExitCode -ne 0) {
+        Write-Log "the app's setup exited with code $($proc.ExitCode), but the app is installed" -Level 'WARN'
+    }
     Write-Log "OpenCode desktop app installed at $app"
     Write-Log "Perun's panel appears there once the app is trusted (it asks on first launch)."
     exit 0

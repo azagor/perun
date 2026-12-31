@@ -290,7 +290,9 @@ function Install-Opencode {
         Write-Log "Installing OpenCode CLI via npm (@opencode/cli) ..."
         & $npm install -g '@opencode/cli'
         if ($LASTEXITCODE -ne 0) { throw "npm install -g @opencode/cli failed" }
-        $oc = Find-OnPath 'opencode'
+        # Re-check the *version*, not just the presence: npm can leave an older V1
+        # shim earlier on PATH, and a V1 accepted here is the silent no-op above.
+        $oc = Test-Opencode
         if ($oc) {
             $state.opencode = $oc
             Write-Log "OpenCode CLI installed at $oc"

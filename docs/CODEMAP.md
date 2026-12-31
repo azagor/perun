@@ -1175,9 +1175,8 @@ Raise the terminal window that hosts a run's TUI session (the card's Focus butto
   name wins, then z-order); several app windows are reported as `ambiguous`.
 
 ### `perun/dictation.py`
-Whether a local dictation app is installed, so the orchestrator chat can say the
-shortcut exists (it has no other side: Hex types into whatever has focus, and the
-composer is a `<textarea>`).
+Whether a local dictation app is installed, and the one verb Perun may ask it for
+(Hex types into whatever has focus, so the composer needs no audio code of its own):
 * `root()` - `PERUN_HEX_ROOT`, else Hex's own support folder under `%APPDATA%`,
   else nothing (macOS and Linux are deliberately not detected - the same gap as
   `chat_surface.app_path()`, since a guessed path is a wrong answer with a
@@ -1194,7 +1193,7 @@ composer is a `<textarea>`).
   so `code="not-running"` is how the button learns to say "Open Hex".
 * Served as `dictation.hex` by `/api/health`; `dictationNote()` and
   `dictateLabel()` in `web/js/orchestrator_chat.js` turn it into the line and the
-  button under the composer, and `POST /api/dictation/hex` runs the verb.
+  button above the composer, and `POST /api/dictation/hex` runs the verb.
 
 ### `perun/chat_surface.py`
 Which surface opens a project's chat: `tui` (a terminal Perun tracks), `vscode`
@@ -2308,7 +2307,11 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
 * `web/css/perun.css` — design tokens & components (gold/dark theme), including
   wizard, folder-browser, structured-editor, manifest, `modelSelect`, chat, and
   the storm/FX styles (sigil eyes, storm meter, `.is-awake` / `.is-working`,
-  `.card-pip`, `.perun-flash`), with a `prefers-reduced-motion` guard.
+  `.card-pip`, `.perun-flash`), with a `prefers-reduced-motion` guard. Two rules
+  exist because a class that sets `display` outranks the browser's `[hidden]`
+  (`.btn[hidden]`), and because the composer's controls must not squeeze the
+  textarea on a narrow window (a `max-width: 640px` block that wraps it onto its
+  own line).
 * `web/js/prompt_chain.js` — `buildPromptChain()` (Agent Console prompt/task
   composition, unit-testable) and `buildCoroutinePrompt()` (the same idea for a
   headless coroutine: the extra prompt first, then structured `[Task: …]` blocks;
@@ -2346,9 +2349,12 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   measured budget because the browser paints it in the same box),
   `statusView(status, turn)` (the honest mapping: `cancelled` → *stopped
   by you*, `interrupted` → *outcome unknown*, `timeout` → *stopped (timeout)*,
-  `failed`/`provider_error` → *failed*; never "done"), `dictationNote(info)` (the one line under the composer when
+  `failed`/`provider_error` → *failed*; never "done"), `dictationNote(info)` (the one line above the composer when
   `/api/health` reports an installed Hex, and `''` - no element, no advice - when
-  it does not), and `mount(host, opts)`
+  it does not), `dictateLabel(recording)` and `dictationNext(state, action, res,
+  info)` (the Dictate button's whole state after one answer, so the paths that are
+  awkward to click through - a Hex that is closed, one that dies mid-recording - are
+  testable), and `mount(host, opts)`
   (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
   frame). Exposed as `window.PerunOrchestratorChat` and as a CommonJS module.
 * `web/js/chat_core.js` — pure dashboard-chat decisions, moved out of

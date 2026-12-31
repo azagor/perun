@@ -364,6 +364,25 @@ def test_install_leaves_a_non_list_plugins_value_alone(fake_xdg):
     assert cfg["plugins"] == {"perun": "./x"}
 
 
+def test_install_does_not_register_a_plugin_package_that_is_missing(fake_xdg, monkeypatch, capsys):
+    """A `plugins[]` entry naming a folder that is not there fails every launch.
+
+    The app reads `gui/init.ts` from the path, so a copy of Perun without the
+    package has nothing to offer and must say so instead of registering a dead path.
+    """
+    missing = Path(install_global.plugin_dir()).with_name("opencode-perun-missing")
+    assert not missing.is_dir()
+    monkeypatch.setattr(install_global, "plugin_dir", lambda: missing)
+
+    assert install_global.install(index=False) == 0
+
+    cfg = json.loads(install_global.opencode_json().read_text(encoding="utf-8"))
+    assert "plugins" not in cfg, "nothing to load, so nothing registered"
+    out = capsys.readouterr().out
+    assert "skipping the `plugins` entry" in out
+    assert str(missing) in out
+
+
 def test_uninstall_removes_only_its_own_plugin_entry(fake_xdg):
     cfg_path = install_global.opencode_json()
     cfg_path.parent.mkdir(parents=True, exist_ok=True)

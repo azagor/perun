@@ -482,6 +482,50 @@
         return recording ? '\u{1F3A4} Stop dictation' : '\u{1F3A4} Dictate';
     }
 
+    /**
+     * The Dictate button's whole state after one answer, as plain data.
+     *
+     * The click handler is then only a renderer, which is what makes the paths that
+     * are hard to click through testable: Hex refusing because it is closed, Hex
+     * dying *while recording* (the recording is over either way, so the next click
+     * must start one rather than try to stop a dead one), and the launch that
+     * follows either of them.
+     */
+    function dictationNext(state, action, res, info) {
+        var recording = !!(state && state.recording);
+        var needsLaunch = !!(state && state.needsLaunch);
+        if (!res || res.ok === false) {
+            needsLaunch = !!(res && res.code === 'not-running');
+            // A dictation that ended in a refusal is not still recording, even when
+            // the verb was `stop`: leaving the flag set made the next click send
+            // `stop` again after Hex had been reopened.
+            if (needsLaunch) { recording = false; }
+            return {
+                recording: recording,
+                needsLaunch: needsLaunch,
+                label: needsLaunch ? '\u25B6 Open Hex' : dictateLabel(recording),
+                note: (res && res.message) || 'Hex did not answer.',
+            };
+        }
+        if (action === 'launch') {
+            return {
+                recording: false,
+                needsLaunch: false,
+                label: dictateLabel(false),
+                note: dictationNote(info) + ' Hex is open - click Dictate.',
+            };
+        }
+        // A recovered composer says the useful thing again instead of keeping the
+        // error that has just been fixed.
+        recording = action === 'toggle' ? !recording : (action === 'start');
+        return {
+            recording: recording,
+            needsLaunch: false,
+            label: dictateLabel(recording),
+            note: dictationNote(info),
+        };
+    }
+
     function el(tag, attrs, text) {
         var node = document.createElement(tag);
         if (attrs) {
@@ -546,7 +590,9 @@
         var chat = el('div', { class: 'chat card' });
         chat.appendChild(log);
         chat.appendChild(jump);
-        chat.appendChild(composer);
+        // The hint sits *above* the composer, not below it: the card's height is a
+        // `calc()` that is a few pixels taller than the window, so anything appended
+        // after the composer falls into the part `overflow: hidden` clips away.
         var dictation = el('div', { class: 'orch-dictation', role: 'note' },
             dictationNote(options.dictation));
         dictation.hidden = !dictation.textContent;
@@ -575,6 +621,7 @@
             tip.appendChild(dismiss);
             chat.appendChild(tip);
         }
+        chat.appendChild(composer);
         host.appendChild(chat);
 
         var thread = emptyThread();
@@ -793,32 +840,28 @@
             dictate.addEventListener('click', function () {
                 if (running || dictate.disabled) { return; }
                 var action = needsLaunch ? 'launch' : (recording ? 'stop' : 'start');
+                var state = function () { return { recording: recording, needsLaunch: needsLaunch }; };
+                function apply(next) {
+                    recording = next.recording;
+                    needsLaunch = next.needsLaunch;
+                    dictate.textContent = next.label;
+                    if (recording) { dictate.classList.add('recording'); }
+                    else { dictate.classList.remove('recording'); }
+                    setNote(next.note);
+                    dictate.disabled = running;
+                    // Hex pastes the transcript wherever the cursor is: the click
+                    // that started or stopped it must not be where it lands.
+                    input.focus();
+                }
                 dictate.disabled = true;
                 if (action === 'start') { input.focus(); }
                 var pending = options.onDictate ? options.onDictate(action) : null;
                 Promise.resolve(pending).then(function (res) {
-                    dictate.disabled = running;
-                    if (!res || res.ok === false) {
-                        needsLaunch = !!(res && res.code === 'not-running');
-                        dictate.textContent = needsLaunch ? '\u25B6 Open Hex' : dictateLabel(recording);
-                        setNote((res && res.message) || 'Hex did not answer.');
-                    } else if (action === 'launch') {
-                        needsLaunch = false;
-                        dictate.textContent = dictateLabel(false);
-                        setNote(dictationNote(options.dictation) + ' Hex is open - click Dictate.');
-                    } else {
-                        recording = action === 'start';
-                        dictate.textContent = dictateLabel(recording);
-                        if (recording) { dictate.classList.add('recording'); }
-                        else { dictate.classList.remove('recording'); }
-                    }
-                    // Hex pastes the transcript wherever the cursor is: the click
-                    // that started or stopped it must not be where it lands.
-                    input.focus();
-                }).catch(function (err) {
-                    dictate.disabled = running;
-                    setNote((err && err.message) || String(err));
-                    input.focus();
+                    apply(dictationNext(state(), action, res, options.dictation));
+                }, function (err) {
+                    apply(dictationNext(state(), action,
+                        { ok: false, message: (err && err.message) || String(err) },
+                        options.dictation));
                 });
             });
         }
@@ -847,6 +890,7 @@
         statusView: statusView,
         dictationNote: dictationNote,
         dictateLabel: dictateLabel,
+        dictationNext: dictationNext,
         mount: mount,
     };
 });

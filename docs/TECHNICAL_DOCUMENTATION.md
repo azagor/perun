@@ -2764,7 +2764,10 @@ For end-user distribution, the repo ships an **Inno Setup** project that builds
    leaves an installed copy alone — the app updates itself, and Perun must not
    replace a newer build with the version it pins. The same component can be
    unticked; Perun runs without the app. The app is the surface Perun's panel
-   lives in (`packages/opencode-perun`), which is why the wizard offers it.
+   lives in (`packages/opencode-perun`), which is why the wizard offers it, and
+   it is also what a project with `chat_surface = "app"` needs: without it that
+   setting resolves to `tui` with a reason, so unticking this component costs the
+   panel and the app surface, nothing else.
 3. Installs **Hex** (`install-hex.ps1`), the free local dictation app, again per
    user and as the *original* user: it lives in `%APPDATA%\hex`, puts
    `%APPDATA%\hex\bin` on the user's `PATH` and writes `HKCU`. Its release service
@@ -2773,11 +2776,11 @@ For end-user distribution, the repo ships an **Inno Setup** project that builds
    change under it; `HexSetup.exe` is an Inno Setup installer requesting
    `asInvoker`, so the script calls Inno's own switches
    (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=<file>`). An installed copy is
-   left alone - Hex updates itself. Perun has no code that talks to Hex: the
-   orchestrator chat's composer is a `<textarea>`, dictation types into whatever
-   has focus, and `/api/health` reports whether the shortcut exists so the chat
-   can say so (see "Dictation" below). Unticking the component costs the hint
-   and nothing else.
+   left alone - Hex updates itself. Perun's own side is one button and one verb: the
+   orchestrator chat asks Hex for a dictation through
+   `POST /api/dictation/hex` and puts the cursor back in the composer, and
+   `/api/health` reports whether the app is there at all (see "Dictation" below).
+   Unticking the component costs the button and the hint, and nothing else.
 4. Optionally installs missing prerequisites:
    * **Python 3.12.10** — downloaded from python.org, installed to
      `{app}\Python`, and `PERUN_PYTHON` is set.

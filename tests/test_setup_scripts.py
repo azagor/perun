@@ -321,3 +321,29 @@ def test_wizard_offers_hex_as_the_original_user():
 
     files = content.split("[Files]", 1)[1].split("[", 1)[0]
     assert "install-hex.ps1" in files
+
+
+# --------------------------------------------------------------------------- #
+# Installers: what counts as success, and which CLI is really V2
+# --------------------------------------------------------------------------- #
+def test_app_installer_trusts_the_folder_over_the_exit_code():
+    """A setup can exit non-zero after installing anyway (Inno: /NORESTART, a moved
+    file), so the folder decides - the exit code only decorates the log."""
+    content = (REPO_ROOT / "installer" / "install-app.ps1").read_text(encoding="utf-8")
+    body = content.split("$proc = Start-Process", 1)[1]
+
+    assert body.index("$app = Get-InstalledApp") < body.index("throw"), \
+        "an exit code on its own must not be a failure"
+    assert "and installed nothing" in body
+    assert "but the app is installed" in body, "a non-zero code that did install is a warning"
+
+
+def test_the_cli_install_rechecks_the_version_not_just_the_path():
+    """npm can leave an older V1 shim earlier on PATH; a V1 here is the silent no-op."""
+    content = (REPO_ROOT / "installer" / "install-prereqs.ps1").read_text(encoding="utf-8")
+    after_npm = content.split("$npm install -g '@opencode/cli'", 1)[1]
+    before_fallback = after_npm.split("# Fallback", 1)[0]
+
+    assert "$oc = Test-Opencode" in before_fallback, before_fallback
+    assert "Find-OnPath 'opencode'" not in before_fallback, \
+        "presence is not the question: the version is"

@@ -449,8 +449,8 @@ test('an interrupted run is marked terminal so the UI can stop waiting', () => {
 
 // ------------------------------------------------------------------ dictation
 // Hex types into whichever field has focus, so the composer needs no protocol -
-// only a line that tells the operator the shortcut exists. A machine without
-// Hex gets nothing: advice it cannot follow is worse than silence.
+// only a button that starts and stops it and a line that says where the transcript
+// lands. A machine without Hex gets the install tip instead.
 
 test('the dictation hint names the installed version', () => {
     const note = chat.dictationNote({ hex: { installed: true, version: '3.9.1' } });
@@ -474,4 +474,67 @@ test('an installed Hex with no readable version still gets the hint', () => {
 test('the dictate button says what it will do next', () => {
     assert.equal(chat.dictateLabel(false), '\u{1F3A4} Dictate');
     assert.equal(chat.dictateLabel(true), '\u{1F3A4} Stop dictation');
+});
+
+// The state machine behind the button, so a click path that is awkward to reach
+// by hand cannot silently regress.
+const INFO = { hex: { installed: true, version: '3.9.1' } };
+const IDLE = { recording: false, needsLaunch: false };
+const RECORDING = { recording: true, needsLaunch: false };
+
+test('a started dictation is recording, and the note comes back', () => {
+    const next = chat.dictationNext(RECORDING, 'stop', { ok: true }, INFO);
+    assert.equal(next.recording, false);
+    assert.equal(next.needsLaunch, false);
+    assert.equal(next.label, '\u{1F3A4} Dictate');
+
+    const started = chat.dictationNext(IDLE, 'start', { ok: true }, INFO);
+    assert.equal(started.recording, true);
+    assert.equal(started.label, '\u{1F3A4} Stop dictation');
+    assert.match(started.note, /Hex 3\.9\.1 is installed/, 'an error that is gone must not stay on screen');
+});
+
+test('a closed Hex turns the button into the way back, not into a failure', () => {
+    const next = chat.dictationNext(IDLE, 'start',
+        { ok: false, code: 'not-running', message: 'Hex is not running; run `hex start`' }, INFO);
+
+    assert.equal(next.needsLaunch, true);
+    assert.equal(next.label, '\u25B6 Open Hex');
+    assert.match(next.note, /not running/);
+});
+
+test('a dictation that died while recording is not still recording', () => {
+    // The verb was `stop`, so only the refusal tells us the recording is gone.
+    const next = chat.dictationNext(RECORDING, 'stop', { ok: false, code: 'not-running' }, INFO);
+
+    assert.equal(next.recording, false, 'the next click after reopening must start, not stop');
+    assert.equal(next.needsLaunch, true);
+});
+
+test('reopening Hex leaves the composer ready for one click on Dictate', () => {
+    const opened = chat.dictationNext(RECORDING, 'launch', { ok: true }, INFO);
+
+    assert.equal(opened.recording, false);
+    assert.equal(opened.needsLaunch, false);
+    assert.equal(opened.label, '\u{1F3A4} Dictate');
+    assert.match(opened.note, /Hex is open/);
+    // And that one click really is `start`.
+    assert.equal(chat.dictationNext(opened, 'start', { ok: true }, INFO).recording, true);
+});
+
+test('a failure that is not a closed Hex keeps the state it had', () => {
+    const timeout = chat.dictationNext(RECORDING, 'stop', { ok: false, code: 'timeout', message: 'Hex did not answer in time.' }, INFO);
+    assert.equal(timeout.needsLaunch, false);
+    assert.equal(timeout.recording, true, 'we do not know that the recording ended');
+    assert.equal(timeout.label, '\u{1F3A4} Stop dictation');
+    assert.match(timeout.note, /did not answer/);
+
+    const noAnswer = chat.dictationNext(IDLE, 'start', null, INFO);
+    assert.equal(noAnswer.needsLaunch, false);
+    assert.equal(noAnswer.note, 'Hex did not answer.');
+});
+
+test('toggle flips the state it is given', () => {
+    assert.equal(chat.dictationNext(IDLE, 'toggle', { ok: true }, INFO).recording, true);
+    assert.equal(chat.dictationNext(RECORDING, 'toggle', { ok: true }, INFO).recording, false);
 });

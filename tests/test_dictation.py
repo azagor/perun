@@ -127,6 +127,17 @@ def test_control_refuses_a_verb_it_did_not_document(monkeypatch):
         dictation.control("rm -rf /")
 
 
+def test_control_decodes_hex_as_utf8_whatever_the_locale(monkeypatch):
+    """Hex answers in UTF-8; the locale codec would mangle it or raise."""
+    calls = _fake_installed_hex(monkeypatch)
+
+    dictation.control("start")
+
+    _, kwargs = calls[0]
+    assert kwargs.get("encoding") == "utf-8", kwargs
+    assert kwargs.get("errors") == "replace", kwargs
+
+
 def test_control_reports_a_hex_that_is_not_running(monkeypatch):
     _fake_installed_hex(monkeypatch, _Proc(3, err=json.dumps({
         "version": 6, "status": "error", "code": "not-running",

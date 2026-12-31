@@ -166,6 +166,17 @@ with `python -m perun project-roots --add <name> <path>`.
   cap), gets a scrubbed environment (a per-check `env` map adds toolchain paths
   only, never credentials), caps timeout/output, strips terminal control bytes,
   prunes old history, and records `check_runs` + activity.
+* **Dictation is the one third-party binary the dashboard runs.** Hex types into
+  whatever has focus, so the composer needs no audio code of its own: it asks for a
+  dictation through `POST /api/dictation/hex`, whose verb comes from
+  `dictation.ACTIONS` and whose argv Perun builds (no shell, no path and no argument
+  from the request), plus `launch` for `hex start` on an explicit click. Detection
+  reads Hex's own receipt and never launches anything; a machine without Hex loses
+  the button and nothing else. Never widen this into a general "run a program"
+  endpoint and never let an agent reach it - it needs the API token, and no MCP tool
+  wraps it. `dictationNext()` in `orchestrator_chat.js` owns the button's state, so
+  a new state (a Hex that died mid-recording) goes there with a test, not inline in
+  the click handler.
 * **Docs are part of the proposal pipeline.** The executor is sandboxed to the
   approved targets, so it cannot write `docs/`; never widen the allowlist to let
   it. `docs_sync.after_execution()` runs the installed `/update-docs` command once

@@ -136,8 +136,37 @@ def test_the_module_exports_its_pure_surface():
     src = (JS_DIR / "orchestrator_chat.js").read_text(encoding="utf-8")
     for name in ("emptyThread", "applyEvent", "fromRuns", "groupSessions",
                  "historyLabel", "historyOptionText", "fitToWidth", "statusView",
-                 "retarget", "mount"):
+                 "retarget", "dictationNote", "dictateLabel", "dictationNext", "mount"):
         assert f"{name}: {name}" in src or f"{name}: function" in src, name
+
+
+def test_a_hidden_button_is_actually_hidden():
+    """`.btn` sets `display`, which beats the UA rule for the `hidden` attribute.
+
+    So `stop.hidden = !running` painted a Stop button beside Send on an idle
+    composer, and the Dictate button had to share that row. The override has to
+    come after the rule that causes it.
+    """
+    css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    assert ".btn[hidden] { display: none; }" in css
+    assert css.index(".btn[hidden]") > css.index(".btn {")
+
+
+def test_the_composer_keeps_a_usable_input_on_a_narrow_window():
+    """The third control (Dictate) leaves the textarea 34px at 340px wide.
+
+    `body` hides the overflow, so the box is not even scrollable: the input has to
+    take its own line and the buttons stay together on the next one.
+    """
+    css = (REPO_ROOT / "web" / "css" / "perun.css").read_text(encoding="utf-8")
+    blocks = re.findall(r"@media \(max-width: 640px\) \{(.*?)\n\}", css, re.S)
+    body = next((b for b in blocks if ".chat-composer" in b), None)
+    assert body, "no narrow-window rule for the composer"
+    assert "flex-wrap: wrap" in body, body
+    assert ".chat-composer textarea" in body, body
+    assert "flex: 1 1 100%" in body, body
+    # ... and it has to be after the base rule it overrides.
+    assert css.index(".chat-composer textarea { flex: 1 1 100%") > css.index(".chat-composer textarea { flex: 1;")
 
 
 def test_the_history_field_is_wide_enough_to_read_a_session_name():

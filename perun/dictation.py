@@ -118,7 +118,12 @@ def _run(cli: str, argv: list[str], timeout: float) -> dict[str, Any]:
         proc = subprocess.run(
             [cli, *argv],
             capture_output=True,
-            text=True,
+            # Hex answers in UTF-8; `text=True` alone would decode with the locale
+            # codec (cp1252 here), which turns a message into mojibake and raises
+            # UnicodeDecodeError on a byte cp1252 leaves undefined - a ValueError
+            # that would escape the two handlers below and become a 500.
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             creationflags=_no_window(),
         )

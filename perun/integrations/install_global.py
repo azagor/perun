@@ -362,6 +362,12 @@ def install(*, force: bool = False, index: bool = True) -> int:
     if plugins is not None and not isinstance(plugins, list):
         print("[perun] warning: `plugins` in the OpenCode config is not a list; "
               f"add \"{plugin_entry()}\" to it by hand to get Perun's panel")
+    elif not plugin_dir().is_dir():
+        # A `plugins[]` entry names a directory the app reads `gui/init.ts` from, so
+        # registering a path that is not there makes OpenCode fail once per launch
+        # with nothing to show for it. This copy of Perun has no package to offer.
+        print(f"[perun] warning: the plugin package is missing at {plugin_dir()}; "
+              "skipping the `plugins` entry (Perun's panel needs it)")
     else:
         plugins = list(plugins or [])
         if not any(_same_plugin(entry) for entry in plugins):
