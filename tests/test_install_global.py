@@ -311,3 +311,88 @@ def test_status_understands_the_v2_shape(fake_xdg, monkeypatch):
     info = install_global.status()
     assert info["installed"] is True
     assert info["mcp"]["environment"]["PERUN_HOME"]
+
+
+# --------------------------------------------------------------------------- #
+# The plugin the OpenCode app loads (P3: the panel lives in the app)
+# --------------------------------------------------------------------------- #
+def test_install_registers_the_plugin(fake_xdg):
+    """The app loads Perun's window half only if `plugins[]` names its package."""
+    assert install_global.install(index=False) == 0
+    cfg = json.loads(install_global.opencode_json().read_text(encoding="utf-8"))
+    entry = install_global.plugin_entry()
+    assert entry in cfg["plugins"]
+    assert entry.endswith("packages/opencode-perun")
+    assert "\\" not in entry, "a forward-slash entry means the same thing everywhere"
+
+
+def test_install_keeps_other_plugins_and_registers_its_own_once(fake_xdg):
+    cfg_path = install_global.opencode_json()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps({"plugins": ["C:/some/other/plugin"]}), encoding="utf-8")
+
+    install_global.install(index=False)
+    install_global.install(index=False)
+
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["plugins"].count(install_global.plugin_entry()) == 1
+    assert "C:/some/other/plugin" in cfg["plugins"]
+
+
+def test_plugin_entry_is_recognised_whatever_the_slashes_or_case(fake_xdg):
+    """A config written on Windows may spell the same path either way."""
+    cfg_path = install_global.opencode_json()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    native = str(install_global.plugin_dir())
+    cfg_path.write_text(json.dumps({"plugins": [native]}), encoding="utf-8")
+
+    install_global.install(index=False)
+
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["plugins"] == [native], "an equivalent entry is not a second plugin"
+
+
+def test_install_leaves_a_non_list_plugins_value_alone(fake_xdg):
+    """Clobbering a key Perun cannot understand is worse than saying so."""
+    cfg_path = install_global.opencode_json()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps({"plugins": {"perun": "./x"}}), encoding="utf-8")
+
+    install_global.install(index=False)
+
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["plugins"] == {"perun": "./x"}
+
+
+def test_uninstall_removes_only_its_own_plugin_entry(fake_xdg):
+    cfg_path = install_global.opencode_json()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    # `opencode-perunary` is somebody else's plugin: matching on "perun" would
+    # uninstall it, the same way the instructions filter once deleted
+    # "notes/perun-guidelines.md".
+    lookalike = "C:/some/other/opencode-perunary"
+    cfg_path.write_text(json.dumps({"plugins": [lookalike]}), encoding="utf-8")
+
+    install_global.install(index=False)
+    assert install_global.uninstall() == 0
+
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["plugins"] == [lookalike]
+
+
+def test_uninstall_drops_the_plugins_key_it_created(fake_xdg):
+    assert install_global.install(index=False) == 0
+    cfg_path = install_global.opencode_json()
+
+    assert install_global.uninstall() == 0
+
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert "plugins" not in cfg, "an uninstall leaves the config as it found it"
+
+
+def test_status_reports_the_plugin(fake_xdg):
+    install_global.install(index=False)
+    info = install_global.status()
+    assert info["plugin"]["registered"] is True
+    assert info["plugin"]["path"] == install_global.plugin_entry()
+    assert info["plugin"]["present"] is install_global.plugin_dir().is_dir()

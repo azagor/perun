@@ -174,6 +174,18 @@ def check_prerequisites() -> list[dict[str, Any]]:
         "detail": opencode_version or "not found on PATH (needed to run agents)",
     })
 
+    # The desktop app is where Perun's panel lives; a machine without it still
+    # gets the dashboard, the TUI surfaces and Telegram, so this is advice.
+    from . import chat_surface
+
+    app = chat_surface.app_path()
+    checks.append({
+        "name": "app",
+        "ok": bool(app),
+        "required": False,
+        "detail": app or "OpenCode desktop app not found (Perun's panel lives in it)",
+    })
+
     node_version = which_version("node", "--version")
     checks.append({
         "name": "node",

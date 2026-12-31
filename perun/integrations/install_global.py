@@ -6,6 +6,9 @@ OpenCode config (``~/.config/opencode`` on every platform, honouring
 ``XDG_CONFIG_HOME``):
 
 * ``mcp.perun``            — registers the Perun MCP server.
+* ``plugins[]``            — registers Perun's plugin package, which is what
+  puts the panel, run cards and attention inbox inside the OpenCode app. The
+  entry is not a grant: the app records its own approval before running it.
 * ``AGENTS.md``            — a managed block with the behaviour guide. OpenCode
   V2 loads the global ``AGENTS.md`` as ambient instructions; the
   ``instructions[]`` array is accepted but **not resolved** by V2, so the
@@ -42,6 +45,10 @@ MCP_NAME = "perun"
 PERUN_SUBDIR = "perun"
 INSTRUCTIONS_FILE = "INSTRUCTIONS.md"
 AGENTS_FILE = "AGENTS.md"
+#: The plugin package the OpenCode app loads: one directory holding the server
+#: half (``src/``), the TUI half (``cli.json``) and the window half (``gui/``).
+PLUGIN_PACKAGE = "opencode-perun"
+PLUGIN_SUBDIR = Path("packages") / PLUGIN_PACKAGE
 AGENTS_BEGIN = "<!-- BEGIN perun (managed) -->"
 AGENTS_END = "<!-- END perun (managed) -->"
 
@@ -233,6 +240,35 @@ def _relative_to_config(path: Path) -> str:
         return str(path)
 
 
+def plugin_dir() -> Path:
+    """The Perun plugin package — the same directory in a checkout and an install.
+
+    OpenCode reads ``gui/init.ts`` from here and compiles it itself, so there is
+    nothing to build first: the Windows installer copies the package into its
+    application folder and the ``plugins[]`` entry names that copy.
+    """
+    return config.REPO_ROOT / PLUGIN_SUBDIR
+
+
+def plugin_entry() -> str:
+    """The value ``plugins[]`` carries: an absolute path in forward slashes.
+
+    OpenCode resolves a relative entry against the config directory, so only an
+    absolute one names the same plugin from every project.
+    """
+    return str(plugin_dir()).replace("\\", "/")
+
+
+def _same_plugin(ref: Any) -> bool:
+    """Whether a ``plugins[]`` entry names *this* plugin (or this path's twin).
+
+    Compared whole and case-insensitively: matching the substring "perun" would
+    also claim a user's own "opencode-perunary" plugin.
+    """
+    text = str(ref or "").strip().replace("\\", "/").rstrip("/")
+    return bool(text) and text.lower() == plugin_entry().lower()
+
+
 # --------------------------------------------------------------------------- #
 # Install / uninstall
 # --------------------------------------------------------------------------- #
@@ -318,6 +354,20 @@ def install(*, force: bool = False, index: bool = True) -> int:
     )
     data["command"] = commands
 
+    # 2a. The plugin the OpenCode app loads: the panel, the run cards and the
+    # attention inbox. Registering it is not a grant — the app keeps its own
+    # `plugin_trust(id, sha256, trusted_at)` record and asks the operator once
+    # before the plugin's code runs, so a config entry cannot approve anything.
+    plugins = data.get("plugins")
+    if plugins is not None and not isinstance(plugins, list):
+        print("[perun] warning: `plugins` in the OpenCode config is not a list; "
+              f"add \"{plugin_entry()}\" to it by hand to get Perun's panel")
+    else:
+        plugins = list(plugins or [])
+        if not any(_same_plugin(entry) for entry in plugins):
+            plugins.append(plugin_entry())
+            data["plugins"] = plugins
+
     # Back up (and rewrite) only when something actually changes: re-running the
     # installer used to pile up a timestamped copy every single time.
     merged = json.dumps(data, indent=2) + "\n"
@@ -348,6 +398,7 @@ def install(*, force: bool = False, index: bool = True) -> int:
         print(f"[perun] backed up:   {backup}")
     print(f"[perun] instructions: {agents_path}")
     print(f"[perun] mcp '{MCP_NAME}': {' '.join(_python_cmd())}")
+    print(f"[perun] plugin:      {plugin_entry()}")
     if installed_commands:
         print(f"[perun] commands:    {', '.join(installed_commands)}")
     print("[perun] global install complete — every OpenCode project now inherits Perun.")
@@ -433,6 +484,18 @@ def uninstall() -> int:
         if removed:
             changed = True
 
+    # The plugin entry, and only ours: another `opencode-perun*` path belongs to
+    # whoever put it there.
+    plugins = data.get("plugins")
+    if isinstance(plugins, list):
+        kept = [p for p in plugins if not _same_plugin(p)]
+        if len(kept) != len(plugins):
+            if kept:
+                data["plugins"] = kept
+            else:
+                data.pop("plugins", None)
+            changed = True
+
     if changed and path.exists():
         _backup(path)
         _write_json(path, data)
@@ -481,6 +544,7 @@ def status() -> dict[str, Any]:
     agents_block = False
     if agents_path.is_file():
         agents_block = AGENTS_BEGIN in agents_path.read_text(encoding="utf-8")
+    plugins = data.get("plugins")
     return {
         "config": str(opencode_json()),
         "installed": bool(mcp),
@@ -489,6 +553,12 @@ def status() -> dict[str, Any]:
         "instructions_present": instructions_target().is_file(),
         "agents_path": str(agents_path),
         "agents_block": agents_block,
+        "plugin": {
+            "path": plugin_entry(),
+            "present": plugin_dir().is_dir(),
+            "registered": any(_same_plugin(p) for p in plugins)
+            if isinstance(plugins, list) else False,
+        },
         "commands": sorted(
             (config_dir() / "commands").glob("perun-*.md")
         ) if (config_dir() / "commands").is_dir() else [],
