@@ -3046,6 +3046,11 @@ image - is the failure). A path is text, so it pastes reliably and the agent ope
 file itself.
 * `pick_file(runner=...)` - the OS file dialog (Windows; `-STA` PowerShell), returning
   `{ok, path, name}` or a sentence: `cancelled`, `not a file any more`, `not answered in
-  time`, or "paste the file's path" on another platform. `runner` is injected so the
-  dialog itself is the only part tests cannot touch. Served as
-  `POST /api/attachments/pick`; the chat's paperclip copies the result to the clipboard.
+  time`, "a file dialog is already open", or "paste the file's path" on another platform.
+  `runner` is injected so the dialog itself is the only part tests cannot touch. One
+  dialog at a time behind a `threading.Lock` (each holds a thread-pool worker until it is
+  answered) and a 90 s ceiling. It needs a **non-elevated** server: an elevated process
+  cannot raise a dialog over a non-elevated browser, and the paperclip then looks hung.
+  Served as `POST /api/attachments/pick`; the chat's paperclip says "opening the file
+  dialog" at once, copies the result to the clipboard, and keeps the dictation hint on
+  success (only a refusal replaces it).

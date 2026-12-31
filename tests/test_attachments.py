@@ -72,3 +72,26 @@ def test_the_route_returns_the_path_for_the_composer(monkeypatch):
 
     assert server.api_pick_attachment() == {
         "ok": True, "path": "C:/shots/a.png", "name": "a.png"}
+
+def test_only_one_dialog_can_be_open(tmp_path, monkeypatch):
+    """Each dialog holds a worker until it is answered; a second click must not open one."""
+    monkeypatch.setattr(attachments.os, "name", "nt")
+    assert attachments._LOCK.acquire(blocking=False), "the lock starts free"
+    try:
+        result = attachments.pick_file(runner=lambda script: "C:/x.png")
+    finally:
+        attachments._LOCK.release()
+
+    assert result["ok"] is False
+    assert "already open" in result["reason"]
+
+
+def test_the_lock_is_released_after_a_choice(tmp_path, monkeypatch):
+    monkeypatch.setattr(attachments.os, "name", "nt")
+    target = tmp_path / "a.png"
+    target.write_bytes(b"\x89PNG")
+
+    attachments.pick_file(runner=lambda script: str(target))
+    second = attachments.pick_file(runner=lambda script: str(target))
+
+    assert second["ok"] is True, "a finished dialog must not wedge the button"

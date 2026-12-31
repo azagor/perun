@@ -15,10 +15,15 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
-PICK_TIMEOUT = 180.0
+PICK_TIMEOUT = 90.0
+
+#: One dialog at a time. The read blocks a thread-pool worker until the operator
+#: answers, so a second click must not open a second window (and a third worker).
+_LOCK = threading.Lock()
 
 #: What the dialog offers. Images first because that is the case this exists for,
 #: then the formats an agent opens by path just as well.
@@ -72,6 +77,16 @@ def pick_file(timeout: float = PICK_TIMEOUT, *, runner: Any = None) -> dict[str,
     if os.name != "nt":
         return {"ok": False,
                 "reason": "a file dialog is Windows-only here; paste the file's path"}
+    if not _LOCK.acquire(blocking=False):
+        return {"ok": False, "reason": "a file dialog is already open"}
+    try:
+        return _pick(timeout, runner)
+    finally:
+        _LOCK.release()
+
+
+def _pick(timeout: float, runner: Any) -> dict[str, Any]:
+    """The dialog itself, with the single-flight lock already held by the caller."""
     script = _script()
     try:
         if runner is not None:

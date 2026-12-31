@@ -656,9 +656,16 @@
             }, '\u{1F4CE}');
             attach.addEventListener('click', function () {
                 attach.disabled = true;
+                // A dialog can take a moment to appear (and Windows may open it behind
+                // the browser), so say something at once rather than leaving a dead
+                // button for the length of a timeout.
+                setNote('Opening the file dialog…');
                 Promise.resolve(options.onPickFile()).then(function (res) {
                     attach.disabled = false;
-                    setNote((res && res.message) || 'No file chosen.');
+                    var base = dictationNote(options.dictation);
+                    var message = (res && res.message) || 'No file chosen.';
+                    // A success is a footnote to the dictation hint; a refusal replaces it.
+                    setNote(res && res.ok && base ? base + ' ' + message : message);
                     input.focus();
                 }, function (err) {
                     attach.disabled = false;

@@ -177,6 +177,15 @@ with `python -m perun project-roots --add <name> <path>`.
   wraps it. `dictationNext()` in `orchestrator_chat.js` owns the button's state, so
   a new state (a Hex that died mid-recording) goes there with a test, not inline in
   the click handler.
+* **The dashboard's file picker runs one fixed script, not a command.** `POST
+  /api/attachments/pick` shows the operating system's file dialog so the operator can
+  paste a *path* where a pasted image would time out the terminal's clipboard read. The
+  script is a module constant in `perun/attachments.py` (nothing from the request is
+  interpolated), the shell is resolved once by absolute path, one dialog at a time, and
+  only a filename comes back - nothing is read, uploaded or executed. It needs a
+  **non-elevated** server: an elevated process cannot raise a dialog over a
+  non-elevated browser, and the button then looks hung. Never widen this into a general
+  "open anything" or "run this" dialog.
 * **Docs are part of the proposal pipeline.** The executor is sandboxed to the
   approved targets, so it cannot write `docs/`; never widen the allowlist to let
   it. `docs_sync.after_execution()` runs the installed `/update-docs` command once
