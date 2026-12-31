@@ -1059,6 +1059,7 @@ All responses are `{"ok": true, …}`; errors are `HTTPException` JSON.
 |---|---|---|
 | GET | `/api/health` | version, uptime, project count, active runs, `control` slug, and `dictation.hex` (`installed`, `version`, `exe`, `cli`) for the chat's dictation hint |
 | GET/POST | `/api/health/check` | check and optionally fix missing agent files (`perunchat`, `perun-shared`) across OpenCode config dirs, and re-sync every shared project's `opencode.json` so `perun-guard`/`perun-proposals` carry `PERUN_PROJECT_PATH`; returns `{ok, fixes, issues}` |
+| POST | `/api/dictation/hex` | ask Hex for a dictation, as its own shortcut would: `?action=start|stop|toggle|cancel` (a fixed argv from `dictation.ACTIONS`, never a shell), `?action=launch` for `hex start` when it is installed but not running, and 400 for anything else; returns `{ok, action, code, message}` with `code="not-running"` when Hex is closed |
 | GET | `/api/update/check` | latest GitHub release vs running version; `update_available`, `release`, install `mode`; cached 30 min |
 | GET | `/api/update/status` | persisted update job (`state`, `progress`, `log`, `from_version`, `to_version`) plus live `current` version |
 | GET | `/api/update/notes` | changelog notes for the running version (`?version=` for another): `{version, date, body, source}` — `bundled` (shipped `perun/release_notes.json`), `changelog` (git checkout) or `unavailable` |
@@ -3114,17 +3115,28 @@ a few seconds and lists all 37 tools.
   The event shapes themselves are pinned by `tests/test_session_runner.py` against
   payloads captured from a live OpenCode 2.2.5 service - the lane whose absence let
   a delta-shaped stream reach a part-shaped renderer.
-* **Dictation.** The composer is a plain `<textarea>`, so a system-wide dictation
-  app needs no integration: Hex (`anoma.ly/hex`, installed by the wizard) types
-  into whatever has focus, and Perun's whole side of it is saying that the
-  shortcut exists - `dictationNote()` in `orchestrator_chat.js`, fed by
-  `perun/dictation.py` through `/api/health`'s `dictation.hex`. That row is read
-  from Hex's own receipt (`%APPDATA%\hex\current-version` plus the
-  `versions\<version>\hex.exe` it names, never a launch), so a machine without Hex
-  shows no hint at all rather than advice it cannot follow, and a stale receipt
-  after a manual delete reads as "not installed". macOS and Linux installs are not
-  detected - the same deliberate gap as `chat_surface.app_path()`, because a
-  guessed path is a wrong answer with a plausible shape.
+* **Dictation.** Hex (`anoma.ly/hex`, installed by the wizard) is a global
+  dictation app: hold a shortcut, speak, and it types into whatever has focus. So
+  the composer needs no audio code of its own, and Perun offers what the OpenCode
+  app offers: a **Dictate** button when Hex is installed (`POST
+  /api/dictation/hex?action=start|stop|toggle|cancel`, plus `launch` for `hex
+  start`), and a one-line install tip when it is not. Three rules make it safe:
+  * **One fixed argv.** `dictation.control()` builds `[<cli>, "dictation", <verb>,
+    "--json"]` from `dictation.ACTIONS`, so a request chooses a documented verb and
+    nothing else - no shell, no path and no argument from the client. This is the
+    only place the dashboard makes Perun execute a third-party binary.
+  * **The cursor is the interface.** Hex pastes the transcript wherever the cursor
+    is, so the click on the button must never be where it lands: the module focuses
+    the textarea before starting and again after every answer.
+  * **Detection never launches anything.** `perun/dictation.py` reads Hex's own
+    receipt (`current-version` plus the `versions\<version>\hex.exe` it names, with
+    the version shape its installer itself accepts) and reports it through
+    `/api/health`'s `dictation.hex`. A missing folder, an unreadable receipt or a
+    stale receipt after a manual delete all read as "not installed" - the latter is
+    why the button can say "Open Hex" instead of pretending to dictate. macOS and
+    Linux installs are not detected: the same deliberate gap as
+    `chat_surface.app_path()`, because a guessed path is a wrong answer with a
+    plausible shape.
 * **Providers view (`#/providers`).** Shows active LLM providers merged from
   `opencode auth list` and providers configured in `opencode.json[c]`. API-key
   and local providers can be added/edited directly: the dashboard writes the

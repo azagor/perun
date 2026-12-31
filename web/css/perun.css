@@ -593,9 +593,14 @@ select { cursor: pointer; }
 .chat-composer { display: flex; gap: 10px; align-items: flex-end; padding: 14px 16px; border-top: 1px solid var(--border); background: var(--bg-secondary); }
 .chat-composer textarea { flex: 1; resize: none; min-height: 44px; max-height: 160px; }
 .chat-composer .btn { height: 44px; }
-/* Hex dictation, when it is installed: a line under the composer, never a button
-   of ours - the shortcut belongs to Hex and Perun does not know its keys. */
+/* Hex dictation, the way the OpenCode app offers it: a Voice button under the
+   composer when Hex is installed, an install tip when it is not. The recording
+   and the transcript belong to Hex - Perun only asks. */
 .orch-dictation { padding: 0 16px 12px; background: var(--bg-secondary); color: var(--text-secondary); font-size: .78rem; }
+#orch-dictate.recording { border-color: var(--red, #c0392b); color: var(--red, #c0392b); }
+.orch-tip { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font-size: .8rem; }
+.orch-tip a { color: var(--amber, #e0a83c); }
+.orch-tip-x { margin-left: auto; border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 1rem; line-height: 1; }
 
 /* ---------- perunchat view ---------- */
 .perunchat-chat-log { height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin: 12px 0; background: var(--bg-inset); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }

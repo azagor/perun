@@ -1187,8 +1187,14 @@ composer is a `<textarea>`).
   with the version shape Hex's installer itself accepts (`_VERSION_RE`). Never
   launches anything and never raises: a missing folder, an unreadable receipt or a
   stale receipt after a manual delete all read as "not installed".
-* Served as `dictation.hex` by `/api/health`; `dictationNote()` in
-  `web/js/orchestrator_chat.js` turns it into the one sentence under the composer.
+* `control(action, timeout=...)` / `launch(timeout=...)` - the dashboard's Dictate
+  button. `ACTIONS` (`start`, `stop`, `toggle`, `cancel`) is the whole allowlist and
+  the argv is built from it, so nothing from a request reaches a shell; `launch`
+  is `hex start` for a Hex that is installed but closed. Exit codes are Hex's own,
+  so `code="not-running"` is how the button learns to say "Open Hex".
+* Served as `dictation.hex` by `/api/health`; `dictationNote()` and
+  `dictateLabel()` in `web/js/orchestrator_chat.js` turn it into the line and the
+  button under the composer, and `POST /api/dictation/hex` runs the verb.
 
 ### `perun/chat_surface.py`
 Which surface opens a project's chat: `tui` (a terminal Perun tracks), `vscode`

@@ -464,18 +464,22 @@
     // ------------------------------------------------------------------ DOM
 
     /**
-     * What to say about dictation, or `''` when there is nothing installed.
+     * What to say in the dictation button, or `''` when there is nothing installed.
      *
      * Hex types into whichever field has focus, so Perun does not need to know
      * that it was Hex - only that the shortcut exists on this machine, which
-     * `/api/health` reports. A machine without it gets no hint at all rather
+     * `/api/health` reports. A machine without it gets no control at all rather
      * than advice it cannot follow.
      */
     function dictationNote(info) {
         var hex = info && info.hex;
         if (!hex || !hex.installed) { return ''; }
         var suffix = hex.version ? ' ' + hex.version : '';
-        return 'Hex' + suffix + ' is installed - hold your Hex shortcut to dictate into this box.';
+        return 'Voice: Hex' + suffix + ' is installed. Click Dictate, or hold your Hex shortcut - the transcript lands in this box.';
+    }
+
+    function dictateLabel(recording) {
+        return recording ? '\u{1F3A4} Stop dictation' : '\u{1F3A4} Dictate';
     }
 
     function el(tag, attrs, text) {
@@ -517,8 +521,25 @@
         var send = el('button', { class: 'btn primary', id: 'orch-send', type: 'button' }, '➤ Send');
         var stop = el('button', { class: 'btn danger ghost', id: 'orch-stop', type: 'button' }, '■ Stop');
         stop.hidden = true;
+
+        // Dictation, the way the OpenCode app offers it: a Voice button when Hex is
+        // installed, an install tip when it is not, and no audio code of our own.
+        // Hex pastes wherever the cursor is, so every path below ends in input.focus.
+        var hex = (options.dictation && options.dictation.hex) || null;
+        var hexInstalled = !!(hex && hex.installed);
+        var recording = false;
+        var needsLaunch = false;
+        var dictate = null;
+
         var composer = el('div', { class: 'chat-composer' });
         composer.appendChild(input);
+        if (hexInstalled) {
+            dictate = el('button', {
+                class: 'btn ghost', id: 'orch-dictate', type: 'button',
+                title: 'Start or stop a Hex dictation - the transcript lands in this box',
+            }, dictateLabel(false));
+            composer.appendChild(dictate);
+        }
         composer.appendChild(stop);
         composer.appendChild(send);
 
@@ -530,6 +551,30 @@
             dictationNote(options.dictation));
         dictation.hidden = !dictation.textContent;
         chat.appendChild(dictation);
+
+        function setNote(text) {
+            dictation.textContent = text || '';
+            dictation.hidden = !dictation.textContent;
+        }
+
+        if (!hexInstalled && options.tip) {
+            var tip = el('div', { class: 'orch-tip' });
+            tip.appendChild(el('span', null,
+                'Hex types what you say into this box - free, offline, and it works in every app. '));
+            tip.appendChild(el('a', {
+                href: 'https://anoma.ly/hex/?utm_source=perun&utm_campaign=tip-hex',
+                target: '_blank', rel: 'noreferrer noopener',
+            }, 'Install Hex'));
+            var dismiss = el('button', {
+                class: 'orch-tip-x', type: 'button', title: 'Dismiss this tip', 'aria-label': 'Dismiss',
+            }, '\u00d7');
+            dismiss.addEventListener('click', function () {
+                tip.remove();
+                if (options.onDismissTip) { options.onDismissTip(); }
+            });
+            tip.appendChild(dismiss);
+            chat.appendChild(tip);
+        }
         host.appendChild(chat);
 
         var thread = emptyThread();
@@ -571,6 +616,7 @@
             running = !!on;
             send.disabled = running;
             input.disabled = running;
+            if (dictate) { dictate.disabled = running; }
             stop.hidden = !running;
             if (!running) { input.focus(); }
         }
@@ -743,6 +789,39 @@
                 if (options.onSend && !running) { options.onSend(input.value); }
             }
         });
+        if (dictate) {
+            dictate.addEventListener('click', function () {
+                if (running || dictate.disabled) { return; }
+                var action = needsLaunch ? 'launch' : (recording ? 'stop' : 'start');
+                dictate.disabled = true;
+                if (action === 'start') { input.focus(); }
+                var pending = options.onDictate ? options.onDictate(action) : null;
+                Promise.resolve(pending).then(function (res) {
+                    dictate.disabled = running;
+                    if (!res || res.ok === false) {
+                        needsLaunch = !!(res && res.code === 'not-running');
+                        dictate.textContent = needsLaunch ? '\u25B6 Open Hex' : dictateLabel(recording);
+                        setNote((res && res.message) || 'Hex did not answer.');
+                    } else if (action === 'launch') {
+                        needsLaunch = false;
+                        dictate.textContent = dictateLabel(false);
+                        setNote(dictationNote(options.dictation) + ' Hex is open - click Dictate.');
+                    } else {
+                        recording = action === 'start';
+                        dictate.textContent = dictateLabel(recording);
+                        if (recording) { dictate.classList.add('recording'); }
+                        else { dictate.classList.remove('recording'); }
+                    }
+                    // Hex pastes the transcript wherever the cursor is: the click
+                    // that started or stopped it must not be where it lands.
+                    input.focus();
+                }).catch(function (err) {
+                    dictate.disabled = running;
+                    setNote((err && err.message) || String(err));
+                    input.focus();
+                });
+            });
+        }
         // The host reads and clears the textarea so a rejected send keeps the text.
         controller.readInput = function () { return input.value; };
         controller.clearInput = function () { input.value = ''; };
@@ -767,6 +846,7 @@
         fitToWidth: fitToWidth,
         statusView: statusView,
         dictationNote: dictationNote,
+        dictateLabel: dictateLabel,
         mount: mount,
     };
 });

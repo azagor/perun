@@ -468,5 +468,10 @@ test('no hint when Hex is absent, half-removed, or the health call failed', () =
 
 test('an installed Hex with no readable version still gets the hint', () => {
     const note = chat.dictationNote({ hex: { installed: true, version: '' } });
-    assert.match(note, /^Hex is installed/);
+    assert.match(note, /Hex is installed/);
+});
+
+test('the dictate button says what it will do next', () => {
+    assert.equal(chat.dictateLabel(false), '\u{1F3A4} Dictate');
+    assert.equal(chat.dictateLabel(true), '\u{1F3A4} Stop dictation');
 });

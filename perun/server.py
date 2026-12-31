@@ -760,6 +760,27 @@ def health() -> dict[str, Any]:
     }
 
 
+@app.post("/api/dictation/hex")
+def api_dictate_hex(action: str = "toggle") -> dict[str, Any]:
+    """Ask Hex for a dictation, or open it, exactly as its own shortcut would.
+
+    Perun runs a third-party binary for the dashboard here and nowhere else: the
+    argv comes from a fixed verb list (`dictation.ACTIONS` plus ``launch``), so the
+    only thing a request chooses is which documented verb, and there is no shell
+    and no path from the client. The chat module puts the cursor back in the
+    composer around the call - Hex pastes the transcript wherever the cursor is, so
+    the click on the button must not be the thing that owns the focus.
+    """
+    if action == "launch":
+        return dictation.launch()
+    if action not in dictation.ACTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"action must be one of: {', '.join((*dictation.ACTIONS, 'launch'))}",
+        )
+    return dictation.control(action)
+
+
 @app.get("/api/health/check")
 @app.post("/api/health/check")
 def health_check(fix: bool = True) -> dict[str, Any]:

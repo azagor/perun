@@ -110,7 +110,7 @@ def test_health_exposes_control_slug(control_repo):  # noqa: ARG001
 
 
 def test_health_reports_hex_dictation(control_repo, monkeypatch, tmp_path):  # noqa: ARG001
-    """The composer's hint is driven by this field, so it has to be shaped."""
+    """The chat's Voice button is driven by this field, so it has to be shaped."""
     from fastapi.testclient import TestClient
 
     from perun import dictation, server
@@ -122,8 +122,30 @@ def test_health_reports_hex_dictation(control_repo, monkeypatch, tmp_path):  # n
     with TestClient(server.app, base_url="http://127.0.0.1:8760") as client:
         body = client.get("/api/health").json()
         assert set(body["dictation"]["hex"]) == {"installed", "version", "exe", "cli"}
-        assert body["dictation"]["hex"]["installed"] is False, "no Hex here, no hint"
+        assert body["dictation"]["hex"]["installed"] is False, "no Hex here, no button"
         assert dictation.status()["installed"] is False
+
+
+def test_dictation_endpoint_runs_only_a_documented_verb(control_repo, monkeypatch):  # noqa: ARG001
+    """One POST, one verb: the request never supplies a command or an argument."""
+    from fastapi.testclient import TestClient
+
+    from perun import dictation, server
+
+    seen = []
+    monkeypatch.setattr(dictation, "control",
+                        lambda action, **k: seen.append(("control", action)) or {"ok": True})
+    monkeypatch.setattr(dictation, "launch",
+                        lambda **k: seen.append(("launch", "")) or {"ok": True})
+
+    server.SETTINGS.auto_discover_on_start = False
+    with TestClient(server.app, base_url="http://127.0.0.1:8760") as client:
+        assert client.post("/api/dictation/hex?action=start").json() == {"ok": True}
+        assert client.post("/api/dictation/hex?action=launch").json() == {"ok": True}
+        bad = client.post("/api/dictation/hex?action=curl%20http://evil")
+        assert bad.status_code == 400, "an unknown verb is refused, not run"
+
+    assert seen == [("control", "start"), ("launch", "")]
 
 
 def test_control_project_is_hidden_unless_the_owner_workspace(control_repo, monkeypatch):  # noqa: ARG001

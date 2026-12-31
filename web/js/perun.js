@@ -517,6 +517,22 @@ async function loadProjects() {
     if (typeof computePresence === 'function') computePresence();
 }
 async function loadHealth() { state.health = await api('/api/health'); }
+
+// Hex, the way the OpenCode app offers it: the dictation itself belongs to the
+// app (it types into whatever has focus), so Perun only starts and stops it and
+// keeps the cursor in the composer. A machine without Hex gets the install tip
+// instead, once - dismissing it is remembered locally.
+const HEX_TIP_KEY = 'perun.hexTipDismissed';
+function hexTipVisible() {
+    try { return localStorage.getItem(HEX_TIP_KEY) !== '1'; } catch (e) { return true; }
+}
+async function dictateHex(action) {
+    try {
+        return await api('/api/dictation/hex?action=' + encodeURIComponent(action), { method: 'POST' });
+    } catch (e) {
+        return { ok: false, message: (e && e.message) || 'Hex did not answer.' };
+    }
+}
 async function loadSettings() { state.settings = (await api('/api/settings')).settings; }
 
 let _globalInstructionsDir = null;
@@ -5091,9 +5107,14 @@ async function viewOrchestrator() {
 
     const chat = PerunOrchestratorChat.mount(v, {
         renderMarkdown,
-        // Hex types into whichever field has focus, so the composer needs no
-        // special handling - only a line that tells the operator it is there.
+        // Hex owns the recording and the paste; Perun owns the button, the tip for
+        // a machine without it, and the cursor it puts back in the composer.
         dictation: (state.health && state.health.dictation) || null,
+        tip: hexTipVisible(),
+        onDismissTip: () => {
+            try { localStorage.setItem(HEX_TIP_KEY, '1'); } catch (e) { /* private mode */ }
+        },
+        onDictate: (action) => dictateHex(action),
         onSend: (text) => sendPrompt(text),
         onStop: () => stopRun(),
     });
