@@ -200,26 +200,6 @@ All notable changes are recorded here. Single source of truth for release notes.
   the race, so a stream that reconnected often accumulated them on one long-lived
   `AbortSignal` until Node warned about MaxListeners. The listener is removed on
   either path now, and a test pins it.
-
-### Changed
-
-* **Stop now lives inside the OpenCode app too.** The plugin's panel and palette
-  carry Stop for the session's own run (`runStop` over the same `server-rpc` the
-  panel already uses, calling Perun's `/api/runs/{uid}/cancel` with Perun's token),
-  so it means exactly what the dashboard card's Stop means and cannot drift from
-  it: cancel a headless run, close the terminal Perun opened, or interrupt an app
-  chat's turn and leave every tab open. The reply is carried rather than assumed -
-  an idle app chat says nothing was interrupted instead of claiming a stop. It
-  refuses to act on a chat Perun never started (no run, so the app's own stop key
-  applies), and `perun.run` was deliberately not added: opening a tab is what the
-  app already does. See `docs/DESKTOP_PLUGIN_PRD.md` §24.
-* **A working card no longer calls an idle app chat "working".** An app run has no
-  process to watch, so its row lived up to `tui_run_stale_hours` (24 h) and kept the
-  card lit the whole time. `/api/runs/active` now marks each run `working_now` -
-  false for an app run whose session is not running now - and the card leaves such
-  a run *awake*: the record and its Stop remain, the pip stops claiming work.
-  `app_sessions` already answered this for chats started inside the app; this is
-  the same fact applied to the run row.
 * **The desktop plugin read the RPC envelope as if it were the answer.** The app
   answers `/api/rpc/perun/<method>` with `{"output": <the method's return value}>`,
   and `Server.RpcAsync(...).json` is that whole body. The window half took it for the
@@ -238,6 +218,41 @@ All notable changes are recorded here. Single source of truth for release notes.
   binary), so the shortcut opened the palette instead of the command and read as a
   dead key. It is `mod+shift+u`, which the app's command catalog leaves free. See
   `docs/DESKTOP_PLUGIN_PRD.md` §17.
+
+### Changed
+
+* **The panel's Dashboard button opens one page, not one more per click.** It used
+  `System.OpenExternal`, so every press handed the URL to the OS browser and every press
+  was another tab — the dashboard already on screen could not be focused from there. The
+  page now opens in the app's own side pane (`Browser.OpenAsync`), and a press with a
+  Perun page already open selects that tab instead (`BrowserTab.Show()`), navigating it
+  when the requested route differs. Reuse is matched on the origin, because every Perun
+  page is one document with a hash route, and the pane is scoped to the session whose
+  side region holds the tab. `System.OpenExternal` remains the fallback for a build with
+  no browser engine, so the button always does something.
+* **A fresh app launch opens a pending app run's tab with no click.** Measured on 2.6.7:
+  the host parks plugins it is not showing (`plugins: goal sleeps again`), which suggested
+  the window half's poll needed a panel first. It does not — `startPolling()` in the setup
+  body runs on launch, and a run recorded before the app started was claimed and acked
+  within one poll.
+
+* **Stop now lives inside the OpenCode app too.** The plugin's panel and palette
+  carry Stop for the session's own run (`runStop` over the same `server-rpc` the
+  panel already uses, calling Perun's `/api/runs/{uid}/cancel` with Perun's token),
+  so it means exactly what the dashboard card's Stop means and cannot drift from
+  it: cancel a headless run, close the terminal Perun opened, or interrupt an app
+  chat's turn and leave every tab open. The reply is carried rather than assumed -
+  an idle app chat says nothing was interrupted instead of claiming a stop. It
+  refuses to act on a chat Perun never started (no run, so the app's own stop key
+  applies), and `perun.run` was deliberately not added: opening a tab is what the
+  app already does. See `docs/DESKTOP_PLUGIN_PRD.md` §24.
+* **A working card no longer calls an idle app chat "working".** An app run has no
+  process to watch, so its row lived up to `tui_run_stale_hours` (24 h) and kept the
+  card lit the whole time. `/api/runs/active` now marks each run `working_now` -
+  false for an app run whose session is not running now - and the card leaves such
+  a run *awake*: the record and its Stop remain, the pip stops claiming work.
+  `app_sessions` already answered this for chats started inside the app; this is
+  the same fact applied to the run row.
 
 ## v0.22.10
 

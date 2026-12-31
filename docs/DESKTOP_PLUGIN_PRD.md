@@ -467,12 +467,23 @@ to `{ok, status, json, text, error}`; for `/api/rpc/<id>/<method>` the parsed `j
 field `undefined` — no exception, no log, no tab, and then a `ui.text(null)` crash the
 moment something indexes a map with `undefined`. Unwrap once, at the transport edge.
 
-**A window half is dormant until something displays it.** The host says so itself for
-its own plugin — `plugins: goal sleeps again (nothing shows it)` — and parks plugins in
-`apps/desktop/src/plugin_host/runtime/dormant.rs`. A poll started at module scope is
-therefore not guaranteed to run on a bare app launch, so an app run Perun records may
-wait for the first panel or palette use. This is the one open question: the experiment
-is a fresh launch with a pending app run, and no click.
+**Dormancy is real for the host's own plugins, and measured false for ours.** The
+host parks plugins it is not showing (`plugins: goal sleeps again (nothing shows it)`,
+`apps/desktop/src/plugin_host/runtime/dormant.rs`), and the prototype's polling lives in
+the window half, so the tab claim looked like it would need a click. It does not: with
+the plugin loaded by `--plugin-dir`, a **fresh launch** claimed a pending app run's tab
+and acked it with **no click at all** (`app_open_at` cleared within one poll). The setup
+body's `startPolling()` is enough; no `app` half is needed for this.
+
+**The dashboard belongs in the app's own pane, not the OS browser.** `System.OpenExternal`
+hands the URL to the browser, and the browser opens another tab on every call — nothing in
+that path can focus the tab already showing the page, which is exactly the "new instance
+every time" the operator reported. `Browser.OpenAsync({url, sessionId})` opens a page in
+the session's side region, and `BrowserTab.Show()` selects the tab that is already there;
+`browser.tabs.focus` is the built-in tool's name for the same call. Reuse is matched on the
+**origin**, because every Perun page is one document with a hash route — `#/attention` and
+`#/runs` are one tab, navigated. `System.OpenExternal` stays as the fallback for a build
+without a browser engine, so the button never does nothing.
 
 **Keybinds are readable, so do not guess them.** `command.catalog.v1` in `drafts.sqlite`
 lists the catalog's bindings; the binary holds the defaults (`mod+k, mod+shift+p` →
