@@ -4,4 +4,7 @@ version = "0.2.0"
 contract = "1.22"
 entry = "init.ts"
 description = "Perun overseer: project status, active runs, live run tail, attention and spend"
-capabilities = ["server-rpc"]
+# `embeds` opens the dashboard in the window's own browser pane (`Browser`,
+# `BrowserTab.Show()`); without it the browser service is refused and the panel
+# falls back to the OS browser, which cannot focus a tab it already opened.
+capabilities = ["server-rpc", "embeds"]

@@ -53,13 +53,30 @@ test("the GUI half never speaks HTTP to Perun itself", async () => {
   }
 });
 
-test("the GUI half declares only the capabilities it uses", async () => {
+test("the GUI half declares exactly the capabilities its code uses", async () => {
   const toml = await readFile(join(ROOT, "gui", "plugin.toml"), "utf8");
-  const declared = /capabilities\s*=\s*\[([^\]]*)\]/.exec(toml)?.[1] ?? "";
-  const allowed = new Set(["server-rpc"]);
-  for (const cap of declared.split(",").map((c) => c.trim().replace(/"/g, "")).filter(Boolean)) {
-    assert.ok(allowed.has(cap), `gui/plugin.toml grants "${cap}", which v1 does not allow`);
-  }
+  const text = await readFile(join(ROOT, "gui", "init.ts"), "utf8");
+  const declared = new Set(
+    (/capabilities\s*=\s*\[([^\]]*)\]/.exec(toml)?.[1] ?? "")
+      .split(",")
+      .map((c) => c.trim().replace(/"/g, ""))
+      .filter(Boolean),
+  );
+
+  // Third-party plugins are default-deny: a host service refuses a plugin that did
+  // not declare what it uses, and the refusal is silent (the dashboard silently fell
+  // back to the OS browser because `Browser` needs `embeds`). So the list is tied to
+  // the code — both directions: a missing capability breaks the feature, an extra one
+  // asks the operator for permission we do not need.
+  const used = new Set<string>();
+  if (/\bServer\.RpcAsync\s*\(/.test(text)) used.add("server-rpc");
+  if (/GetService\("Browser"\)|Use\("browser"\)/.test(text)) used.add("embeds");
+
+  assert.deepEqual(
+    [...declared].sort(),
+    [...used].sort(),
+    `gui/plugin.toml declares [${[...declared].join(", ")}] but the code uses [${[...used].join(", ")}]`,
+  );
 });
 
 test("the GUI half runs no timer outside the documented net and its one coalescer", async () => {

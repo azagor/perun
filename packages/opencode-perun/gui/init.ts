@@ -583,40 +583,160 @@ export default plugin.defineWindow((ctx) => {
    */
   function openDashboard(link: string): void {
     if (!link) return;
+    const toSystem = (why: string): void => {
+      // The pane is the only surface that can focus a page it already has; the OS
+      // browser opens another tab on every call. Say why we left, so a build that
+      // refuses the capability is visible in the plugin console instead of
+      // looking like a button that ignores its second press.
+      log(`dashboard: opening in the system browser (${why})`);
+      System.OpenExternal(link);
+    };
     try {
+      // Opening a page is the host's `browser` contract, not `Browser.OpenAsync`:
+      // the contract answers *which* session may take a page (`canOpen`), and a
+      // null from `OpenAsync` says nothing about why. `open` is the documented way
+      // in and takes the session explicitly.
+      const contracts = (ctx as any).GetService("Contracts");
+      const live = contracts ? contracts.Use("browser") : null;
+      const page = live && typeof live.Get === "function" ? live.Get() : null;
       const browser = (ctx as any).GetService("Browser");
-      if (browser && browser.Available()) {
-        // The tab lives in one session's side region, so reuse is scoped to that
-        // session: a dashboard opened while working on project A must not be
-        // dragged into project B's pane. Without props (the settings page), the
-        // routed session is the one the operator is looking at.
-        const target = sessionId || String((Sessions as any)?.Routed?.()?.id ?? "");
-        const tabs = (browser.Tabs(target || undefined) ?? []) as any[];
-        const same = tabs.find(
-          (tab) => tab && typeof tab.IsOpen === "function" && tab.IsOpen()
-            && sameSite(String(tab.Url() ?? ""), link),
-        );
-        if (same) {
-          if (String(same.Url() ?? "") !== link) same.Navigate(link);
-          same.Show(target ? { sessionId: target } : {});
+      const layout = (ctx as any).GetService("Layout");
+      const routed = String((Sessions as any)?.Routed?.()?.id ?? "");
+
+      // The tab lives in one session's side region, so reuse is scoped to that
+      // session: a dashboard opened while working on project A must not be dragged
+      // into project B's pane. Without props (the settings page) the routed session
+      // is the one the operator is looking at, and the host only takes a page for a
+      // session it has attached, so the first candidate that qualifies wins.
+      const candidates = [sessionId, routed].filter((id) => !!id) as string[];
+      const attached = (id: string): boolean =>
+        !page || typeof page.attached !== "function" || page.attached(id) !== false;
+      const target = candidates.find(attached) ?? candidates[0] ?? "";
+
+      const addressOf = (candidate: any): string =>
+        String((typeof candidate.Url === "function" ? candidate.Url() : candidate.url) ?? "");
+      const titleOf = (candidate: any): string =>
+        String((typeof candidate.Title === "function" ? candidate.Title() : candidate.title) ?? "");
+      const openOf = (candidate: any): boolean =>
+        typeof candidate.IsOpen === "function" ? candidate.IsOpen() !== false : candidate.open !== false;
+      const isDashboard = (candidate: any): boolean =>
+        sameSite(addressOf(candidate), link) || /perun/i.test(titleOf(candidate));
+
+      // This session's side-region tabs, by name (`browser:4`), and a record for each.
+      // A closed one is listed with no address — the reason matching by URL alone
+      // never found the tab that was already there.
+      const stored: string[] = target && layout && typeof layout.StoredPanels === "function"
+        ? ((layout.StoredPanels(target) ?? []) as unknown[])
+          .map(String)
+          .filter((key: string) => key.startsWith("browser:"))
+        : [];
+      const infos: any[] = [];
+      const available = (): boolean =>
+        !!browser && typeof browser.Available === "function" && browser.Available();
+      if (target && available()) {
+        try { infos.push(...(((browser.List(target, stored) ?? []) as any[]))); } catch { /* no stored list */ }
+      }
+      const livePages: any[] = [];
+      if (available()) {
+        try { livePages.push(...((browser.Tabs(target) ?? []) as any[])); } catch { /* no live list */ }
+        try { livePages.push(...(((browser.Tabs() ?? []) as any[]))); } catch { /* ditto */ }
+      }
+
+      // Which tab is the dashboard here, remembered by name for this session: a closed
+      // tab cannot be recognised by address, and guessing from "there is only one" alone
+      // would steal a tab the operator is using for something else.
+      const store = (ctx as any).GetService("Store");
+      const memory = store && typeof store.SessionValue === "function"
+        ? store.SessionValue("dashboard.tab", "")
+        : null;
+      const remembered = target && memory ? String(memory.Get(target) ?? "") : "";
+      const remember = (key: string): void => {
+        if (!key || !target || !memory) return;
+        try { memory.Set(target, key); } catch { /* a full store is not a wrong answer */ }
+      };
+      const ours = stored.filter((_key, index) => infos[index] && isDashboard(infos[index]));
+      const key = remembered && stored.includes(remembered)
+        ? remembered
+        // A closed tab is listed by name, and its record may carry no title either:
+        // when the session's side region holds exactly one browser tab, that tab is the
+        // dashboard this button opened, and selecting it is still better than adding one.
+        : ours.length === 1 ? ours[0] : stored.length === 1 ? stored[0] : "";
+
+      // 1. A page that is open right now: navigate it when the route differs (every
+      // Perun page is one document with a hash route) and bring its tab forward.
+      const at = infos.findIndex((info) => info && openOf(info) && sameSite(addressOf(info), link));
+      const open = at >= 0
+        ? infos[at]
+        : livePages.find((candidate) => candidate && sameSite(addressOf(candidate), link)) ?? null;
+      if (open) {
+        const known = at >= 0 ? stored[at] || "" : "";
+        if (known) remember(known);
+        const address = addressOf(open);
+        const tab = typeof open.Navigate === "function" ? open : null;
+        if (tab) {
+          if (address !== link && typeof tab.Navigate === "function") tab.Navigate(link);
+          tab.Show({ sessionId: target });
           return;
         }
-        void browser.OpenAsync({ url: link, sessionId: target || undefined })
-          .then((tab: any) => {
-            // The pane answers `null` when it cannot take the page: fall back rather
-            // than leave a button that did nothing.
-            if (!tab) System.OpenExternal(link);
-          })
-          .catch((error: unknown) => {
-            lastError = String((error as Error)?.message ?? error);
-            System.OpenExternal(link);
-          });
+      }
+
+      // 2. The tab exists but its page is not running (after a restart, say): selecting
+      // its tab is what starts it, and is the only way to bring back the tab that is
+      // already there instead of adding one.
+      if (key && layout && typeof layout.OpenPanel === "function") {
+        try {
+          layout.OpenPanel(key, { sessionId: target || undefined, mode: "select" });
+          const started = available() && typeof browser.Get === "function"
+            ? (browser.Get(key) ?? browser.Selected?.(target) ?? browser.Active?.(target) ?? null)
+            : null;
+          if (started) {
+            if (addressOf(started) !== link && typeof started.Navigate === "function") started.Navigate(link);
+            started.Show({ sessionId: target });
+          }
+          remember(key);
+          log(`dashboard: selected ${key}`);
+          return;
+        } catch (error) {
+          // A refused panel key is not a reason to leave the window: fall through and
+          // open the page, so the press still does something.
+          lastError = String((error as Error)?.message ?? error);
+        }
+      }
+
+      // 3. Nothing to reuse: open the page, then learn the name the host gave its tab so
+      // the next press can select it instead of opening another.
+      if (page && target && page.canOpen(target)) {
+        // A press is the sign of intent the engine waits for, so it is running by the
+        // time the tab asks for its first paint.
+        if (browser && typeof browser.Prepare === "function") browser.Prepare(20);
+        page.open(target, link);
+        if (layout && typeof layout.StoredPanels === "function") {
+          try {
+            const after = ((layout.StoredPanels(target) ?? []) as unknown[])
+              .map(String)
+              .filter((name: string) => name.startsWith("browser:"));
+            const fresh = after.find((name: string) => !stored.includes(name));
+            if (fresh) remember(fresh);
+          } catch { /* learned on the next press instead */ }
+        }
+        log(`dashboard: opened ${link} (${stored.length} stored tab(s) [${stored.join(", ")}], ${infos.length} listed, ${livePages.length} live)`);
         return;
       }
+
+      if (!page) {
+        toSystem(`no browser contract (${live ? live.State() : "no Contracts service"})`);
+      } else if (!target) {
+        toSystem("no session to open a page in");
+      } else if (typeof page.canOpen !== "function") {
+        toSystem("this build's browser contract cannot open pages");
+      } else {
+        toSystem(`the session cannot take a page (attached ${attached(target)})`);
+      }
+      return;
     } catch (error) {
       lastError = String((error as Error)?.message ?? error);
+      toSystem(`the browser contract raised: ${lastError}`);
     }
-    System.OpenExternal(link);
   }
 
   /** Scheme, host and port: one document, whatever its hash route. */
