@@ -128,6 +128,83 @@ const BADGE: Record<Status, string> = {
   stale: "stale",
 };
 
+/**
+ * The status word, and the badge, for a value that is data rather than a type.
+ *
+ * The snapshot arrives as JSON across an RPC boundary, so `status` can be
+ * anything: a field renamed upstream, an error envelope, a partial payload from
+ * a server that is still starting. `LABEL[unknown]` is `undefined`, and the host
+ * renders `undefined` as `ui.text(null)`, which throws — one missing word took
+ * the whole panel down instead of showing a wrong one. Every read of the two
+ * maps goes through here so that cannot happen again.
+ */
+function statusLabel(status: unknown): string {
+  return LABEL[status as Status] ?? "Perun";
+}
+
+function statusBadge(status: unknown): string {
+  return BADGE[status as Status] ?? "unknown";
+}
+
+/** Diagnostics go to the host's stderr, which is where a plugin's own errors land. */
+const log = (message: string): void => {
+  try {
+    if (typeof console !== "undefined") console.error(message);
+  } catch {
+    // A window with no console is not a reason to fail a render.
+  }
+};
+
+/**
+ * The RPC result, whatever envelope the transport put it in.
+ *
+ * `/api/rpc/<plugin>/<method>` answers `{ "output": <the method's return value> }`
+ * - the same envelope code mode uses - and `Server.RpcAsync` hands that body back
+ * as `json`. Reading the envelope as if it were the result is what made every
+ * field `undefined`: the panel crashed on `ui.text(null)`, and the pending app run
+ * was never seen because `overview.appOpen` did not exist. A build that answers the
+ * bare value is accepted too, so the unwrapping lives here instead of at thirteen
+ * call sites.
+ */
+function unwrap<T>(json: unknown): T | null {
+  if (json === null || json === undefined) return null;
+  if (typeof json === "object") {
+    const holder = json as Record<string, unknown>;
+    if ("output" in holder) return (holder.output ?? null) as T | null;
+  }
+  return json as T;
+}
+
+/**
+ * The snapshot, made safe to render: anything missing keeps its default.
+ *
+ * Copying only the fields this file knows about is what turns a partial payload
+ * into a partial panel rather than an exception. A payload that carries no
+ * readable `status` is reported once, so the next surprise leaves a trace in the
+ * app's stderr instead of a stack trace where the operator expected a panel.
+ */
+function normaliseOverview(raw: unknown): Overview {
+  const payload = (raw && typeof raw === "object" ? raw : {}) as Partial<Overview>;
+  const known = typeof payload.status === "string" && payload.status in LABEL;
+  if (!known) {
+    let shown = "";
+    try {
+      shown = JSON.stringify(raw ?? null).slice(0, 400);
+    } catch {
+      shown = String(raw);
+    }
+    log(`[perun] unexpected overview payload: ${shown}`);
+  }
+  return {
+    ...EMPTY,
+    ...payload,
+    status: known ? (payload.status as Status) : "stale",
+    detail: known ? String(payload.detail ?? "") : "Perun answered with a snapshot this build cannot read",
+    paused: Array.isArray(payload.paused) ? payload.paused : [],
+    appOpen: Array.isArray(payload.appOpen) ? payload.appOpen : [],
+  };
+}
+
 /** What a stopped tail says, in words instead of a bare flag. */
 const STOP_TEXT: Record<string, string> = {
   ended: "run ended",
@@ -204,14 +281,15 @@ export default plugin.defineWindow((ctx) => {
     inFlight = true;
     try {
       const res = await Server.RpcAsync(RPC, "overview", {});
-      if (!res.ok || !res.json) throw new Error(String(res.error ?? "Perun RPC failed"));
-      overview = res.json as Overview;
+      const body = unwrap<Overview>(res.json);
+      if (!res.ok || !body) throw new Error(String(res.error ?? "Perun RPC failed"));
+      overview = normaliseOverview(body);
 
       const where = await Server.RpcAsync(RPC, "projectFor", { directory, sessionId });
-      project = where.ok && where.json ? (where.json as ProjectView) : EMPTY_PROJECT;
+      project = unwrap<ProjectView>(where.ok ? where.json : null) ?? EMPTY_PROJECT;
 
       const asked = await Server.RpcAsync(RPC, "attention", { limit: 5 });
-      inbox = asked.ok && asked.json ? ((asked.json as { items?: InboxItem[] }).items ?? []) : [];
+      inbox = unwrap<{ items?: InboxItem[] }>(asked.ok ? asked.json : null)?.items ?? [];
       // A selected ask that was answered elsewhere must fall back to the newest.
       if (selectedAsk && !inbox.some((item) => item.id === selectedAsk)) selectedAsk = 0;
 
@@ -220,7 +298,7 @@ export default plugin.defineWindow((ctx) => {
       // already knows and the panel can answer without guessing.
       if (project.slug) {
         const passed = await Server.RpcAsync(RPC, "checks", { slug: project.slug });
-        checks = passed.ok && passed.json ? ((passed.json as { checks?: CheckItem[] }).checks ?? []) : [];
+        checks = unwrap<{ checks?: CheckItem[] }>(passed.ok ? passed.json : null)?.checks ?? [];
       } else {
         checks = [];
       }
@@ -237,8 +315,8 @@ export default plugin.defineWindow((ctx) => {
       }
       if (runUid) {
         const page = await Server.RpcAsync(RPC, "runTail", { runUid, cursor: tailCursor, limit: 40 });
-        if (page.ok && page.json) {
-          const batch = page.json as TailPage;
+        const batch = unwrap<TailPage>(page.ok ? page.json : null);
+        if (batch) {
           if (batch.lines?.length) tail = [...tail, ...batch.lines].slice(-TAIL_BUFFER);
           tailCursor = batch.cursor ?? tailCursor;
           tailStop = batch.open ? "" : String(batch.reason ?? "");
@@ -307,7 +385,10 @@ export default plugin.defineWindow((ctx) => {
   async function ackAppOpen(runUid: string, opened: boolean, reason: string): Promise<void> {
     try {
       const res = await Server.RpcAsync(RPC, "appOpenAck", { runUid, opened, reason });
-      if (!res.ok) openedRuns.delete(runUid);
+      const out = unwrap<{ ok?: boolean }>(res.json);
+      // An ack that did not land leaves the run pending on our side, so the next
+      // poll offers the tab again instead of a closed tab being reopened forever.
+      if (!res.ok || out?.ok === false) openedRuns.delete(runUid);
     } catch (error) {
       // A failed ack is a retry, not a crash: keep the run pending on our side.
       openedRuns.delete(runUid);
@@ -330,7 +411,7 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire();
     try {
       const res = await Server.RpcAsync(RPC, "attentionReply", { id: target.id, text: body });
-      const out = res.ok && res.json ? (res.json as { ok?: boolean; reason?: string }) : null;
+      const out = unwrap<{ ok?: boolean; reason?: string }>(res.ok ? res.json : null);
       if (out?.ok) {
         replyEditor.SetText("");
         selectedAsk = 0;
@@ -372,13 +453,11 @@ export default plugin.defineWindow((ctx) => {
       const res = await Server.RpcAsync(RPC, "attentionChoose", {
         id: target.id, option, confirm: persistent,
       });
-      const out = res.ok && res.json
-        ? (res.json as { ok?: boolean; reason?: string })
-        : null;
+      const out = unwrap<{ ok?: boolean; reason?: string }>(res.ok ? res.json : null);
       if (out?.ok) {
         selectedAsk = 0;
         lastError = "";
-        Toast.Success("Answered", short(target.title || target.kind));
+        Toast.Success("Answered", short(target.title || target.kind || "ask"));
       } else {
         lastError = out?.reason || String(res.error ?? "that choice was refused");
       }
@@ -413,16 +492,14 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire();
     try {
       const res = await Server.RpcAsync(RPC, "runStop", { runUid: uid });
-      const out = res.ok && res.json
-        ? (res.json as {
-            ok?: boolean;
-            cancelled?: boolean;
-            via?: string;
-            interrupted?: boolean;
-            idle?: boolean;
-            reason?: string;
-          })
-        : null;
+      const out = unwrap<{
+        ok?: boolean;
+        cancelled?: boolean;
+        via?: string;
+        interrupted?: boolean;
+        idle?: boolean;
+        reason?: string;
+      }>(res.ok ? res.json : null);
       if (out && out.ok !== false) {
         lastError = "";
         // Only an app run can leave work behind: its Stop interrupts a turn. A
@@ -472,7 +549,7 @@ export default plugin.defineWindow((ctx) => {
     let uid = "";
     try {
       const where = await Server.RpcAsync(RPC, "projectFor", { directory: dir, sessionId: sid });
-      uid = where.ok && where.json ? String((where.json as ProjectView).runUid ?? "") : "";
+      uid = String(unwrap<ProjectView>(where.ok ? where.json : null)?.runUid ?? "");
     } catch (error) {
       lastError = String((error as Error)?.message ?? error);
       return;
@@ -488,7 +565,8 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** Open a Perun page in the system browser: the server half builds the URL. */
-  function openDashboard(link: string): void {    if (!link) return;
+  function openDashboard(link: string): void {
+    if (!link) return;
     try {
       System.OpenExternal(link);
     } catch (error) {
@@ -550,10 +628,10 @@ export default plugin.defineWindow((ctx) => {
           ui.col({ w: "full", pad: 12, gap: 10, fill: "bg-base" }, [
             ui.row({ align: "center", gap: 8 }, [
               ui.badge({
-                text: BADGE[overview.status],
+                text: statusBadge(overview.status),
                 ...(overview.status === "waiting" ? { variant: "accent" } : {}),
               }),
-              ui.text(LABEL[overview.status], { size: 13, weight: "medium" }),
+              ui.text(statusLabel(overview.status), { size: 13, weight: "medium" }),
               ui.text(mode === "live" ? "live" : "polling", {
                 size: 11,
                 color: mode === "live" ? "status-success" : "text-weak",
@@ -614,7 +692,7 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddTitlebarItem({
     id: "perun-status",
     alwaysInTitlebar: true,
-    show: () => ({ icon: "activity", label: LABEL[overview.status] }),
+    show: () => ({ icon: "activity", label: statusLabel(overview.status) }),
     run: () => Layout.TogglePanel("perun"),
   });
 
@@ -662,10 +740,13 @@ export default plugin.defineWindow((ctx) => {
       const label = waiting
         ? `Perun \u00b7 ${waiting} waiting`
         : working ? "Perun \u00b7 working" : "Perun";
+      const tone = waiting ? "warning" : working ? "accent" : "";
       return {
         label,
         icon: "activity",
-        tone: waiting ? "warning" : working ? "accent" : undefined,
+        // Omitted rather than set to undefined: the host serialises these props,
+        // and a null tone is not one of its tokens.
+        ...(tone ? { tone } : {}),
         title: "Perun",
       };
     },
@@ -695,8 +776,8 @@ export default plugin.defineWindow((ctx) => {
       () =>
         ui.col({ w: "full", pad: 12, gap: 10, fill: "bg-base" }, [
           ui.row({ align: "center", gap: 8 }, [
-            ui.badge({ text: BADGE[overview.status] }),
-            ui.text(LABEL[overview.status], { size: 13, weight: "medium" }),
+            ui.badge({ text: statusBadge(overview.status) }),
+            ui.text(statusLabel(overview.status), { size: 13, weight: "medium" }),
           ]),
           ui.text(overview.detail || "…", { size: 12, color: "text-weak" }),
           ui.col({ gap: 4 }, [
@@ -791,7 +872,7 @@ export default plugin.defineWindow((ctx) => {
             onPress: view.Handler(() => { selectedAsk = item.id; changed.Fire(); }),
           },
           [
-            ui.text(`${picked ? "\u25b8 " : ""}${item.title || item.kind}`, {
+            ui.text(`${picked ? "\u25b8 " : ""}${item.title || item.kind || "ask"}`, {
               size: 12, weight: picked ? "medium" : "regular",
             }),
             ui.text(age(item.ageSeconds), { size: 11, color: "text-weak" }),
@@ -839,7 +920,7 @@ export default plugin.defineWindow((ctx) => {
                 editor: replyEditor,
                 placeholder: target.targetKind === "permission"
                   ? "why this is denied…"
-                  : `answer ${short(target.title || target.kind)}`,
+                  : `answer ${short(target.title || target.kind || "ask")}`,
                 size: "small",
                 readOnly: sending,
                 onSubmit: view.Handler((ev: any) => void reply(String(ev?.text ?? replyEditor.Text()))),
@@ -883,7 +964,8 @@ export default plugin.defineWindow((ctx) => {
         { label: "Reject", value: "reject", variant: "danger" },
       ];
     }
-    return target.options.map((label) => ({ label, value: label, variant: "outline" }));
+    return (Array.isArray(target.options) ? target.options : [])
+      .map((label) => ({ label: String(label), value: String(label), variant: "outline" as const }));
   }
 
   /** The project's declared checks: the one health signal Perun already holds. */
@@ -892,7 +974,7 @@ export default plugin.defineWindow((ctx) => {
       ui.text("checks", { size: 11, color: "text-weak", weight: "medium" }),
       ...items.slice(0, 4).map((check) =>
         ui.row({ justify: "between", gap: 8 }, [
-          ui.text(check.name, { size: 12 }),
+          ui.text(check.name || "check", { size: 12 }),
           ui.text(checkLine(check), { size: 11, color: checkTone(check) }),
         ]),
       ),
