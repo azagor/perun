@@ -297,10 +297,10 @@ export class PerunService {
       spend: view.spend,
       paused: view.pausedProjects.slice(0, 20),
       detail: redact(view.detail),
-      // The dashboard's inbox URL, built here for the same reason attention
-      // links are: the window gets a URL it may open, never a Perun address it
-      // has to assemble.
-      dashboard: this.client ? `${this.client.baseUrl}/#/attention` : "",
+      // The dashboard's home, not its inbox: "Dashboard" promises the overview, and
+      // an item that needs the operator carries its own inbox link (`attention.link`),
+      // so landing every press on "Needs you" hid the page the button names.
+      dashboard: this.client ? `${this.client.baseUrl}/#/dashboard` : "",
       seq: this.state.seq,
       appOpen: appOpenRequests(this.state.activeRuns),
     };

@@ -324,6 +324,10 @@ test("the service reads a live Perun, and the tail follows one run to its end", 
     assert.equal(overview.activeRuns, 1);
     assert.equal(overview.attention, 1);
     assert.equal(overview.spend, "$1.50 · 2k tok / 24h");
+    // The panel's Dashboard button names the overview, so it lands on the overview.
+    // An item that needs the operator carries the inbox route itself (below), and
+    // landing every press on "Needs you" is what hid the page the button promised.
+    assert.equal(overview.dashboard, `${url}/#/dashboard`);
 
     conforms("runs", service.runs({ limit: 3 }));
 
