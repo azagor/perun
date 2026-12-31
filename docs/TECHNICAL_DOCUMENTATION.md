@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.24.0 (see §15). A file as a path (the clipboard-free way to hand over an image), and one dialog at a time
+**Latest release:** v0.24.1 (see §15). Docs: the README and the technical document describe what shipped
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3392,6 +3392,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-31 — v0.24.1: Docs: the README and the technical document describe what shipped
+
 ### 2026-12-31 — v0.24.0: A file as a path (the clipboard-free way to hand over an image), and one dialog at a time
 
 ### 2026-12-31 — v0.23.0: Dictate into the chat, read your own spend, see a question whole, and compact on request
