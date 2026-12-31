@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.24.0
+
+*Released 2026-12-31.*
+
 ### Added
 
 * **A file can be handed over as a path, which is the only way an image survives a long
@@ -18,7 +24,6 @@ All notable changes are recorded here. Single source of truth for release notes.
   (cancelled, not a file any more, unanswered in time, another platform) is a sentence in
   the composer. Verified end to end in this very session: a PNG read by path at 439k
   tokens, image processed, no clipboard involved.
-
 
 ## v0.23.0
 

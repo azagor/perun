@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.23.0 (see §15). Dictate into the chat, read your own spend, see a question whole, and compact on request
+**Latest release:** v0.24.0 (see §15). A file as a path (the clipboard-free way to hand over an image), and one dialog at a time
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3370,6 +3370,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2026-12-31 — v0.24.0: A file as a path (the clipboard-free way to hand over an image), and one dialog at a time
+
 ### 2026-12-31 — v0.23.0: Dictate into the chat, read your own spend, see a question whole, and compact on request
 
 ### 2026-12-26 — v0.22.10: Skills and Tools audit fixes: unblocking one skill no longer unblocks every other, a project rule stays inside the project, config changes are filed by scope, the archive button follows what the service can move, and Perun's MCP tools are measured instead of snapshotted.
