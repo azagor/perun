@@ -486,9 +486,11 @@ default, so it records decisions without calling OpenCode.
   it every 30 s while the page is open (self-cancelling when the row leaves the DOM), and
   hides it entirely when more than one run is live in the project, because then it could
   show one session's pressure and compact another. `settle()` measures a `compact-manual`
-  row like an automatic one (so the ledger cannot stay incomplete forever), while
-  `_ineffective()` still counts only automatic compactions - pressing the button can
-  never disable the governor.
+  row like an automatic one (so the ledger cannot stay incomplete forever) but refuses a
+  row whose note records `failed` or `refused`: filling an after-value for a compaction
+  that never ran is exactly the claim this ledger exists to prevent. `_ineffective()`
+  still counts only automatic compactions - pressing the button can never disable the
+  governor.
 * `tick()` — one pass over `registry.recent_sessions()`, rate-limited to 60 s,
   called from the existing reconcile loop; keeps `last_status()` for the
   dashboard.

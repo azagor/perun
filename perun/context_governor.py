@@ -236,6 +236,11 @@ def settle(session: dict[str, Any],
     # button can never disable the governor.
     if not last or last.get("action") not in ("compact", "compact-manual"):
         return {"settled": False}
+    # A row that records a failure or a refusal must never be "settled": filling its
+    # after-value would claim a compaction that did not happen, which is the one thing
+    # this ledger exists to prevent.
+    if str(last.get("note") or "").startswith(("failed", "refused")):
+        return {"settled": False}
     # Already measured: tokens and a message delta are both recorded.
     if int(last.get("tokens_after") or 0) and int(last.get("messages_after") or 0):
         return {"settled": False}
@@ -424,6 +429,10 @@ def compact_now(session_pk: int, *,
             return {"ok": False,
                     "reason": "the session started working; compact it when the turn ends"}
     except Exception as exc:
+        # The row exists already, so close it: `settle()` must not later "measure" a
+        # compaction that never ran.
+        registry.update_context_event(int(event.get("id") or 0),
+                                      note=f"failed: {exc}"[:300])
         return {"ok": False, "reason": f"the OpenCode service is not reachable: {exc}"}
     try:
         reply = api.compact(sid)

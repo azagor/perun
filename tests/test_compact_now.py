@@ -156,3 +156,45 @@ def test_a_shadow_decision_is_not_settled(monkeypatch):
     assert context_governor.settle({"id": 5, "opencode_session_id": "ses_x"},
                                    api=_Api())["settled"] is False
     assert calls == []
+
+
+def test_an_outage_at_the_second_check_closes_the_row_as_failed(monkeypatch):
+    """The row is written before the call, so a refusal must say so - settle() reads it."""
+    seen = _wire(monkeypatch)
+
+    class _Flaky(_Api):
+        def __init__(self):
+            super().__init__()
+            self.asks = 0
+
+        def session_active(self, sid):
+            self.asks += 1
+            if self.asks == 1:
+                return False
+            raise RuntimeError("connection reset")
+
+        def compact(self, sid):  # pragma: no cover - must not run
+            raise AssertionError("compacted without a second all-clear")
+
+    result = context_governor.compact_now(5, api=_Flaky())
+
+    assert result["ok"] is False
+    assert "not reachable" in result["reason"]
+    assert seen["update"]["note"].startswith("failed"), seen["update"]
+
+
+def test_a_failed_or_refused_row_is_never_settled(monkeypatch):
+    """Filling an after-value would claim a compaction that did not happen."""
+    measured: list = []
+    monkeypatch.setattr(context_governor, "_measure",
+                        lambda *a, **k: measured.append(1) or {"tokens": 1})
+
+    for note in ("failed: connection reset", "refused: the session started working"):
+        monkeypatch.setattr(
+            context_governor.registry, "last_context_event",
+            lambda pk, n=note: {"action": "compact-manual", "tokens_after": 0,
+                                "messages_after": 0, "note": n})
+        assert context_governor.settle(
+            {"id": 5, "opencode_session_id": "ses_x"}, api=_Api())["settled"] is False
+
+    assert measured == [], "a row that records a failure is not a compaction to measure"

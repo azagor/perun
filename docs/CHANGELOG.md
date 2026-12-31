@@ -7713,3 +7713,6 @@ OpenCode projects.
   the only thing telling two such rooms apart, never does; the chip is shown only when
   the label really is the id; and a public room reads as its name (`#general`) instead
   of its raw id.
+  rather than a percentage, since Perun knows that number and not the model's window. A row
+  that records a `failed` or `refused` compaction is never settled: an after-value for a
+  compaction that did not run would be the ledger claiming more than it did.
