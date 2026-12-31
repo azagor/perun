@@ -645,6 +645,29 @@
         composer.appendChild(stop);
         composer.appendChild(send);
 
+        // A file handed over as a *path*: an image pasted into a terminal travels as a
+        // bitmap through the OS clipboard, and a busy session times that read out. A
+        // path is text, pastes everywhere, and the agent opens the file itself.
+        if (options.onPickFile) {
+            var attach = el('button', {
+                class: 'btn ghost', id: 'orch-attach', type: 'button',
+                title: 'Copy the path of a file - a path pastes where an image cannot',
+                'aria-label': 'Copy the path of a file',
+            }, '\u{1F4CE}');
+            attach.addEventListener('click', function () {
+                attach.disabled = true;
+                Promise.resolve(options.onPickFile()).then(function (res) {
+                    attach.disabled = false;
+                    setNote((res && res.message) || 'No file chosen.');
+                    input.focus();
+                }, function (err) {
+                    attach.disabled = false;
+                    setNote((err && err.message) || String(err));
+                    input.focus();
+                });
+            });
+            composer.appendChild(attach);
+        }
         var chat = el('div', { class: 'chat card' });
         chat.appendChild(log);
         chat.appendChild(jump);

@@ -7722,3 +7722,15 @@ OpenCode projects.
   rather than a percentage, since Perun knows that number and not the model's window. A row
   that records a `failed` or `refused` compaction is never settled: an after-value for a
   compaction that did not run would be the ledger claiming more than it did.
+* **A file can be handed over as a path, which is the only way an image survives a long
+  session.** A bitmap pasted into a terminal travels through the OS clipboard, and a busy
+  session reports `Clipboard read timed out.` instead of attaching it - the same paste
+  works in a fresh session, so the failure is the render loop starving the clipboard
+  service, not the image. `perun/attachments.py` opens the operating system's own dialog
+  (`POST /api/attachments/pick`; a browser cannot learn an absolute path from a file
+  input, so the local server asks), and the chat's new paperclip copies the chosen path
+  to the clipboard: a path is text, pastes anywhere, and the agent opens the file itself.
+  Nothing is read or uploaded - only the name of a file comes back - and every refusal
+  (cancelled, not a file any more, unanswered in time, another platform) is a sentence in
+  the composer. Verified end to end in this very session: a PNG read by path at 439k
+  tokens, image processed, no clipboard involved.

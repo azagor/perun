@@ -40,7 +40,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
-from . import (__version__, action_proposals, checks, config, context, control,
+from . import (__version__, action_proposals, attachments, checks, config, context, control,
                context_governor, coroutines, db, dictation, discovery, git, local_llm,
                manifest, memory, model_manager, projects, providers, registry,
                scaffold, shared_projects, shared_project_sync, vscode_bridge,
@@ -4209,6 +4209,22 @@ def api_compact_session(session_pk: int) -> dict[str, Any]:
     if not result.get("ok"):
         return {"ok": False, "reason": str(result.get("reason") or "compaction failed")}
     return result
+
+
+@app.post("/api/attachments/pick")
+def api_pick_attachment() -> dict[str, Any]:
+    """Ask the operating system for a file, and return its **path**.
+
+    This is the fix for "pasting an image times out in a long session": a bitmap
+    travels through the clipboard and a busy terminal reports a read timeout, while a
+    path is plain text that pastes reliably and lets the agent open the file itself.
+    A browser cannot learn an absolute path from a file input, so the local server
+    shows the OS dialog. Nothing is read or uploaded - only the chosen name comes back,
+    and the dashboard puts it on the clipboard for the operator to paste.
+
+    Windows-only by nature; elsewhere it says so and the operator types the path.
+    """
+    return attachments.pick_file()
 
 
 @app.post("/api/runs/{run_uid}/app-open")

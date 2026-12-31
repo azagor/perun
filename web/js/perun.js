@@ -539,6 +539,39 @@ async function dictateHex(action) {
         return { ok: false, message: (e && e.message) || 'Hex did not answer.' };
     }
 }
+
+/**
+ * Hand a file to the session as a path, because an image cannot always get there.
+ *
+ * A bitmap pasted into a terminal goes through the OS clipboard, and a busy session
+ * reports a clipboard read timeout instead of attaching it. A path is text: it
+ * pastes reliably and the agent opens the file itself. The server shows the OS dialog
+ * (a browser cannot learn an absolute path from a file input); this puts the result on
+ * the clipboard, and says the path out loud when that is refused.
+ */
+async function pickAttachmentPath() {
+    try {
+        const res = await api('/api/attachments/pick', { method: 'POST' });
+        if (!res || !res.ok) {
+            return { ok: false, message: (res && res.reason) || 'No file chosen.' };
+        }
+        let copied = false;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(res.path);
+                copied = true;
+            }
+        } catch (e) { /* the path is still shown below */ }
+        return {
+            ok: true,
+            message: copied
+                ? `Copied the path to ${res.name} - paste it into the session`
+                : `Path: ${res.path}`,
+        };
+    } catch (e) {
+        return { ok: false, message: (e && e.message) || 'Could not pick a file.' };
+    }
+}
 async function loadSettings() { state.settings = (await api('/api/settings')).settings; }
 
 let _globalInstructionsDir = null;
@@ -5121,6 +5154,7 @@ async function viewOrchestrator() {
             try { localStorage.setItem(HEX_TIP_KEY, '1'); } catch (e) { /* private mode */ }
         },
         onDictate: (action) => dictateHex(action),
+        onPickFile: () => pickAttachmentPath(),
         onSend: (text) => sendPrompt(text),
         onStop: () => stopRun(),
     });

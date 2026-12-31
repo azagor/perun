@@ -3038,3 +3038,14 @@ Perun integrates at the harness/prompt layer (see `docs/TECHNICAL_DOCUMENTATION.
   `https://peruninthemachine.com/perunchat/public_chat.html`
 * Gateway + SDK repository: `https://github.com/azagor/perun_chat`
 * PerunChat project path on this machine: `C:\my_apps\perun_chat`
+### `perun/attachments.py`
+Hand a file to an agent as a **path**, because a bitmap cannot always get there: a pasted
+image goes through the OS clipboard, and a busy terminal reports a read timeout instead of
+attaching it (a fresh session with the same image works, so the render loop - not the
+image - is the failure). A path is text, so it pastes reliably and the agent opens the
+file itself.
+* `pick_file(runner=...)` - the OS file dialog (Windows; `-STA` PowerShell), returning
+  `{ok, path, name}` or a sentence: `cancelled`, `not a file any more`, `not answered in
+  time`, or "paste the file's path" on another platform. `runner` is injected so the
+  dialog itself is the only part tests cannot touch. Served as
+  `POST /api/attachments/pick`; the chat's paperclip copies the result to the clipboard.
