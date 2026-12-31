@@ -1667,6 +1667,125 @@ def perun_run_status(run_id: str) -> str:
     return "\n".join(lines)
 
 
+def _current_run() -> dict | None:
+    """The run this process belongs to: the TUI's marker, else the project's live run.
+
+    Perun launches a run's terminal with ``PERUN_RUN_UID`` in its environment, and
+    every descendant - ``opencode``, and this MCP server under it - inherits it. That
+    is exact. The fallback is a guess with a reason, so the answer says which one was
+    used.
+    """
+    uid = str(os.environ.get("PERUN_RUN_UID", "") or "").strip()
+    if uid:
+        run = registry.get_run(uid)
+        if run:
+            return run
+    project = _resolve_project(None)
+    if not project:
+        return None
+    for run in registry.list_runs(project_id=int(project["id"]), limit=10):
+        if str(run.get("status") or "") == "running":
+            return run
+    return None
+
+
+def _usage_model_lines(raw: str) -> list[str]:
+    """The per-model breakdown, as lines, from whatever shape the snapshot stored."""
+    try:
+        models = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(models, dict):
+        return []
+    out: list[str] = []
+    for name, entry in list(models.items())[:6]:
+        entry = entry if isinstance(entry, dict) else {}
+        tin = int(entry.get("tokens_in") or entry.get("input") or 0)
+        tout = int(entry.get("tokens_out") or entry.get("output") or 0)
+        cost = entry.get("cost_usd") or entry.get("cost") or 0
+        line = f"    {name}: {tin:,} in / {tout:,} out"
+        try:
+            line += f", ${float(cost):.4f}" if float(cost or 0) else ""
+        except (TypeError, ValueError):
+            pass
+        out.append(line)
+    return out
+
+
+@mcp.tool
+def perun_usage(run_id: str = "", hours: int = 24) -> str:
+    """What this session has spent - tokens, cache reads, dollars - and the roll-up.
+
+    Read this instead of guessing at an endpoint when a question is "how much is this
+    costing". It needs no call to the OpenCode service: Perun records the snapshot on
+    the session row (``tokens_in``/``tokens_out``/``cache_read``/``cost_usd``), and
+    this tool reads it.
+
+    Args:
+        run_id: A run uid from ``perun_start_session``. Omit for the run this session
+            belongs to (``PERUN_RUN_UID``, else the newest live run of this project).
+        hours: Window for the machine-wide and per-project roll-up (default 24).
+    """
+    run = registry.get_run(run_id) if run_id else _current_run()
+    if run_id and not run:
+        return f"[perun] No such run: {run_id}"
+
+    lines: list[str] = []
+    session: dict = {}
+    if not run:
+        lines.append("[perun] No run is attributable to this session, so there is no "
+                     "per-session line. The roll-ups below are still real.")
+    else:
+        pk = run.get("session_pk")
+        session = (registry.get_session(int(pk)) if pk else None) or {}
+        if not session:
+            oc_sid = str(run.get("opencode_session_id") or "").strip()
+            if oc_sid:
+                session = registry.find_session_by_opencode(
+                    int(run.get("project_id") or 0), oc_sid) or {}
+        project = registry.get_project(int(run.get("project_id") or 0)) or {}
+        how = "by run id" if run_id else (
+            "by PERUN_RUN_UID" if os.environ.get("PERUN_RUN_UID") else "as this project's live run")
+        lines.append(f"[perun] run {run.get('run_uid')} ({project.get('slug', '?')}, "
+                     f"{run.get('surface') or 'headless'}, {run.get('status')}), matched {how}")
+        lines.append(f"  started:  {run.get('started_at') or '-'}")
+        lines.append(f"  model:    {run.get('model') or '-'}   agent: {run.get('agent') or '-'}")
+        if not session:
+            lines.append("  session:  no session row, so nothing is metered yet")
+        else:
+            lines.append(f"  session:  {session.get('opencode_session_id') or '?'}")
+            lines.append(f"  tokens:   {int(session.get('tokens_in') or 0):,} in / "
+                         f"{int(session.get('tokens_out') or 0):,} out")
+            lines.append(f"  cache:    {int(session.get('cache_read') or 0):,} read")
+            lines.append(f"  cost:     ${float(session.get('cost_usd') or 0):.4f}")
+            complete = bool(session.get("usage_complete"))
+            lines.append(f"  captured: {session.get('usage_at') or 'never'}"
+                         f"   messages: {int(session.get('usage_messages') or 0):,}"
+                         f"   complete: {'yes' if complete else 'NO - a partial snapshot'}")
+            lines.extend(_usage_model_lines(str(session.get("usage_models") or "")))
+            if not complete:
+                lines.append("  note:     a partial snapshot still under-counts; Perun "
+                             "re-reads it on its next pass")
+
+    try:
+        window = max(1, int(hours))
+    except (TypeError, ValueError):
+        window = 24
+    pid = int(run.get("project_id") or 0) if run else 0
+    total = registry.usage_totals(window)
+    lines.append(f"  last {window}h, machine: {int(total.get('sessions') or 0)} session(s), "
+                 f"{int(total.get('tokens_in') or 0):,} in / "
+                 f"{int(total.get('tokens_out') or 0):,} out, "
+                 f"${float(total.get('cost_usd') or 0):.2f}"
+                 + (f" ({int(total.get('incomplete') or 0)} partial)"
+                    if total.get("incomplete") else ""))
+    if pid:
+        mine = registry.usage_totals(window, project_id=pid)
+        lines.append(f"  last {window}h, this project: {int(mine.get('sessions') or 0)} session(s), "
+                     f"${float(mine.get('cost_usd') or 0):.2f}")
+    return "\n".join(lines)
+
+
 @mcp.tool
 def perun_telegram_send(text: str, chat_id: str = "") -> str:
     """Send a Telegram message to a chat allowed by Perun's configuration.

@@ -860,7 +860,10 @@ Start / stream / cancel headless `opencode run`.
   blocks (never as reply output), and carries a tool's `input`, `title` and a
   bounded `output` (`TOOL_OUTPUT_STREAM_LIMIT`) so a card can show the result;
   `TOOL_INPUT_STREAM_LIMIT` / `TOOL_OUTPUT_STREAM_LIMIT` bound what the *stream*
-  carries for both producers, while the full text stays in the run log.
+  carries for both producers, while the full text stays in the run log. A
+  **question** is the exception (`QUESTION_INPUT_LIMIT`, `QUESTION_TOOLS`): its
+  arguments are the header, the question and every option with its explanation, so
+  the 400-character stream bound cut one mid-word and made it unreadable.
   `cancel()` records `turn_stopped: false` when a session run's `interrupt` call
   failed, because the turn may still be running. Agent precedence:
   explicit arg → `project.agent` → (control only) `orchestrator_agent`, else the
@@ -2274,7 +2277,9 @@ banner and PyPI version check are disabled
 command**), `perun_verify_proposal` (**run an executed proposal's approved
 script after the operator confirms the command + sha256**),
 `perun_start_session`,
-`perun_ask`, `perun_run_status`, `perun_telegram_send`,
+`perun_ask`, `perun_run_status`, `perun_usage` (**what this session spent, read
+from the session row: tokens, cache reads, dollars, and the roll-up - so the agent
+never has to guess at an endpoint**), `perun_telegram_send`,
 `perun_ask_operator` (**ask the human and return their answer into this
 session**), `perun_await_operator` (**wait again on an already-asked question**),
 `perun_attention_list`,
@@ -2354,7 +2359,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   it does not), `dictateLabel(recording)` and `dictationNext(state, action, res,
   info)` (the Dictate button's whole state after one answer, so the paths that are
   awkward to click through - a Hex that is closed, one that dies mid-recording - are
-  testable), and `mount(host, opts)`
+  testable), `questionView(input)` (a `question` call's arguments as a header, the
+  question and its options; `null` when it is not one, so the caller keeps the raw
+  arguments), and `mount(host, opts)`
   (DOM, pinned-to-bottom scroll, Stop, renders coalesced to one per animation
   frame). Exposed as `window.PerunOrchestratorChat` and as a CommonJS module.
 * `web/js/chat_core.js` — pure dashboard-chat decisions, moved out of

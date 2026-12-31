@@ -887,6 +887,16 @@ body[data-storm="storm"] .topbar::after { opacity: .9; animation: bar-sweep 2.2s
 .orch-tool[data-status="failed"] .orch-tool-status { color: var(--red); }
 .orch-tool-input, .orch-tool-output { margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font-size: .74rem; line-height: 1.5; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .orch-tool-output { color: var(--text-secondary); background: rgba(0, 0, 0, .18); }
+/* A `question` card: the header, the question, and each option with the sentence
+   that explains it. `overflow: hidden` on `.orch-tool` is why the options must wrap
+   rather than be one long line. */
+.orch-question { padding: 10px 12px; border-top: 1px solid var(--border); }
+.orch-question-header { font-size: .68rem; letter-spacing: 1.6px; text-transform: uppercase; color: var(--gold); }
+.orch-question-text { margin-top: 4px; font-size: .86rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.orch-question-options { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.orch-question-options li { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); }
+.orch-question-label { font-size: .82rem; font-weight: 600; color: var(--text-primary); }
+.orch-question-desc { font-size: .76rem; color: var(--text-secondary); overflow-wrap: anywhere; }
 
 .orch-reasoning { border-left: 2px solid var(--border-strong); padding-left: 10px; }
 .orch-reasoning > summary { cursor: pointer; font-size: .74rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }

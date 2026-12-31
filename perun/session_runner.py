@@ -27,6 +27,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import opencode_api, registry
 from .orchestrator import (
+    QUESTION_INPUT_LIMIT,
+    QUESTION_TOOLS,
     TOOL_INPUT_STREAM_LIMIT,
     TOOL_OUTPUT_STREAM_LIMIT,
     compose_prompt,
@@ -60,21 +62,27 @@ MAX_TEXT_PARTS = 4000
 #: owns the constant so the two producers cannot drift apart.
 
 
-def tool_input_text(data: Dict[str, Any]) -> str:
+def tool_input_text(data: Dict[str, Any], tool: str = "") -> str:
     """A tool call's arguments as one line, from whichever event carried them.
 
     ``session.tool.called`` carries the parsed object; a raw JSON string is
     accepted too, so subscribing to ``tool.input.ended`` later needs no change
     here.
+
+    A question is the exception to the stream bound: its arguments are the text the
+    operator has to read - the header, the question and every option with the
+    sentence that explains it - and 400 characters cut one mid-word, so it keeps
+    ``QUESTION_INPUT_LIMIT`` instead.
     """
+    limit = QUESTION_INPUT_LIMIT if tool in QUESTION_TOOLS else TOOL_INPUT_STREAM_LIMIT
     parsed = data.get("input")
     if isinstance(parsed, dict) and parsed:
         try:
-            return json.dumps(parsed)[:TOOL_INPUT_STREAM_LIMIT]
+            return json.dumps(parsed)[:limit]
         except (TypeError, ValueError):
             return ""
     raw = data.get("text")
-    return str(raw)[:TOOL_INPUT_STREAM_LIMIT] if isinstance(raw, str) else ""
+    return str(raw)[:limit] if isinstance(raw, str) else ""
 
 
 def tool_result_text(data: Dict[str, Any]) -> str:
@@ -394,7 +402,7 @@ class SessionRunner:
                 }[etype]
                 self._publish_tool(
                     run_uid, call_id, tool_names.get(call_id, "tool"), status,
-                    input_text=tool_input_text(data),
+                    input_text=tool_input_text(data, tool_names.get(call_id, "tool")),
                     output_text=tool_result_text(data),
                 )
             elif etype == "session.execution.succeeded":

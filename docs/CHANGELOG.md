@@ -101,8 +101,24 @@ All notable changes are recorded here. Single source of truth for release notes.
   click through, a Hex that dies *while* recording, which now leaves the composer
   ready to start a dictation instead of sending `stop` to a dead app - and Hex's
   reply is decoded as UTF-8 rather than with the locale codec.
+* **`perun_usage`: an agent can read its own spend.** The session row already held
+  `tokens_in`/`tokens_out`/`cache_read`/`cost_usd`, but only the dashboard could see
+  it, so answering "what is this costing" meant guessing at endpoints. The tool
+  resolves the run the caller belongs to (the `PERUN_RUN_UID` Perun exports into a
+  TUI's environment, else the project's live run, and it says which), prints the
+  session's tokens, cache reads, dollars and the per-model breakdown, warns when the
+  snapshot is partial, and adds the machine-wide and per-project roll-up for a
+  window. It is a read: no call to the OpenCode service.
 
 ### Fixed
+
+* **A question reached the dashboard cut off mid-word.** `tool_input_text()` bounded
+  every tool's arguments at `TOOL_INPUT_STREAM_LIMIT` (400 characters), which is right
+  for a file body and wrong for the one call whose arguments *are* the message: a
+  question with two explained options was sliced inside the second description. A
+  question now keeps `QUESTION_INPUT_LIMIT` (4 000), and the chat renders it as a card
+  - header, question, and each option with the sentence explaining it
+  (`questionView()`) - instead of a `<pre>` of raw JSON.
 
 * **Stop no longer appears on an idle chat.** `.btn` sets its own `display`, which
   beats the browser rule for the `hidden` attribute, so `stop.hidden = !running`

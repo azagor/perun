@@ -526,6 +526,63 @@
         };
     }
 
+    /**
+     * A `question` call's arguments, as something an operator can read.
+     *
+     * The tool's arguments *are* the message - a header, the question, and each
+     * option with the sentence explaining it - so a question is only worth showing
+     * if it is shown as one. `null` means "not a question I understand": the caller
+     * then keeps the raw arguments it would have shown anyway.
+     */
+    function questionView(input) {
+        var data = input;
+        if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch (e) { return null; }
+        }
+        if (!data || typeof data !== 'object') { return null; }
+        var list = data.questions;
+        if (!Array.isArray(list) && Array.isArray(data.options)) { list = [data]; }
+        if (!Array.isArray(list) || !list.length) { return null; }
+        var out = [];
+        list.slice(0, 4).forEach(function (q) {
+            if (!q || typeof q !== 'object') { return; }
+            var options = Array.isArray(q.options) ? q.options : [];
+            out.push({
+                header: String(q.header || ''),
+                question: String(q.question || q.text || ''),
+                options: options.slice(0, 8).map(function (o) {
+                    if (o && typeof o === 'object') {
+                        return { label: String(o.label || ''),
+                                 description: String(o.description || '') };
+                    }
+                    return { label: String(o == null ? '' : o), description: '' };
+                }),
+            });
+        });
+        return out.length ? out : null;
+    }
+
+    function questionNode(item) {
+        var wrap = el('div', { class: 'orch-question' });
+        if (item.header) {
+            wrap.appendChild(el('div', { class: 'orch-question-header' }, item.header));
+        }
+        if (item.question) {
+            wrap.appendChild(el('div', { class: 'orch-question-text' }, item.question));
+        }
+        if (item.options.length) {
+            var list = el('ul', { class: 'orch-question-options' });
+            item.options.forEach(function (o) {
+                var li = el('li', {});
+                if (o.label) { li.appendChild(el('span', { class: 'orch-question-label' }, o.label)); }
+                if (o.description) { li.appendChild(el('span', { class: 'orch-question-desc' }, o.description)); }
+                list.appendChild(li);
+            });
+            wrap.appendChild(list);
+        }
+        return wrap;
+    }
+
     function el(tag, attrs, text) {
         var node = document.createElement(tag);
         if (attrs) {
@@ -725,16 +782,22 @@
                 if (ref.rendered[card.id] === sig) { return; }
                 ref.rendered[card.id] = sig;
                 // A phase change must not collapse a card the operator opened.
+                var first = !node.firstChild;
                 var expanded = !!(node.firstChild && node.firstChild.open);
                 node.innerHTML = '';
                 var det = el('details', { class: 'orch-tool', dataset: { status: card.status || 'running' } });
-                det.open = expanded;
+                // A question is the point of the turn, so its card opens itself once;
+                // after that the operator's own expand/collapse wins.
+                det.open = expanded || (first && card.tool === 'question');
                 var sum = el('summary', {});
                 sum.appendChild(el('span', { class: 'orch-tool-name' }, card.tool || 'tool'));
                 if (card.title) { sum.appendChild(el('span', { class: 'orch-tool-title' }, card.title)); }
                 sum.appendChild(el('span', { class: 'orch-tool-status' }, card.status || 'running'));
                 det.appendChild(sum);
-                if (card.input) {
+                var asked = card.tool === 'question' ? questionView(card.input) : null;
+                if (asked) {
+                    asked.forEach(function (item) { det.appendChild(questionNode(item)); });
+                } else if (card.input) {
                     det.appendChild(el('pre', { class: 'orch-tool-input' }, card.input));
                 }
                 if (card.output) {
@@ -891,6 +954,7 @@
         dictationNote: dictationNote,
         dictateLabel: dictateLabel,
         dictationNext: dictationNext,
+        questionView: questionView,
         mount: mount,
     };
 });

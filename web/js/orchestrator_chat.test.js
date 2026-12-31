@@ -538,3 +538,47 @@ test('toggle flips the state it is given', () => {
     assert.equal(chat.dictationNext(IDLE, 'toggle', { ok: true }, INFO).recording, true);
     assert.equal(chat.dictationNext(RECORDING, 'toggle', { ok: true }, INFO).recording, false);
 });
+
+// ------------------------------------------------------------------ questions
+// A question is the one tool call whose arguments are the message, so it is
+// rendered as one: header, question, and each option with its explanation. If it
+// does not parse, the caller keeps the raw text it would have shown anyway.
+
+const ASKED = JSON.stringify({
+    questions: [{
+        header: 'Where to run it',
+        question: 'Where should this run?',
+        options: [
+            { label: 'Perun run in the project (Recommended)', description: 'Starts a run in perun.' },
+            { label: 'Edit directly', description: 'Faster, no approval gate.' },
+        ],
+    }],
+});
+
+test('a question keeps its header, text and options', () => {
+    const asked = chat.questionView(ASKED);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].header, 'Where to run it');
+    assert.equal(asked[0].question, 'Where should this run?');
+    assert.deepEqual(asked[0].options.map((o) => o.label),
+        ['Perun run in the project (Recommended)', 'Edit directly']);
+    assert.match(asked[0].options[1].description, /approval gate/);
+});
+
+test('a question is accepted already parsed, and in the single-question shape', () => {
+    const parsed = chat.questionView(JSON.parse(ASKED));
+    assert.equal(parsed[0].options.length, 2);
+
+    const single = chat.questionView({ header: 'Pick', options: ['A', 'B'] });
+    assert.equal(single[0].header, 'Pick');
+    assert.deepEqual(single[0].options, [{ label: 'A', description: '' }, { label: 'B', description: '' }]);
+});
+
+test('something that is not a question is left to the raw view', () => {
+    assert.equal(chat.questionView('{"command":"npm test"}'), null);
+    assert.equal(chat.questionView('not json'), null);
+    assert.equal(chat.questionView(''), null);
+    assert.equal(chat.questionView(null), null);
+    assert.equal(chat.questionView({ questions: [] }), null);
+    assert.equal(chat.questionView({ questions: [null] }), null);
+});

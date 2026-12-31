@@ -590,3 +590,35 @@ def test_reconcile_runs_sweeps_a_closed_terminal_without_a_restart(orch, api, pr
 
     assert result["interrupted"] == ["run_tui_closed"]
     assert registry.get_run("run_tui_closed")["status"] == "interrupted"
+
+
+# --------------------------------------------------------------------------- #
+# A question is the one tool call whose arguments are the message
+# --------------------------------------------------------------------------- #
+def test_a_question_keeps_its_options_instead_of_stopping_at_400():
+    """The stream bound cut a question mid-word, so it keeps a larger one."""
+    from perun import session_runner
+
+    data = {"input": {"questions": [{
+        "header": "Where to run it",
+        "question": "Where should this run?",
+        "options": [
+            {"label": "Perun run in the project (Recommended)", "description": "x" * 200},
+            {"label": "Edit directly", "description": "y" * 200},
+        ],
+    }]}}
+
+    text = session_runner.tool_input_text(data, "question")
+
+    assert len(text) > session_runner.TOOL_INPUT_STREAM_LIMIT
+    assert '"Edit directly"' in text, "the second option is still there"
+    assert len(text) <= session_runner.QUESTION_INPUT_LIMIT
+
+
+def test_an_ordinary_tool_input_is_still_bounded_by_the_stream_limit():
+    """Only a question is the message; a file body stays cheap on the wire."""
+    from perun import session_runner
+
+    text = session_runner.tool_input_text({"input": {"content": "z" * 5000}}, "edit")
+
+    assert len(text) == session_runner.TOOL_INPUT_STREAM_LIMIT

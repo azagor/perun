@@ -36,6 +36,14 @@ MAX_STORED_OUTPUT = 200_000
 #: history can still show everything. Shared by both producers: the CLI parser
 #: here and ``session_runner``.
 TOOL_OUTPUT_STREAM_LIMIT = 8_000
+
+#: Tools whose arguments *are* the message: a question the operator has to read,
+#: with its options and the sentence explaining each one. The stream bound cut one
+#: mid-word ("...the faster route, no approval ga"), which made the question
+#: unreadable. Still bounded - a tool input is untrusted text - but big enough for
+#: a real question.
+QUESTION_INPUT_LIMIT = 4_000
+QUESTION_TOOLS = frozenset({"question", "ask_user", "perun_ask_operator"})
 TOOL_INPUT_STREAM_LIMIT = 400
 HISTORY_LIMIT = 4000
 _PROMPT_FILE_PATTERN = "perun_prompt_*.txt"
@@ -752,7 +760,9 @@ def parse_event(line: str) -> dict[str, Any] | None:
                 out["title"] = str(state["title"])[:200]
             if state.get("input"):
                 try:
-                    out["text"] = json.dumps(state["input"])[:TOOL_INPUT_STREAM_LIMIT]
+                    limit = (QUESTION_INPUT_LIMIT if tool in QUESTION_TOOLS
+                             else TOOL_INPUT_STREAM_LIMIT)
+                    out["text"] = json.dumps(state["input"])[:limit]
                 except Exception:
                     pass
             # The result is what makes a tool card worth showing; the full
