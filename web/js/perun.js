@@ -5148,9 +5148,13 @@ async function viewOrchestrator() {
     async function refreshContext() {
         try {
             const active = await api('/api/runs/active');
-            const mine = (active.runs || []).find((r) => r.project_slug === controlSlug
+            // One live run in this project, or nothing: with two, the row could show
+            // one session's pressure and compact the other. `perun_usage` refuses the
+            // same ambiguity (it names the runs and asks for an id) rather than guess.
+            const live = (active.runs || []).filter((r) => r.project_slug === controlSlug
                 && r.session_pk);
-            if (!mine) { contextRow.hidden = true; return; }
+            if (live.length !== 1) { contextRow.hidden = true; return; }
+            const mine = live[0];
             const info = await api(`/api/sessions/${mine.session_pk}/context`);
             if (!info || !info.ok) { contextRow.hidden = true; return; }
             const view = ChatCore.contextPressure(info.tokens, info.threshold);
@@ -5185,6 +5189,14 @@ async function viewOrchestrator() {
         }
     }
     void refreshContext();
+    // The number only grows while the conversation does, so it is re-read while the
+    // page is open - and the timer cancels itself when the row leaves the document,
+    // which is the same self-cleaning pattern the usage cards use. A stale reading is
+    // worse than none: it would under-report exactly when room is about to matter.
+    const contextTimer = setInterval(() => {
+        if (!contextRow.isConnected) { clearInterval(contextTimer); return; }
+        if (document.visibilityState === 'visible') { void refreshContext(); }
+    }, 30000);
 
     const historySelect = $('#orch-history');
 

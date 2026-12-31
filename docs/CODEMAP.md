@@ -473,14 +473,22 @@ default, so it records decisions without calling OpenCode.
   or a real `api.compact()` after a final active-session re-check.
 * `compact_now()` — the operator's own request (`POST /api/sessions/{pk}/compact`),
   free of the threshold/cooldown/daily cap because it is a decision rather than a
-  policy, but still refusing an **active** session: compaction rewrites the
-  conversation and resets the prompt cache under a running turn. It records
-  `compact-manual` (so the automatic ledger and its caps are untouched) and anchors the
-  summariser message like the automatic path. This is what makes room for the thing
-  that will not fit — an image, a long paste — which an idle-boundary compaction is
-  always too late for. `GET /api/sessions/{pk}/context` gives the caller the live token
-  count to show next to it; Perun knows the governor's threshold, never the model's
-  window, so nothing is reported as a percentage.
+  policy, but still refusing an **active** session - twice: before the measurement and
+  again immediately before `api.compact()`, because measuring is a service round-trip
+  in which a turn can start. Both the measurement and the activity check degrade to a
+  reason instead of raising. It records `compact-manual` (so the automatic ledger and
+  its caps are untouched) and anchors the summariser message like the automatic path.
+  This is what makes room for the thing that will not fit - an image, a long paste -
+  which an idle-boundary compaction is always too late for.
+  `GET /api/sessions/{pk}/context` gives the caller the live token count to show next
+  to it; Perun knows the governor's threshold, never the model's window, so nothing is
+  reported as a percentage. The chat shows that line with a **Compact** button, re-reads
+  it every 30 s while the page is open (self-cancelling when the row leaves the DOM), and
+  hides it entirely when more than one run is live in the project, because then it could
+  show one session's pressure and compact another. `settle()` measures a `compact-manual`
+  row like an automatic one (so the ledger cannot stay incomplete forever), while
+  `_ineffective()` still counts only automatic compactions - pressing the button can
+  never disable the governor.
 * `tick()` — one pass over `registry.recent_sessions()`, rate-limited to 60 s,
   called from the existing reconcile loop; keeps `last_status()` for the
   dashboard.

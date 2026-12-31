@@ -230,7 +230,11 @@ def settle(session: dict[str, Any],
     if not pk or not sid:
         return {"settled": False}
     last = registry.last_context_event(pk)
-    if not last or last.get("action") != "compact":
+    # A manual compaction is measured like an automatic one: the operator deserves to
+    # know whether the button helped, and an unmeasured row would stay "incomplete"
+    # forever. `_ineffective()` still counts only the automatic ones, so pressing the
+    # button can never disable the governor.
+    if not last or last.get("action") not in ("compact", "compact-manual"):
         return {"settled": False}
     # Already measured: tokens and a message delta are both recorded.
     if int(last.get("tokens_after") or 0) and int(last.get("messages_after") or 0):
@@ -317,7 +321,7 @@ def maybe_compact(
     messages = int(session.get("usage_messages") or 0)
     cost = float(session.get("cost_usd") or 0)
     last = registry.last_context_event(pk)
-    if last and last.get("action") in ("compact", "would-compact"):
+    if last and last.get("action") in ("compact", "would-compact", "compact-manual"):
         gap = messages - int(last.get("messages_before") or 0)
         if gap < int(settings.context_governor_turns or 0):
             return {"ok": True, "skipped": "cooldown"}
@@ -387,19 +391,40 @@ def compact_now(session_pk: int, *,
     if not sid:
         return {"ok": False, "reason": "that session has no OpenCode id yet"}
     api = api or opencode_api.default_api()
+
+    def _active() -> bool:
+        """Whether a turn is running, or raises if the service cannot be asked."""
+        return bool(api.session_active(sid))
+
     try:
-        if api.session_active(sid):
+        if _active():
             return {"ok": False,
                     "reason": "the session is working; compact it when the turn ends"}
     except Exception as exc:
         return {"ok": False, "reason": f"the OpenCode service is not reachable: {exc}"}
 
-    before = live_context_tokens(api, sid)
+    try:
+        before = live_context_tokens(api, sid)
+    except Exception as exc:
+        # Measuring is a service round-trip of its own; an outage here is the same
+        # answer as an outage above, not a 500 the caller has to decode.
+        return {"ok": False, "reason": f"could not measure the session: {exc}"}
+
     event = registry.record_context_event(
         pk, "compact-manual", tokens_before=before,
         cost_before=float(session.get("cost_usd") or 0),
         messages_before=int(session.get("usage_messages") or 0),
         note="requested by the operator")
+    # The measurement was another round-trip, so a turn can have started since the
+    # first check: re-ask immediately before the only call that rewrites the session.
+    try:
+        if _active():
+            registry.update_context_event(int(event.get("id") or 0),
+                                          note="refused: the session started working")
+            return {"ok": False,
+                    "reason": "the session started working; compact it when the turn ends"}
+    except Exception as exc:
+        return {"ok": False, "reason": f"the OpenCode service is not reachable: {exc}"}
     try:
         reply = api.compact(sid)
     except Exception as exc:
