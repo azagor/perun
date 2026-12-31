@@ -38,6 +38,9 @@ const ChatCore = window.ChatCore || {
     // Without the module a message falls back to the raw time: worse than the date,
     // but never "Invalid Date" and never a throw.
     stamp: (iso) => (iso ? new Date(iso).toLocaleTimeString() : ''),
+    // No pressure line at all when the module is missing: silence beats a number
+    // that cannot be read.
+    contextPressure: () => null,
 };
 if (!window.ChatCore) {
     console.error('perun: chat_core.js did not load; chat dedupe is disabled');
@@ -5128,6 +5131,60 @@ async function viewOrchestrator() {
             'The orchestrator is not registered. Start Perun with `python -m perun serve`, then reload.'));
         return;
     }
+
+    // How much context this chat is carrying, and a way to make room *now*.
+    //
+    // The governor only compacts at an idle boundary, which is exactly too late for
+    // the request that will not fit: an image, a long paste. The operator can see the
+    // number and ask for the compaction themselves; while a turn is working the
+    // server refuses and the line says so instead of rewriting the conversation under
+    // a running turn.
+    const contextRow = el('div', { class: 'orch-context' });
+    contextRow.hidden = true;
+    // Appended after the chat card: the mount owns its own node, and a status line
+    // under the conversation is the one place that cannot disturb its layout.
+    v.appendChild(contextRow);
+
+    async function refreshContext() {
+        try {
+            const active = await api('/api/runs/active');
+            const mine = (active.runs || []).find((r) => r.project_slug === controlSlug
+                && r.session_pk);
+            if (!mine) { contextRow.hidden = true; return; }
+            const info = await api(`/api/sessions/${mine.session_pk}/context`);
+            if (!info || !info.ok) { contextRow.hidden = true; return; }
+            const view = ChatCore.contextPressure(info.tokens, info.threshold);
+            if (!view) { contextRow.hidden = true; return; }
+            contextRow.hidden = false;
+            contextRow.innerHTML = '';
+            contextRow.appendChild(el('span', { class: 'muted' }, view.label));
+            const btn = el('button', { class: 'btn ghost small', type: 'button' }, 'Compact');
+            btn.title = view.offer;
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                btn.textContent = 'Compacting…';
+                try {
+                    const res = await api(`/api/sessions/${mine.session_pk}/compact`, { method: 'POST' });
+                    if (!res || !res.ok) {
+                        btn.textContent = 'Compact';
+                        btn.disabled = false;
+                        contextRow.appendChild(el('span', { class: 'muted' },
+                            ` · ${(res && res.reason) || 'could not compact'}`));
+                        return;
+                    }
+                    await refreshContext();
+                } catch (e) {
+                    btn.textContent = 'Compact';
+                    btn.disabled = false;
+                    contextRow.appendChild(el('span', { class: 'muted' }, ` · ${e.message}`));
+                }
+            });
+            contextRow.appendChild(btn);
+        } catch (e) {
+            contextRow.hidden = true;
+        }
+    }
+    void refreshContext();
 
     const historySelect = $('#orch-history');
 

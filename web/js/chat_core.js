@@ -113,5 +113,31 @@
         return sameDay ? time : at.toLocaleDateString() + ', ' + time;
     }
 
-    return { shouldRender, shouldSend, payloadKey, proposalIds, proposalActions, stamp };
+    /**
+     * How full a session's context is, as a label - and whether compacting is worth
+     * offering.
+     *
+     * Perun knows the governor's own threshold, not the model's window, so the label
+     * says what was measured ("172k tokens of the 200k governor threshold") and never
+     * invents a percentage of a number it does not have. `null` means "nothing to
+     * say", which is the case before a session carries any context at all.
+     */
+    function contextPressure(tokens, threshold) {
+        const t = Number(tokens) || 0;
+        const th = Number(threshold) || 0;
+        if (t <= 0) return null;
+        const k = (n) => `${Math.round(n / 1000)}k`;
+        return {
+            tokens: t,
+            threshold: th,
+            near: th > 0 && t >= th * 0.8,
+            label: th > 0 ? `${k(t)} tokens of the ${k(th)} governor threshold` : `${k(t)} tokens`,
+            offer: th > 0 && t >= th * 0.8
+                ? 'Compact before sending something large (an image, a long file)'
+                : 'Compact this session',
+        };
+    }
+
+    return { shouldRender, shouldSend, payloadKey, proposalIds, proposalActions, stamp,
+             contextPressure };
 });

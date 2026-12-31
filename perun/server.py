@@ -4172,6 +4172,45 @@ def api_start_app_run(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return _start_surface_run(payload, "app")
 
 
+@app.get("/api/sessions/{session_pk}/context")
+def api_session_context(session_pk: int) -> dict[str, Any]:
+    """How much context one session is carrying, and the governor's own threshold.
+
+    Perun cannot know the model's window, only the point at which its governor
+    compacts, so this reports what it can measure and lets the caller word the rest.
+    The live number comes from the service, because the stored snapshot is only as
+    fresh as the last compaction or finished run.
+    """
+    from . import opencode_api
+
+    session = registry.get_session(session_pk) or {}
+    sid = str(session.get("opencode_session_id") or "").strip()
+    if not sid:
+        return {"ok": False, "reason": "that session has no OpenCode id yet"}
+    try:
+        tokens = context_governor.live_context_tokens(opencode_api.default_api(), sid)
+    except Exception as exc:
+        return {"ok": False, "reason": f"the OpenCode service is not reachable: {exc}"}
+    return {"ok": True, "tokens": int(tokens),
+            "threshold": int(SETTINGS.context_governor_tokens or 0),
+            "session": sid}
+
+
+@app.post("/api/sessions/{session_pk}/compact")
+def api_compact_session(session_pk: int) -> dict[str, Any]:
+    """Make room in one session now, because the operator asked.
+
+    The governor's own compaction only fires at an idle boundary, which is too late
+    for the thing that needs the room - the operator knows when that is. A working
+    session is refused (``ok: false`` with the reason) rather than rewritten under a
+    running turn; the UI shows it instead of offering a second compaction.
+    """
+    result = context_governor.compact_now(session_pk)
+    if not result.get("ok"):
+        return {"ok": False, "reason": str(result.get("reason") or "compaction failed")}
+    return result
+
+
 @app.post("/api/runs/{run_uid}/app-open")
 def api_ack_app_open(run_uid: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     """The app reports whether it opened an app run's session tab.

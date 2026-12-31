@@ -364,6 +364,60 @@ def maybe_compact(
             "event": int(event.get("id") or 0)}
 
 
+def compact_now(session_pk: int, *,
+                api: opencode_api.OpenCodeAPI | None = None) -> dict[str, Any]:
+    """Compact one session because the *operator* asked, and say what it freed.
+
+    The automatic governor is bound by its threshold, cooldown and daily cap; an
+    explicit request is not - that is the operator deciding. What still holds is the
+    rule that matters: never while the session is active, because compaction rewrites
+    the conversation and invalidates the prompt cache under a running turn. So an
+    active session is refused with a reason the caller can show.
+
+    The point is making room *before* the next thing that will not fit - a large
+    attachment, a long tool result - which a background compaction at an idle boundary
+    is too late for. It records what it saw, not what it hopes: a compaction can free
+    almost nothing, and the caller should hear that.
+    """
+    pk = int(session_pk or 0)
+    session = registry.get_session(pk) or {}
+    if not session:
+        return {"ok": False, "reason": "no such session"}
+    sid = str(session.get("opencode_session_id") or "").strip()
+    if not sid:
+        return {"ok": False, "reason": "that session has no OpenCode id yet"}
+    api = api or opencode_api.default_api()
+    try:
+        if api.session_active(sid):
+            return {"ok": False,
+                    "reason": "the session is working; compact it when the turn ends"}
+    except Exception as exc:
+        return {"ok": False, "reason": f"the OpenCode service is not reachable: {exc}"}
+
+    before = live_context_tokens(api, sid)
+    event = registry.record_context_event(
+        pk, "compact-manual", tokens_before=before,
+        cost_before=float(session.get("cost_usd") or 0),
+        messages_before=int(session.get("usage_messages") or 0),
+        note="requested by the operator")
+    try:
+        reply = api.compact(sid)
+    except Exception as exc:
+        registry.update_context_event(int(event.get("id") or 0),
+                                      note=f"failed: {exc}"[:300])
+        return {"ok": False, "reason": str(exc)[:300]}
+    anchor = str((reply or {}).get("id") or "") if isinstance(reply, dict) else ""
+    if anchor:
+        try:
+            registry.set_context_event_anchor(int(event.get("id") or 0), anchor)
+        except Exception:  # pragma: no cover - measurement still falls back
+            LOG.debug("could not record the compaction anchor", exc_info=True)
+    LOG.info("compact_now: session %s compacted at %d tokens (operator request)",
+             sid, before)
+    return {"ok": True, "session": sid, "tokens_before": before,
+            "event": int(event.get("id") or 0)}
+
+
 def tick(settings: config.Settings | None = None,
          api: opencode_api.OpenCodeAPI | None = None) -> dict[str, Any]:
     """One governor pass. Safe to call from the existing reconcile loop."""

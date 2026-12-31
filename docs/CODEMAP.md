@@ -471,6 +471,16 @@ default, so it records decisions without calling OpenCode.
   summariser message counts as the after-state.
 * `maybe_compact()` — idle window, cooldown, daily cap, shadow (`would-compact`)
   or a real `api.compact()` after a final active-session re-check.
+* `compact_now()` — the operator's own request (`POST /api/sessions/{pk}/compact`),
+  free of the threshold/cooldown/daily cap because it is a decision rather than a
+  policy, but still refusing an **active** session: compaction rewrites the
+  conversation and resets the prompt cache under a running turn. It records
+  `compact-manual` (so the automatic ledger and its caps are untouched) and anchors the
+  summariser message like the automatic path. This is what makes room for the thing
+  that will not fit — an image, a long paste — which an idle-boundary compaction is
+  always too late for. `GET /api/sessions/{pk}/context` gives the caller the live token
+  count to show next to it; Perun knows the governor's threshold, never the model's
+  window, so nothing is reported as a percentage.
 * `tick()` — one pass over `registry.recent_sessions()`, rate-limited to 60 s,
   called from the existing reconcile loop; keeps `last_status()` for the
   dashboard.
@@ -2374,7 +2384,9 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   (the management actions the peek offers for a state), `stamp(iso, now)` (the time
   alone for today's messages, the date *and* the time for older ones - a room open
   for days showed every message as "3:12:00 AM", so two days looked simultaneous),
-  and `payloadKey(payload)`
+  `contextPressure(tokens, threshold)` (the chat's context line: the measured token
+  count, the governor's threshold, and the wording of the compaction offer - no
+  percentage of a window Perun does not know), and `payloadKey(payload)`
   (a stable identity for string/object frames, so object payloads dedupe
   correctly instead of collapsing as `[object Object]`). Exposed as
   `window.ChatCore` and as a CommonJS module.

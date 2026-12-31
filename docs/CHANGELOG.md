@@ -120,6 +120,16 @@ All notable changes are recorded here. Single source of truth for release notes.
   instructions now say: do not retry and do not announce a broken tool - mention the
   operator by name, because the bridge forwards a mention to the same Telegram and
   posts the reply back. Both routes reach the same person; only one needs the tool.
+* **The chat says how full its context is, and can make room on request.** The governor
+  compacts only at an idle boundary, which is exactly too late for the request that will
+  not fit - a large image, a long paste - and a summary can never carry a picture
+  forward anyway. The orchestrator chat now shows the session's measured context
+  (`GET /api/sessions/{pk}/context`, live from the service) next to a **Compact**
+  button (`POST /api/sessions/{pk}/compact`, `context_governor.compact_now()`): free of
+  the threshold, cooldown and daily cap because it is the operator deciding, but still
+  refusing a **working** session, because compaction rewrites the conversation and
+  resets the prompt cache under a running turn. The line names the governor's threshold
+  rather than a percentage, since Perun knows that number and not the model's window.
 
 ### Fixed
 

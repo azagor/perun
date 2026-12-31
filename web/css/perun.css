@@ -649,6 +649,8 @@ select { cursor: pointer; }
 .pc-room-line { display: flex; gap: 6px; min-width: 0; align-items: baseline; }
 .pc-room-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pc-room-tail { flex: 0 0 auto; font-size: 11px; }
+/* The chat's context line: a measured number, and the one action that makes room. */
+.orch-context { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: .8rem; color: var(--text-secondary); flex-wrap: wrap; }
 .perunchat-reply-bar { display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: rgba(201, 162, 39, 0.08); border: 1px solid var(--border-strong); font-size: 13px; }
 
 /* ==========================================================================

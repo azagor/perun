@@ -168,3 +168,25 @@ test('a missing or unusable timestamp says nothing rather than "Invalid Date"', 
     assert.equal(core.stamp(null), '');
     assert.equal(core.stamp('not a date'), '');
 });
+
+// ---------------------------------------------------------------------------
+// Context pressure: say the measured number, offer the compaction
+// ---------------------------------------------------------------------------
+test('a session below the governor threshold still offers a compaction, plainly', () => {
+    const view = core.contextPressure(60_000, 200_000);
+    assert.equal(view.near, false);
+    assert.equal(view.label, '60k tokens of the 200k governor threshold');
+    assert.equal(view.offer, 'Compact this session');
+});
+
+test('near the threshold the offer says what it is for', () => {
+    const view = core.contextPressure(172_000, 200_000);
+    assert.equal(view.near, true);
+    assert.match(view.offer, /before sending something large/);
+});
+
+test('no tokens is nothing to say, and no threshold invents no percentage', () => {
+    assert.equal(core.contextPressure(0, 200_000), null);
+    assert.equal(core.contextPressure(null, 0), null);
+    assert.equal(core.contextPressure(5_000, 0).label, '5k tokens');
+});
