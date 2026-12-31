@@ -38,12 +38,14 @@ Name: "git"; Description: "Git for Windows (required for project discovery)"; Ty
 Name: "nodejs"; Description: "Node.js 22.14.0 LTS (required by OpenCode CLI)"; Types: full
 Name: "opencode"; Description: "OpenCode CLI"; Types: full
 Name: "opencodeapp"; Description: "OpenCode desktop app (Perun's panel and chat surface)"; Types: full
+Name: "hex"; Description: "Hex voice dictation (speak into Perun's chat)"; Types: full
 Name: "ollama"; Description: "Ollama (for semantic memory)"; Types: full
 
 [Files]
 Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "\.git,\.gitignore,perun.md,AGENTS.md,README.md,docs,.perun,*.pyc,__pycache__,.pytest_cache,node_modules,installer\Output,installer\*.exe,installer\*.iss,installer\certs,installer\vscode\*.vsix,extensions\vscode\node_modules,extensions\vscode\dist,extensions\vscode\tests"
 Source: "install-prereqs.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "install-app.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
+Source: "install-hex.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "uninstall.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "..\web\assets\perun.ico"; DestDir: "{app}\web\assets"; Flags: ignoreversion
 Source: "vscode\perun-overseer.vsix"; DestDir: "{app}\vscode"; Flags: ignoreversion skipifsourcedoesntexist
@@ -64,6 +66,12 @@ Name: "vscodeext"; Description: "Install the Perun companion for Visual Studio C
 ; VS Code companion in the right place applies here. --silent inside the script,
 ; so it neither launches the app nor adds a desktop shortcut.
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\installer\install-app.ps1"""; StatusMsg: "Installing the OpenCode desktop app..."; Flags: runhidden waituntilterminated runasoriginaluser; Components: opencodeapp
+; Hex after it, and for the same reason as the original user: it installs into
+; %APPDATA%\hex, writes HKCU (uninstall entry, Start Menu shortcut, user PATH)
+; and updates itself from there. It is dictation only - the composer of Perun's
+; orchestration chat is a textarea, so there is nothing to wire up - and the
+; dashboard says the shortcut exists only when it is installed.
+Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\installer\install-hex.ps1"""; StatusMsg: "Installing Hex dictation..."; Flags: runhidden waituntilterminated runasoriginaluser; Components: hex
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\installer\install-prereqs.ps1"" -PerunDir ""{app}""{code:GetPrereqSwitches}"; StatusMsg: "Installing dependencies and finishing Perun setup..."; Flags: runhidden waituntilterminated
 Filename: "cmd.exe"; Parameters: "/c code --install-extension ""{app}\vscode\perun-overseer.vsix"" --force"; StatusMsg: "Installing the Perun VS Code companion..."; Flags: runhidden waituntilterminated runasoriginaluser; Tasks: vscodeext
 

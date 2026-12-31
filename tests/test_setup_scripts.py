@@ -268,3 +268,56 @@ def test_installer_installs_the_v2_cli():
     assert "@opencode/cli" in content
     assert "npm install -g opencode-ai" not in content
     assert "releases/download/v2." in content, "the standalone fallback follows the same line"
+
+
+# --------------------------------------------------------------------------- #
+# Hex dictation (the composer needs no protocol, only a shortcut that exists)
+# --------------------------------------------------------------------------- #
+def test_hex_installer_script_parses():
+    path = REPO_ROOT / "installer" / "install-hex.ps1"
+    assert path.is_file()
+    _parse_ps1(path)
+
+
+def test_hex_installer_pins_a_content_addressed_download():
+    """The release service names each file after its hash, so pin both of them."""
+    content = (REPO_ROOT / "installer" / "install-hex.ps1").read_text(encoding="utf-8")
+
+    pinned = re.search(r"\$Sha256\s*=\s*'([0-9a-f]{64})'", content)
+    assert pinned, "pin the SHA256 of the exact bytes"
+    url = next(line for line in content.splitlines() if line.strip().startswith("$Url"))
+    assert "anoma.ly/release/hex/files/" in url
+    assert url.count("$Sha256") == 1, "the URL is the hash, so it cannot drift from it"
+    assert "$HexVersion" in content
+
+    # Inno Setup 6.7 with asInvoker: Inno's silent switches, not the OpenCode
+    # app's --silent, and no /NORESTART-less run that could prompt behind a
+    # hidden window.
+    for switch in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG="):
+        assert switch in content, switch
+
+
+def test_hex_installer_leaves_an_installed_copy_alone():
+    """Hex updates itself from %APPDATA%\\hex; setup must not replace a newer build."""
+    content = (REPO_ROOT / "installer" / "install-hex.ps1").read_text(encoding="utf-8")
+
+    assert "already installed" in content
+    assert "current-version" in content, "the receipt Hex's own updater reads"
+    assert "PERUN_HEX_ROOT" in content, "same override as perun/dictation.py"
+    assert "PERUN_APP_EXE" not in content, "Hex is not the OpenCode app"
+
+
+def test_wizard_offers_hex_as_the_original_user():
+    """Per user (%APPDATA%, HKCU PATH), so elevated it could land in another profile."""
+    content = (REPO_ROOT / "installer" / "PerunSetup.iss").read_text(encoding="utf-8")
+
+    components = content.split("[Components]", 1)[1].split("[", 1)[0]
+    assert 'Name: "hex"' in components
+
+    run = content.split("[Run]", 1)[1].split("[", 1)[0]
+    line = next(l for l in run.splitlines() if "install-hex.ps1" in l)
+    assert "runasoriginaluser" in line
+    assert "Components: hex" in line
+
+    files = content.split("[Files]", 1)[1].split("[", 1)[0]
+    assert "install-hex.ps1" in files
