@@ -3180,9 +3180,16 @@ a few seconds and lists all 37 tools.
     must all match in any order. It never matches a field the row does not draw: a
     result you cannot see is a bug with a friendly face.
   * **Typing rebuilds only the list.** `renderList()` replaces the rows, never the
-    toolbar, so the caret stays in the box. The count line reads *"12 of 112
-    shown"*, and the group headings count the rows under them, so a filtered view
-    never quotes an unfiltered total.
+    toolbar, so the caret stays in the box. Every number on the count line describes
+    the rows below it - *"12 of 112 shown · 12 unassigned"* - and the group headings
+    count the rows under them, so a filtered view never quotes an unfiltered total.
+    The bulk bar keeps the machine-wide counts, because "assign all" and a division
+    removal act on all of them.
+  * **An unmeasured runtime is not a measured zero.** `slotsBadge()` in
+    `web/js/agents_view.js` is the one budget badge (this page, Settings, the Config
+    panel). `slots.registered` is `null` when the runtime was never probed, and
+    `Number(null)` is 0, so the honest reading is "N installed" rather than a
+    confident "0 of 300 registered".
   * **A row says what it is.** *Primary* means OpenCode may use it as the session
     agent; *edited* means the file changed since install and will never be
     overwritten (*Accept* is how you keep your version); *not tracked* is a file

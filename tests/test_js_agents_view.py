@@ -53,7 +53,17 @@ def test_the_page_searches_through_the_pure_rules():
     assert "AgentsView.stateBadge(" in src
     assert "AgentsView.assignmentText(" in src
     assert "AgentsView.isPrimary(" in src
+    assert "AgentsView.isEdited(" in src
     assert "AgentsView.divisionLabel(" in src
+
+
+def test_every_registered_badge_goes_through_the_pure_rule():
+    """Three hand-rolled copies of one rule is how an unmeasured zero shipped twice."""
+    src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
+    # The Agents page, the Settings pointer and the project Config panel.
+    assert src.count("AgentsView.slotsBadge(") == 3
+    # `Number(null)` is 0: an unmeasured runtime must never be coerced to a count.
+    assert "Number(slots.registered)" not in src
 
 
 def test_typing_only_rebuilds_the_list_so_the_caret_stays():

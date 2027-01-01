@@ -134,9 +134,48 @@ test('only an edited or untracked file carries a custody pill', () => {
 
 test('the empty list says why it is empty', () => {
     assert.equal(view.emptyText('audit', 307), 'No agent matches "audit".');
-    assert.equal(view.emptyText('', 0), view.emptyText('', 0));
-    assert.match(view.emptyText('', 0), /Nothing installed yet/);
+    assert.equal(view.emptyText('', 0),
+        'Nothing installed yet. Install a division below, or adopt the agents you already have.');
     assert.match(view.emptyText('', 307), /filters/);
     // A search that happens to be blank is not a search.
     assert.match(view.emptyText('   ', 0), /Nothing installed yet/);
+});
+
+// ---------------------------------------------------------------------------
+// The budget badge: an unmeasured runtime is not a measured zero
+// ---------------------------------------------------------------------------
+test('a measured runtime reports itself against the ceiling', () => {
+    const badge = view.slotsBadge({ registered: 112, limit: 300, installed: 112 });
+    assert.equal(badge.text, '112 of 300 registered');
+    assert.equal(badge.cls, 'badge');
+});
+
+test('an unmeasured runtime reports files, never "0 registered"', () => {
+    // The regression: `Number(null)` is 0, which read as a confident "0 of 300
+    // registered" on a machine carrying 112 agents.
+    const badge = view.slotsBadge({ registered: null, limit: 300, installed: 112 });
+    assert.equal(badge.text, '112 installed');
+    assert.equal(badge.cls, 'badge');
+    // An absent slots block is the same absence, not a zero.
+    assert.equal(view.slotsBadge(undefined).text, '0 installed');
+});
+
+test('the badge warns before the ceiling drops agents', () => {
+    assert.equal(view.slotsBadge({ registered: 300, limit: 300 }).cls, 'badge red');
+    assert.equal(view.slotsBadge({ registered: 301, limit: 300 }).cls, 'badge red');
+    assert.equal(view.slotsBadge({ registered: 271, limit: 300 }).cls, 'badge amber');
+    assert.equal(view.slotsBadge({ registered: 270, limit: 300 }).cls, 'badge');
+    // No ceiling known: nothing to warn about.
+    assert.equal(view.slotsBadge({ registered: 12, limit: null }).cls, 'badge');
+});
+
+test('string counts are still counts', () => {
+    assert.equal(view.slotsBadge({ registered: '112', limit: '300' }).text, '112 of 300 registered');
+});
+
+test('edited means the bytes changed since install', () => {
+    assert.equal(view.isEdited({ state: 'modified' }), true);
+    assert.equal(view.isEdited({ state: 'adopted' }), false);
+    assert.equal(view.isEdited({}), false);
+    assert.equal(view.isEdited(null), false);
 });

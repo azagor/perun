@@ -4072,14 +4072,13 @@ async function renderAgentCatalogPanel(host, slug) {
     const slots = data.slots || {};
     const counts = data.counts || {};
     const index = data.index || {};
-    const registered = Number(slots.registered);
-    const budget = Number.isFinite(registered)
-        ? `${registered} of ${slots.limit} agents registered`
-        : `${slots.installed || 0} installed`;
+    // Shared with the Agents page and the Settings pointer: an unmeasured runtime
+    // (`registered === null`) must not read as "0 registered".
+    const budget = AgentsView.slotsBadge(slots);
 
     host.innerHTML = '';
     host.appendChild(el('div', { class: 'card-head' },
-        `<h4>Agent roster</h4><span class="badge">${esc(budget)}</span>`));
+        `<h4>Agent roster</h4><span class="${esc(budget.cls)}">${esc(budget.text)}</span>`));
     host.appendChild(el('p', { class: 'muted' },
         'Install a division, adopt the agents you already have and search the list by id on the Agents '
         + 'page. Either way Perun tracks each file and never overwrites one you have edited.'));
@@ -9127,11 +9126,16 @@ async function viewAgents() {
     const renderList = () => {
         const all = rows();
         const visible = AgentsView.filterRoster(all, { query, division, primaryOnly });
-        const waiting = (installed && installed.unassigned) || [];
+        // Every number on this line describes the rows below it. A filtered view must
+        // not quote an unfiltered total beside a filtered one - that is how a count
+        // line loses trust. The bulk bar keeps the machine-wide counts, because
+        // "assign all" and a division removal act on all of them.
+        const unassigned = visible.filter((row) => AgentsView.assignmentText(row) === 'unassigned');
+        const edited = visible.filter((row) => AgentsView.isEdited(row));
         countNote.textContent = [
             `${visible.length} of ${all.length} shown`,
-            waiting.length ? `${waiting.length} unassigned` : '',
-            `${((status && status.counts) || {}).modified || 0} edited`,
+            unassigned.length ? `${unassigned.length} unassigned` : '',
+            edited.length ? `${edited.length} edited` : '',
         ].filter(Boolean).join(' \u00b7 ');
         listHost.innerHTML = '';
         if (!visible.length) {
@@ -9264,7 +9268,7 @@ async function viewAgents() {
         // to the per-row Remove above.
         divisions.forEach((name) => {
             const chip = el('button', { class: 'btn ghost sm', type: 'button' },
-                `Remove ${AgentsView.divisionLabel(name)} (${byDivision[name]})`);
+                `Remove ${esc(AgentsView.divisionLabel(name))} (${esc(String(byDivision[name] || 0))})`);
             chip.addEventListener('click', async () => {
                 if (!confirm(`Remove every "${name}" agent?\n\nBackups are kept; edited agents are skipped, not deleted.`)) return;
                 try {
@@ -9304,7 +9308,10 @@ async function viewAgents() {
     const install = el('button', { class: 'btn primary', type: 'button' }, 'Install selected');
     const adopt = el('button', { class: 'btn ghost', type: 'button' }, 'Adopt installed');
     const backup = el('button', { class: 'btn ghost', type: 'button' }, 'Back up edited');
-    const ceiling = el('input', { type: 'number', min: '1', max: '1000', style: 'max-width:110px' });
+    const ceiling = el('input', {
+        type: 'number', min: '1', max: '1000', style: 'max-width:110px',
+        'aria-label': 'Agent ceiling: the most agents OpenCode will register',
+    });
     const saveCeiling = el('button', { class: 'btn ghost sm', type: 'button' }, 'Save ceiling');
 
     const renderDivisions = () => {
@@ -9359,17 +9366,10 @@ async function viewAgents() {
             status = st;
             installed = list;
             const slots = (st && st.slots) || {};
-            // `null` means the runtime was not measured, and `Number(null)` is 0 -
-            // which would claim "0 of 300 registered" with confidence.
-            const counted = (value) => (value === null || value === undefined ? null : Number(value));
-            const registered = counted(slots.registered);
-            const limit = counted(slots.limit) || 0;
-            budget.textContent = Number.isFinite(registered)
-                ? `${registered} of ${slots.limit} registered`
-                : `${slots.installed || 0} installed`;
-            budget.className = 'badge'
-                + (Number.isFinite(registered) && limit && registered >= limit ? ' red'
-                    : Number.isFinite(registered) && limit && registered > limit * 0.9 ? ' amber' : '');
+            // One rule for the badge: an unmeasured runtime is not a measured zero.
+            const badge = AgentsView.slotsBadge(slots);
+            budget.textContent = badge.text;
+            budget.className = badge.cls;
             ceiling.value = slots.limit || 300;
             backup.classList.toggle('hidden', !(st && st.counts && st.counts.modified));
             renderDivisions();
@@ -9503,14 +9503,9 @@ function agentsSettingsCard() {
     card.appendChild(el('a', { class: 'btn sm', href: '#/agents' }, 'Manage agents'));
     api('/api/agent-catalog/status?agents=false')
         .then((st) => {
-            const slots = (st && st.slots) || {};
-            // A `null` count means the runtime was never measured; `Number(null)` is
-            // 0 and would read as a confident "0 registered".
-            const registered = (slots.registered === null || slots.registered === undefined)
-                ? null : Number(slots.registered);
-            badge.textContent = Number.isFinite(registered)
-                ? `${registered} of ${slots.limit} registered`
-                : `${slots.installed || 0} installed`;
+            const info = AgentsView.slotsBadge((st && st.slots) || {});
+            badge.textContent = info.text;
+            badge.className = info.cls;
         })
         .catch(() => { badge.textContent = 'roster unavailable'; });
     return card;

@@ -62,10 +62,15 @@
         return 'unassigned';
     }
 
+    /** An edited file: the bytes changed since Perun installed it. */
+    function isEdited(row) {
+        return String((row && row.state) || '') === 'modified';
+    }
+
     /** The custody pill: an edited file, or one Perun found but never installed. */
     function stateBadge(row) {
         const state = String((row && row.state) || '');
-        if (state === 'modified') {
+        if (isEdited(row)) {
             return {
                 label: 'edited',
                 cls: 'amber',
@@ -80,6 +85,33 @@
             };
         }
         return { label: '', cls: '', title: '' };
+    }
+
+    /**
+     * The budget badge: what the runtime registered, against the agent ceiling.
+     *
+     * `slots.registered` is `null` when `opencode debug agents` never ran - OpenCode
+     * missing, or the probe failing. `Number(null)` is 0, so the naive reading is a
+     * confident "0 of 300 registered" on a machine carrying a hundred agents. An
+     * unmeasured count is an absence, not a zero: fall back to what is known, the
+     * number of files on disk. One definition, because three hand-rolled copies of
+     * this rule is how the unmeasured zero shipped twice.
+     */
+    function slotsBadge(slots) {
+        const slot = slots || {};
+        const known = (value) => (value === null || value === undefined ? null : Number(value));
+        const registered = known(slot.registered);
+        const limit = known(slot.limit) || 0;
+        if (!Number.isFinite(registered)) {
+            return { text: `${slot.installed || 0} installed`, cls: 'badge' };
+        }
+        // 90% is the warning line: past that, one more division silently drops agents.
+        const pressure = limit && registered >= limit ? ' red'
+            : limit && registered > limit * 0.9 ? ' amber' : '';
+        return {
+            text: `${registered} of ${limit || slot.limit || '?'} registered`,
+            cls: `badge${pressure}`,
+        };
     }
 
     /**
@@ -144,8 +176,10 @@
         divisionLabel,
         rosterMatches,
         isPrimary,
+        isEdited,
         assignmentText,
         stateBadge,
+        slotsBadge,
         filterRoster,
         groupRoster,
         emptyText,

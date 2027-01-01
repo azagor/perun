@@ -93,7 +93,8 @@ def test_the_roster_page_lists_installed_agents_for_removal():
     text = _js()
     assert "/api/agent-catalog/installed" in text
     assert "Installed agents" in text
-    assert "Remove ${AgentsView.divisionLabel(name)}" in text
+    # The chip label is escaped: a division heading reaches innerHTML.
+    assert "Remove ${esc(AgentsView.divisionLabel(name))}" in text
     assert "a backup is kept" in text
     # Edited agents are forgotten, never deleted.
     assert "Stopped tracking; the file is untouched" in text

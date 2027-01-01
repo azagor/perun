@@ -2444,11 +2444,17 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   overstate a narrowed view); `divisionLabel(name)` turns a slug into a heading when
   the pinned index has no label for it. `isPrimary(row)` is the one definition of "may
   be the session agent" (`all` or `primary`), `assignmentText(row)` says global /
-  project only / unassigned, `stateBadge(row)` marks an edited file (*amber*, never
-  overwritten) or an untracked one (*blue*, adopt before anything else), and
-  `emptyText(query, total)` distinguishes "no match for what you typed" from "nothing
-  installed". `perun.js` keeps the DOM: `viewAgents()` renders, and only the list is
-  rebuilt on a keystroke so the caret stays in the box.
+  project only / unassigned, `isEdited(row)` is the one "the bytes changed since
+  install" test, `stateBadge(row)` marks an edited file (*amber*, never overwritten)
+  or an untracked one (*blue*, adopt before anything else), and `emptyText(query,
+  total)` distinguishes "no match for what you typed" from "nothing installed".
+  `slotsBadge(slots)` turns the runtime's registration count into the budget badge,
+  and exists because `Number(null)` is 0: a runtime that was never measured is an
+  absence, not a measured zero, so the badge falls back to the file count instead of
+  claiming "0 of 300 registered". All three badges (this page, Settings, the Config
+  panel) go through it, because three hand-rolled copies of that rule is exactly how
+  the false zero reached production twice. `perun.js` keeps the DOM: `viewAgents()`
+  renders, and only the list is rebuilt on a keystroke so the caret stays in the box.
 * `web/js/card_controls.js` - the project card's run-control decision, moved out
   of `perun.js` so `node --test` can cover it: `runControlSpec(run)` returns
   **Run** for no run and **Stop** for any active run (a headless cancel, or closing

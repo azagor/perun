@@ -4,7 +4,18 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **An unmeasured agent count no longer reads as zero.** The project Config panel
+  still coerced the registration count with `Number()`, and `Number(null)` is 0 - so
+  on a machine where `opencode debug agents` had not run it claimed a confident
+  "0 of 300 agents registered" beside the hundred agents actually installed. That
+  rule now lives once, in `AgentsView.slotsBadge()`, and the Agents page, the
+  Settings pointer and the Config panel all go through it. On the same page: the
+  count line now derives its *unassigned* and *edited* numbers from the rows it is
+  showing instead of quoting machine-wide totals next to a filtered count, the
+  division removal chip escapes its label like every other one, and the agent
+  ceiling field has an accessible name.
 
 ## v0.25.0
 
