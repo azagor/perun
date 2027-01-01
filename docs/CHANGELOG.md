@@ -4,7 +4,15 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Added
+
+* **Agents page (`#/agents`): the roster is searchable.** The agent roster moved out
+  of Settings and onto its own page - a search over the id, division, mode and
+  assignment, the division and primary-only filters, one row per agent with its
+  custody state, and the install / adopt / back up / ceiling controls in one place.
+  Settings now shows a count and a *Manage agents* link, so exactly one surface can
+  change what is installed. A file Perun found but never installed can be adopted
+  from its own row instead of only in bulk, and a filtered list counts what it shows.
 
 ## v0.24.1
 

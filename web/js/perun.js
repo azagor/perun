@@ -1993,6 +1993,7 @@ const routes = {
     '#/activity': viewActivity,
     '#/mcp': viewMcp,
     '#/skills': viewSkillsTools,
+    '#/agents': viewAgents,
     '#/telegram': viewTelegram,
     '#/perunchat': viewPerunChat,
     '#/attention': viewAttention,
@@ -4080,8 +4081,8 @@ async function renderAgentCatalogPanel(host, slug) {
     host.appendChild(el('div', { class: 'card-head' },
         `<h4>Agent roster</h4><span class="badge">${esc(budget)}</span>`));
     host.appendChild(el('p', { class: 'muted' },
-        'Install them from Settings \u2192 Agent roster, or with the Agency installer and then '
-        + 'Adopt. Either way Perun tracks each file and never overwrites one you have edited.'));
+        'Install a division, adopt the agents you already have and search the list by id on the Agents '
+        + 'page. Either way Perun tracks each file and never overwrites one you have edited.'));
     if (index.available) {
         host.appendChild(el('div', { class: 'muted' },
             `${index.agents} agents in ${Object.keys(index.divisions || {}).length} divisions · ${esc(String(index.commit).slice(0, 12))}`));
@@ -4094,6 +4095,7 @@ async function renderAgentCatalogPanel(host, slug) {
     }
 
     const actions = el('div', { class: 'form-actions' });
+    actions.appendChild(el('a', { class: 'btn primary sm', href: '#/agents' }, 'Manage agents'));
     if (counts.candidate) {
         const adopt = el('button', { class: 'btn ghost sm' }, 'Adopt found agents');
         adopt.addEventListener('click', async () => {
@@ -9058,316 +9060,459 @@ function contextCard() {
     return card;
 }
 
-function agentRosterSettingsCard() {
-    const selected = new Set();
+/* ======================================================== AGENTS PAGE ==== */
+
+/* The roster is an inventory with a lifecycle - install from one pinned
+   snapshot, adopt what upstream left behind, assign, promote, remove - and at a
+   few hundred agents the thing an operator actually needs is to find one by a
+   fragment of its id. A 260 px scroll box inside Settings could not do that, so
+   the roster has its own page and Settings keeps a pointer. What is *shown* is
+   decided by the pure, node-tested rules in `web/js/agents_view.js`. */
+async function viewAgents() {
+    $('#topbar-title').textContent = 'Agents';
+    const v = $('#view');
+    v.innerHTML = '';
+    v.appendChild(el('div', { class: 'view-head' },
+        `<div><div class="eyebrow">Agent roster</div><h1>Agents</h1>
+          <div class="sub">Every roster agent installed on this machine: where it is assigned, whether you
+          have edited it, and what Perun will do to it. Search by an id, a division, a mode or an
+          assignment - a machine with a few divisions carries a few hundred of them.</div></div>`));
+
+    let status = null;
     let installed = null;
-    let installedFilter = '';
-    let onlyPrimary = false;
-    const budget = el('span', { class: 'badge' }, '…');
+    let query = '';
+    let division = '';
+    let primaryOnly = false;
+    const chosen = new Set();
+
+    const budget = el('span', { class: 'badge' }, '\u2026');
+    const countNote = el('div', { class: 'roster-count' }, 'Loading the roster\u2026');
+    const bulkHost = el('div');
+    const listHost = el('div');
+    const divisionHost = el('div', { class: 'roster-toolbar' });
     const note = el('div', { class: 'muted' }, '');
-    const divisions = el('div', { class: 'row wrap', style: 'gap:6px;margin:8px 0' });
-    const installedBox = el('div', { class: 'mt' });
-    const install = el('button', { class: 'btn primary', type: 'button' }, 'Install selected');
-    const adopt = el('button', { class: 'btn ghost', type: 'button' }, 'Adopt installed');
-    const backup = el('button', { class: 'btn ghost', type: 'button' }, 'Back up edited');
-    const actions = el('div', { class: 'form-actions' });
-    actions.appendChild(install);
-    actions.appendChild(adopt);
-    actions.appendChild(backup);
 
-    const head = el('div', { class: 'card-head' }, '<h4>Agent roster</h4>');
-    head.appendChild(budget);
-    const card = el('div', { class: 'card' });
-    card.appendChild(head);
-    card.appendChild(el('p', { class: 'muted' },
-        'Specialist agents from the Agency roster, installed into the global agent directory. '
-        + 'Perun downloads one pinned snapshot and converts it itself, so nothing follows upstream '
-        + 'between releases. Every install is removable here; it never overwrites an agent you have '
-        + 'edited, and it never touches Perun\u2019s own agents.'));
-    card.appendChild(el('div', { class: 'muted' }, 'Choose divisions to install:'));
-    card.appendChild(divisions);
-    card.appendChild(actions);
-    const limitInput = el('input', { type: 'number', min: '1', max: '1000', style: 'max-width:110px' });
-    const saveLimit = el('button', { class: 'btn ghost sm', type: 'button' }, 'Save ceiling');
-    const limitRow = el('div', { class: 'row wrap', style: 'gap:8px;margin:6px 0' });
-    limitRow.appendChild(el('span', { class: 'lab' }, 'Agent ceiling'));
-    limitRow.appendChild(limitInput);
-    limitRow.appendChild(saveLimit);
-    card.appendChild(limitRow);
-    card.appendChild(note);
-    card.appendChild(installedBox);
-    card.appendChild(el('div', { class: 'muted' },
-        'Installs are unassigned until you place them. OpenCode picks up assignments, removals and promotions on its next start.'));
+    const rows = () => (installed && installed.agents) || [];
 
-    let data = null;
-    const counts = () => (data && data.counts) || {};
-    const render = () => {
-        const slots = (data && data.slots) || {};
-        const registered = Number(slots.registered);
-        budget.textContent = Number.isFinite(registered)
-            ? `${registered} of ${slots.limit} registered`
-            : `${slots.installed || 0} installed`;
-        limitInput.value = slots.limit || 300;
-        divisions.innerHTML = '';
-        const divs = (data && data.index && data.index.divisions) || {};
-        Object.keys(divs).sort().forEach((name) => {
-            const meta = divs[name] || {};
-            const btn = el('button', { class: 'btn ghost sm', type: 'button' },
-                `${meta.label || name} · ${meta.count || 0}`);
-            btn.addEventListener('click', () => {
-                if (selected.has(name)) {
-                    selected.delete(name);
-                    btn.classList.replace('primary', 'ghost');
-                } else {
-                    selected.add(name);
-                    btn.classList.replace('ghost', 'primary');
-                }
-                updateSelectionNote();
-            });
-            divisions.appendChild(btn);
+    /* The pinned index carries a proper label ("GIS"), which beats anything
+       derived from the slug, so prefer it whenever it is there. */
+    const labels = () => {
+        const out = {};
+        const divs = (status && status.index && status.index.divisions) || {};
+        Object.keys(divs).forEach((key) => {
+            const meta = divs[key] || {};
+            if (meta.label) out[key] = meta.label;
         });
-        backup.classList.toggle('hidden', !counts().modified);
-        updateSelectionNote();
-        renderInstalled();
+        return out;
     };
-    const renderInstalled = () => {
-        installedBox.innerHTML = '';
-        const rows = (installed && installed.agents) || [];
-        installedBox.appendChild(el('div', { class: 'card-head' },
-            `<h4>Installed</h4><span class="badge">${rows.length}</span>`));
+
+    /* -- search, filters and the list ------------------------------------- */
+    const search = el('input', {
+        type: 'search', class: 'roster-search', id: 'roster-search',
+        autocomplete: 'off', spellcheck: 'false',
+        placeholder: 'Search id, division, mode or assignment',
+        'aria-label': 'Search the installed agents',
+    });
+    const divisionSel = el('select', { 'aria-label': 'Filter the installed agents by division' });
+    const primaryToggle = el('button', {
+        class: 'btn sm ghost', type: 'button', 'aria-pressed': 'false',
+    }, 'Primary only');
+    const refresh = el('button', { class: 'btn ghost sm', type: 'button' }, 'Refresh');
+    const toolbar = el('div', { class: 'roster-toolbar' });
+    toolbar.appendChild(search);
+    toolbar.appendChild(divisionSel);
+    toolbar.appendChild(primaryToggle);
+    toolbar.appendChild(refresh);
+
+    const renderList = () => {
+        const all = rows();
+        const visible = AgentsView.filterRoster(all, { query, division, primaryOnly });
         const waiting = (installed && installed.unassigned) || [];
+        countNote.textContent = [
+            `${visible.length} of ${all.length} shown`,
+            waiting.length ? `${waiting.length} unassigned` : '',
+            `${((status && status.counts) || {}).modified || 0} edited`,
+        ].filter(Boolean).join(' \u00b7 ');
+        listHost.innerHTML = '';
+        if (!visible.length) {
+            listHost.appendChild(el('div', { class: 'empty' },
+                AgentsView.emptyText(query, all.length)));
+            return;
+        }
+        // Only the list is rebuilt, so the search box keeps the caret while typing.
+        for (const group of AgentsView.groupRoster(visible, labels())) {
+            listHost.appendChild(el('h5', { class: 'skill-group-head' },
+                `<span class="badge muted">${esc(group.label)}</span>
+                 <span class="muted">${group.items.length}</span>`));
+            for (const row of group.items) listHost.appendChild(rosterRow(row));
+        }
+    };
+
+    const rosterRow = (row) => {
+        const primary = AgentsView.isPrimary(row);
+        const badge = AgentsView.stateBadge(row);
+        const assignment = AgentsView.assignmentText(row);
+        const divisionName = labels()[row.division] || AgentsView.divisionLabel(row.division);
+        const node = el('div', { class: 'roster-row' },
+            `<span class="row skill-ident">
+               <b class="mono">${esc(row.slug)}</b>
+               ${primary ? '<span class="badge">primary</span>' : ''}
+               ${badge.label ? `<span class="badge ${esc(badge.cls)}" title="${esc(badge.title)}">${esc(badge.label)}</span>` : ''}
+             </span>
+             <span class="skill-main">
+               <span class="secondary skill-desc">${esc(divisionName)} \u00b7 ${esc(assignment)}</span>
+               <span class="muted mono skill-path" title="${esc(row.path || '')}">${esc(row.path || '')}</span>
+             </span>
+             <span class="row skill-actions" style="gap:6px;align-items:center"></span>`);
+        const actions = node.querySelector('.skill-actions');
+
+        // Installed outside Perun: nothing else can be done to it until tracked.
+        if (row.state === 'candidate') {
+            const adoptOne = el('button', { class: 'btn primary sm', type: 'button' }, 'Adopt');
+            adoptOne.title = 'Track this agent so it can be promoted, assigned or removed';
+            adoptOne.addEventListener('click', () => run(
+                () => api('/api/agent-catalog/adopt', { method: 'POST', body: { paths: [row.path] } }),
+                'Adopted into the roster'));
+            actions.appendChild(adoptOne);
+            return node;
+        }
+
+        const globalOn = (row.assignments || []).includes('global');
+        const globalBtn = el('button', { class: 'btn ghost sm', type: 'button' },
+            globalOn ? 'Global \u2713' : 'Global');
+        globalBtn.title = globalOn
+            ? 'Remove the global assignment (project copies stay)'
+            : 'Make this agent available in every project';
+        globalBtn.addEventListener('click', () => run(
+            () => api(`/api/agent-catalog/${globalOn ? 'unassign' : 'assign'}`,
+                { method: 'POST', body: { slugs: [row.slug], target: 'global' } }),
+            globalOn ? 'Moved back to the library (unassigned, still installed)'
+                : 'Available in every project'));
+        actions.appendChild(globalBtn);
+
+        // Only an *edited* file must be accepted or forgotten; an unlisted one
+        // still matches its hash, so it can be removed like any other.
+        const edited = row.state === 'modified';
+        if (edited) {
+            const accept = el('button', { class: 'btn ghost sm', type: 'button' }, 'Accept');
+            accept.title = 'Keep my edits and track them from now on';
+            accept.addEventListener('click', () => run(
+                () => api('/api/agent-catalog/accept', { method: 'POST', body: { path: row.path } }),
+                'Edits accepted; the agent is tracked again'));
+            actions.appendChild(accept);
+        } else {
+            const toggle = el('button', { class: 'btn ghost sm', type: 'button' },
+                primary ? 'Primary \u2713' : 'Make primary');
+            toggle.title = primary
+                ? 'Back to subagent (still delegable)'
+                : 'Allow this agent as the session agent in Run and the pickers';
+            toggle.addEventListener('click', () => run(
+                () => api('/api/agent-catalog/promote',
+                    { method: 'POST', body: { path: row.path, mode: primary ? 'subagent' : 'all' } }),
+                primary ? 'Back to subagent only (restart OpenCode to apply)'
+                    : 'Selectable as a session agent (restart OpenCode to apply)'));
+            actions.appendChild(toggle);
+        }
+
+        const remove = el('button', { class: 'btn ghost sm', type: 'button' },
+            edited ? 'Forget' : 'Remove');
+        remove.title = edited
+            ? 'Edited since install: stop tracking it, leave the file alone'
+            : 'Remove this agent (a backup is kept)';
+        remove.addEventListener('click', () => run(
+            edited
+                ? () => api('/api/agent-catalog/forget', { method: 'POST', body: { path: row.path } })
+                : () => api('/api/agent-catalog/remove', { method: 'POST', body: { slug: row.slug } }),
+            edited ? 'Stopped tracking; the file is untouched' : null));
+        actions.appendChild(remove);
+        return node;
+    };
+
+    const run = async (action, okMessage) => {
+        try {
+            const res = await action();
+            if (okMessage) {
+                toast(typeof okMessage === 'function' ? okMessage(res) : okMessage, 'ok');
+            } else if (res && res.count !== undefined) {
+                toast(`${res.count || 0} file(s) removed (backup kept)`, 'ok');
+            }
+            await reload();
+            await loadAgents(true);
+        } catch (e) { toast(e.message, 'err'); }
+    };
+
+    const renderBulk = () => {
+        bulkHost.innerHTML = '';
+        const waiting = (installed && installed.unassigned) || [];
+        const byDivision = (installed && installed.by_division) || {};
+        const divisions = Object.keys(byDivision).filter(Boolean).sort();
+        if (!waiting.length && !divisions.length) return;
+        const bar = el('div', { class: 'roster-toolbar' });
         if (waiting.length) {
-            const bar = el('div', { class: 'row wrap', style: 'gap:8px;margin:6px 0;align-items:center' });
             bar.appendChild(el('span', { class: 'muted' }, `${waiting.length} unassigned`));
             const all = el('button', { class: 'btn primary sm', type: 'button' }, 'Assign all globally');
-            all.addEventListener('click', async () => {
+            all.title = 'Make every unassigned agent available in all projects';
+            all.addEventListener('click', () => run(
+                () => api('/api/agent-catalog/assign',
+                    { method: 'POST', body: { slugs: waiting, target: 'global' } }),
+                'Assigned globally'));
+            bar.appendChild(all);
+        }
+
+        // Removing a whole division is the one bulk action that deletes files.
+        // An agent with no division has no name to remove it by, so it is left
+        // to the per-row Remove above.
+        divisions.forEach((name) => {
+            const chip = el('button', { class: 'btn ghost sm', type: 'button' },
+                `Remove ${AgentsView.divisionLabel(name)} (${byDivision[name]})`);
+            chip.addEventListener('click', async () => {
+                if (!confirm(`Remove every "${name}" agent?\n\nBackups are kept; edited agents are skipped, not deleted.`)) return;
                 try {
-                    await api('/api/agent-catalog/assign',
-                        { method: 'POST', body: { slugs: waiting, target: 'global' } });
-                    toast('Assigned globally', 'ok');
+                    const res = await api('/api/agent-catalog/remove',
+                        { method: 'POST', body: { division: name } });
+                    toast(`${res.count} removed, ${res.skipped_count || 0} kept`, 'ok');
                     await reload();
                     await loadAgents(true);
                 } catch (e) { toast(e.message, 'err'); }
             });
-            bar.appendChild(all);
-            installedBox.appendChild(bar);
-        }
-        if (!rows.length) {
-            installedBox.appendChild(el('div', { class: 'muted' }, 'Nothing installed yet.'));
+            bar.appendChild(chip);
+        });
+        bulkHost.appendChild(bar);
+    };
+
+    const renderFilterOptions = () => {
+        // No per-division counts here: they would be totals of everything
+        // installed while the list above is narrowed by a search, and two
+        // different counts for the same word is how a filter loses trust. The
+        // group headings count what is actually shown; the bulk bar counts what
+        // is actually installed.
+        const names = labels();
+        // An agent with no division is grouped under "Other"; it cannot be a
+        // separate filter, because "" already means "All divisions".
+        const present = new Set(rows().map((row) => String(row.division || '')).filter(Boolean));
+        divisionSel.innerHTML = '';
+        divisionSel.appendChild(el('option', { value: '' }, 'All divisions'));
+        [...present].sort((a, b) => (names[a] || a).localeCompare(names[b] || b)).forEach((name) => {
+            divisionSel.appendChild(el('option', { value: name },
+                names[name] || AgentsView.divisionLabel(name)));
+        });
+        divisionSel.value = present.has(division) ? division : '';
+        division = divisionSel.value;
+    };
+
+    /* -- the library: what to install, and the ceiling -------------------- */
+    const install = el('button', { class: 'btn primary', type: 'button' }, 'Install selected');
+    const adopt = el('button', { class: 'btn ghost', type: 'button' }, 'Adopt installed');
+    const backup = el('button', { class: 'btn ghost', type: 'button' }, 'Back up edited');
+    const ceiling = el('input', { type: 'number', min: '1', max: '1000', style: 'max-width:110px' });
+    const saveCeiling = el('button', { class: 'btn ghost sm', type: 'button' }, 'Save ceiling');
+
+    const renderDivisions = () => {
+        divisionHost.innerHTML = '';
+        const index = (status && status.index) || {};
+        const divs = index.divisions || {};
+        const names = Object.keys(divs).sort();
+        if (!names.length) {
+            divisionHost.appendChild(el('div', { class: 'muted' },
+                index.error
+                    ? `The pinned roster index is unreadable: ${esc(index.error)}`
+                    : 'No roster index is bundled, so there is nothing to install.'));
             return;
         }
-        const byDivision = (installed && installed.by_division) || {};
-        const chips = el('div', { class: 'row wrap', style: 'gap:6px;margin:6px 0' });
-        Object.keys(byDivision).sort().forEach((name) => {
-            const chip = el('button', { class: 'btn ghost sm', type: 'button' },
-                `Remove ${name} (${byDivision[name]})`);
-            chip.addEventListener('click', () => removeDivision(name));
-            chips.appendChild(chip);
+        names.forEach((name) => {
+            const meta = divs[name] || {};
+            const on = chosen.has(name);
+            const btn = el('button', { class: `btn sm ${on ? 'primary' : 'ghost'}`, type: 'button' },
+                `${esc(meta.label || AgentsView.divisionLabel(name))} \u00b7 ${meta.count || 0}`);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            btn.addEventListener('click', () => {
+                if (chosen.has(name)) chosen.delete(name);
+                else chosen.add(name);
+                const now = chosen.has(name);
+                btn.classList.toggle('primary', now);
+                btn.classList.toggle('ghost', !now);
+                btn.setAttribute('aria-pressed', now ? 'true' : 'false');
+                updateNote();
+            });
+            divisionHost.appendChild(btn);
         });
-        installedBox.appendChild(chips);
+    };
 
-        const filters = el('div', { class: 'row wrap', style: 'gap:8px;margin:6px 0' });
-        const select = el('select', { 'aria-label': 'Filter installed agents by division' });
-        select.appendChild(el('option', { value: '' }, `All divisions (${rows.length})`));
-        Object.keys(byDivision).sort().forEach((name) => {
-            select.appendChild(el('option', { value: name }, `${name} (${byDivision[name]})`));
-        });
-        select.value = installedFilter;
-        select.addEventListener('change', () => {
-            installedFilter = select.value;
-            renderInstalled();
-        });
-        filters.appendChild(select);
-        const primaryOnly = el('button', {
-            class: `btn sm ${onlyPrimary ? 'primary' : 'ghost'}`,
-            type: 'button',
-            'aria-pressed': onlyPrimary ? 'true' : 'false',
-        }, 'Primary only');
-        primaryOnly.addEventListener('click', () => {
-            onlyPrimary = !onlyPrimary;
-            renderInstalled();
-        });
-        filters.appendChild(primaryOnly);
-        installedBox.appendChild(filters);
-
-        const visible = rows.filter((row) => {
-            if (installedFilter && row.division !== installedFilter) return false;
-            if (onlyPrimary && row.mode !== 'all' && row.mode !== 'primary') return false;
-            return true;
-        });
-        const list = el('div', { style: 'max-height:260px;overflow:auto' });
-        visible.forEach((row) => {
-            const line = el('div', { class: 'row', style: 'gap:8px;align-items:center' });
-            line.appendChild(el('span', { class: 'mono', style: 'flex:1' }, row.slug));
-            const isPrimary = row.mode === 'all' || row.mode === 'primary';
-            if (isPrimary) line.appendChild(el('span', { class: 'badge' }, 'primary'));
-            line.appendChild(el('span', { class: 'muted' }, row.division || ''));
-            const assignments = row.assignments || ['global'];
-            const globalOn = assignments.includes('global');
-            const inProject = assignments.some((a) => a.startsWith('project:'));
-            line.appendChild(el('span', { class: 'muted' },
-                globalOn ? 'global' : inProject ? 'project only' : 'unassigned'));
-            const globalBtn = el('button', { class: 'btn ghost sm', type: 'button' },
-                globalOn ? 'Global \u2713' : 'Global');
-            globalBtn.title = globalOn
-                ? 'Remove the global assignment (project copies stay)'
-                : 'Make this agent available in every project';
-            globalBtn.addEventListener('click', () => setGlobal(row, !globalOn));
-            line.appendChild(globalBtn);
-
-            // Only an *edited* file must be accepted/forgotten; an unlisted one
-            // still matches its hash, so it can be removed like any other.
-            const edited = row.state === 'modified';
-            if (edited) {
-                const accept = el('button', { class: 'btn ghost sm', type: 'button' }, 'Accept');
-                accept.title = 'Keep my edits and track them from now on';
-                accept.addEventListener('click', () => acceptAgent(row.path));
-                line.appendChild(accept);
-            } else {
-                const toggle = el('button', { class: 'btn ghost sm', type: 'button' },
-                    isPrimary ? 'Primary \u2713' : 'Make primary');
-                toggle.title = isPrimary
-                    ? 'Back to subagent (still delegable)'
-                    : 'Allow this agent as the session agent in Run and pickers';
-                toggle.addEventListener('click', () => setPrimary(row, !isPrimary));
-                line.appendChild(toggle);
-            }
-
-            const btn = el('button', { class: 'btn ghost sm', type: 'button' },
-                edited ? 'Forget' : 'Remove');
-            btn.title = edited
-                ? 'Edited since install: stop tracking it, leave the file alone'
-                : 'Remove this agent (a backup is kept)';
-            btn.addEventListener('click', () => (edited
-                ? forgetAgent(row.path) : removeAgent(row.slug)));
-            line.appendChild(btn);
-            list.appendChild(line);
-        });
-        installedBox.appendChild(list);
-    };
-    const removeAgent = async (slug) => {
-        try {
-            const res = await api('/api/agent-catalog/remove', { method: 'POST', body: { slug } });
-            toast(`${res.count || 0} file(s) removed (backup kept)`, 'ok');
-            await reload();
-            await loadAgents(true);
-        } catch (e) { toast(e.message, 'err'); }
-    };
-    const setGlobal = async (row, on) => {
-        try {
-            await api(`/api/agent-catalog/${on ? 'assign' : 'unassign'}`,
-                { method: 'POST', body: { slugs: [row.slug], target: 'global' } });
-            toast(on
-                ? 'Available in every project'
-                : 'Moved back to the library (unassigned, still installed)', 'ok');
-            await reload();
-            await loadAgents(true);
-        } catch (e) { toast(e.message, 'err'); }
-    };
-    const forgetAgent = async (path) => {
-        try {
-            await api('/api/agent-catalog/forget', { method: 'POST', body: { path } });
-            toast('Stopped tracking; the file is untouched', 'ok');
-            await reload();
-        } catch (e) { toast(e.message, 'err'); }
-    };
-    const setPrimary = async (row, makePrimary) => {
-        try {
-            await api('/api/agent-catalog/promote',
-                { method: 'POST', body: { path: row.path, mode: makePrimary ? 'all' : 'subagent' } });
-            toast(makePrimary
-                ? 'Selectable as a session agent (restart OpenCode to apply)'
-                : 'Back to subagent only (restart OpenCode to apply)', 'ok');
-            await reload();
-            await loadAgents(true);
-        } catch (e) { toast(e.message, 'err'); }
-    };
-    const acceptAgent = async (path) => {
-        try {
-            await api('/api/agent-catalog/accept', { method: 'POST', body: { path } });
-            toast('Edits accepted; the agent is tracked again', 'ok');
-            await reload();
-        } catch (e) { toast(e.message, 'err'); }
-    };
-    const removeDivision = async (division) => {
-        if (!confirm(`Remove every "${division}" agent?\n\nBackups are kept; edited agents are skipped, not deleted.`)) return;
-        try {
-            const res = await api('/api/agent-catalog/remove',
-                { method: 'POST', body: { division } });
-            toast(`${res.count} removed, ${res.skipped_count} kept`, 'ok');
-            await reload();
-            await loadAgents(true);
-        } catch (e) { toast(e.message, 'err'); }
-    };
-    const updateSelectionNote = () => {
-        const divs = (data && data.index && data.index.divisions) || {};
-        const chosen = [...selected];
-        const agents = chosen.reduce((n, d) => n + ((divs[d] || {}).count || 0), 0);
-        const base = `${counts().adopted || 0} tracked · ${counts().modified || 0} edited · `
-            + `${counts().candidate || 0} found but not tracked`;
-        note.textContent = chosen.length
-            ? `${chosen.join(', ')} — ${agents} agent(s) selected. ${base}`
+    const updateNote = () => {
+        const counts = (status && status.counts) || {};
+        const divs = (status && status.index && status.index.divisions) || {};
+        const picked = [...chosen];
+        const agents = picked.reduce((n, d) => n + ((divs[d] || {}).count || 0), 0);
+        const base = `${counts.adopted || 0} tracked \u00b7 ${counts.modified || 0} edited \u00b7 `
+            + `${counts.candidate || 0} found but not tracked`;
+        note.textContent = picked.length
+            ? `${picked.join(', ')} - ${agents} agent(s) selected. ${base}`
             : base;
     };
+
     const reload = async () => {
         try {
-            const [status, list] = await Promise.all([
+            const [st, list] = await Promise.all([
                 api('/api/agent-catalog/status?agents=false'),
                 api('/api/agent-catalog/installed'),
             ]);
-            data = status;
+            status = st;
             installed = list;
-            render();
+            const slots = (st && st.slots) || {};
+            // `null` means the runtime was not measured, and `Number(null)` is 0 -
+            // which would claim "0 of 300 registered" with confidence.
+            const counted = (value) => (value === null || value === undefined ? null : Number(value));
+            const registered = counted(slots.registered);
+            const limit = counted(slots.limit) || 0;
+            budget.textContent = Number.isFinite(registered)
+                ? `${registered} of ${slots.limit} registered`
+                : `${slots.installed || 0} installed`;
+            budget.className = 'badge'
+                + (Number.isFinite(registered) && limit && registered >= limit ? ' red'
+                    : Number.isFinite(registered) && limit && registered > limit * 0.9 ? ' amber' : '');
+            ceiling.value = slots.limit || 300;
+            backup.classList.toggle('hidden', !(st && st.counts && st.counts.modified));
+            renderDivisions();
+            renderBulk();
+            renderFilterOptions();
+            renderList();
+            updateNote();
         } catch (e) {
+            countNote.textContent = '';
             note.textContent = 'Roster unavailable: ' + e.message;
         }
     };
+
     install.addEventListener('click', async () => {
-        if (!selected.size) { toast('Pick at least one division', 'err'); return; }
+        if (!chosen.size) { toast('Pick at least one division', 'err'); return; }
         install.disabled = true;
-        install.textContent = 'Installing…';
+        install.textContent = 'Installing\u2026';
         try {
             const res = await api('/api/agent-catalog/install',
-                { method: 'POST', body: { divisions: [...selected], scope: 'library' } });
+                { method: 'POST', body: { divisions: [...chosen], scope: 'library' } });
             const skipped = res.skipped || [];
             toast(`${res.count || 0} agent(s) installed - unassigned until you place them`, 'ok');
-            if (skipped.length) toast(`${skipped.length} skipped — see the roster note`, '');
+            if (skipped.length) toast(`${skipped.length} skipped - see the note below`, '');
+            chosen.clear();
             await reload();
             note.textContent += skipped.length
-                ? ` · skipped: ${skipped.map((s) => s.reason).join('; ')}`
+                ? ` \u00b7 skipped: ${skipped.map((s) => s.reason).join('; ')}`
                 : '';
             await loadAgents(true);
         } catch (e) {
             toast(e.message, 'err');
-            // A toast disappears; the refusal has to stay on screen.
+            // A toast disappears; a refusal has to stay on screen.
             note.textContent = e.message;
         } finally {
             install.disabled = false;
             install.textContent = 'Install selected';
         }
     });
-    adopt.addEventListener('click', async () => {
-        try {
-            const res = await api('/api/agent-catalog/adopt', { method: 'POST', body: {} });
-            toast(`${(res.adopted || []).length} agent(s) adopted`, 'ok');
-            await reload();
-        } catch (e) { toast(e.message, 'err'); }
-    });
-    backup.addEventListener('click', async () => {
-        try {
-            const res = await api('/api/agent-catalog/backup', { method: 'POST', body: {} });
-            toast(`${res.count || 0} file(s) backed up`, 'ok');
-        } catch (e) { toast(e.message, 'err'); }
-    });
-    saveLimit.addEventListener('click', async () => {
+    adopt.addEventListener('click', () => run(
+        () => api('/api/agent-catalog/adopt', { method: 'POST', body: {} }),
+        (res) => `${(res.adopted || []).length} agent(s) adopted`));
+    backup.addEventListener('click', () => run(
+        () => api('/api/agent-catalog/backup', { method: 'POST', body: {} }),
+        (res) => `${res.count || 0} file(s) backed up`));
+    saveCeiling.addEventListener('click', async () => {
         try {
             const res = await api('/api/agent-catalog/limit',
-                { method: 'POST', body: { limit: Number(limitInput.value) } });
+                { method: 'POST', body: { limit: Number(ceiling.value) } });
             toast(`Agent ceiling set to ${res.limit}`, 'ok');
             await reload();
         } catch (e) { toast(e.message, 'err'); }
     });
-    reload();
+
+    const head = el('div', { class: 'card-head' }, '<h4>Installed agents</h4>');
+    head.appendChild(budget);
+    const installedCard = el('div', { class: 'card mb' });
+    installedCard.appendChild(head);
+    installedCard.appendChild(el('p', { class: 'secondary' },
+        'A row is one agent on disk. <b>Primary</b> means OpenCode may use it as the session agent in Run '
+        + 'and the pickers; a subagent is only delegable. <b>Edited</b> means the file no longer matches '
+        + 'what Perun installed - it is never overwritten, and Accept is how you keep your version.'));
+    installedCard.appendChild(toolbar);
+    installedCard.appendChild(countNote);
+    installedCard.appendChild(bulkHost);
+    installedCard.appendChild(listHost);
+    const ceilingRow = el('div', { class: 'roster-toolbar' });
+    ceilingRow.appendChild(el('span', { class: 'muted' }, 'Agent ceiling'));
+    ceilingRow.appendChild(ceiling);
+    ceilingRow.appendChild(saveCeiling);
+    installedCard.appendChild(ceilingRow);
+    installedCard.appendChild(el('p', { class: 'muted' },
+        'OpenCode registers at most this many agents, and a roster install refuses to exceed it. '
+        + 'Installs are unassigned until you place them; OpenCode picks up assignments, removals and '
+        + 'promotions on its next start.'));
+
+    const library = el('div', { class: 'card' });
+    library.appendChild(el('div', { class: 'card-head' },
+        '<h4>Library</h4><span class="muted">one pinned snapshot</span>'));
+    library.appendChild(el('p', { class: 'secondary' },
+        'Perun downloads one snapshot pinned to the commit in its bundled index and converts it itself, '
+        + 'so nothing follows upstream between releases. Every install is removable here; it never '
+        + 'overwrites an agent you edited, and it never touches Perun\u2019s own agents.'));
+    library.appendChild(el('div', { class: 'muted' }, 'Choose divisions to install:'));
+    library.appendChild(divisionHost);
+    const actions = el('div', { class: 'form-actions' });
+    actions.appendChild(install);
+    actions.appendChild(adopt);
+    actions.appendChild(backup);
+    library.appendChild(actions);
+    library.appendChild(note);
+
+    v.appendChild(installedCard);
+    v.appendChild(library);
+
+    search.addEventListener('input', () => { query = search.value; renderList(); });
+    search.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && search.value) {
+            e.preventDefault();
+            search.value = '';
+            query = '';
+            renderList();
+        }
+    });
+    divisionSel.addEventListener('change', () => { division = divisionSel.value; renderList(); });
+    primaryToggle.addEventListener('click', () => {
+        primaryOnly = !primaryOnly;
+        primaryToggle.classList.toggle('primary', primaryOnly);
+        primaryToggle.classList.toggle('ghost', !primaryOnly);
+        primaryToggle.setAttribute('aria-pressed', primaryOnly ? 'true' : 'false');
+        renderList();
+    });
+    refresh.addEventListener('click', () => {
+        refresh.disabled = true;
+        reload().finally(() => { refresh.disabled = false; });
+    });
+
+    await reload();
+}
+
+/* Settings keeps a pointer, not a second copy of the roster: two surfaces that
+   can disagree about what is installed are worse than one cramped card. */
+function agentsSettingsCard() {
+    const badge = el('span', { class: 'badge' }, '\u2026');
+    const head = el('div', { class: 'card-head' }, '<h4>Agents</h4>');
+    head.appendChild(badge);
+    const card = el('div', { class: 'card' });
+    card.appendChild(head);
+    card.appendChild(el('p', { class: 'secondary' },
+        'Install a roster division, adopt agents you already have, search the list by id, assign, '
+        + 'promote or remove one agent, and set the agent ceiling. The roster has its own page now.'));
+    card.appendChild(el('a', { class: 'btn sm', href: '#/agents' }, 'Manage agents'));
+    api('/api/agent-catalog/status?agents=false')
+        .then((st) => {
+            const slots = (st && st.slots) || {};
+            // A `null` count means the runtime was never measured; `Number(null)` is
+            // 0 and would read as a confident "0 registered".
+            const registered = (slots.registered === null || slots.registered === undefined)
+                ? null : Number(slots.registered);
+            badge.textContent = Number.isFinite(registered)
+                ? `${registered} of ${slots.limit} registered`
+                : `${slots.installed || 0} installed`;
+        })
+        .catch(() => { badge.textContent = 'roster unavailable'; });
     return card;
 }
 
@@ -9444,7 +9589,7 @@ async function viewSettings() {
     v.appendChild(card);
     v.appendChild(localAiCard());
     v.appendChild(contextCard());
-    v.appendChild(agentRosterSettingsCard());
+    v.appendChild(agentsSettingsCard());
 
     const routingPanel = el('div', { class: 'card' },
         `<div class="card-head"><h4>Routing decisions</h4><span class="badge" id="routing-mode">—</span></div>

@@ -2139,7 +2139,7 @@ across 18 divisions, converted by its own script to `<slug>.md` with `name`,
 * Upstream's `scripts/install.sh --tool opencode` (or its desktop app) writes
   them project-locally. Perun adopts that output: `adopt` records provenance and
   a sha256 without touching the bytes.
-* Perun's own install (Settings → **Agent roster**, or
+* Perun's own install (the **Agents** page, `#/agents`, or
   `perun agent-catalog install`) downloads **one snapshot pinned to the commit in
   the index**, converts it with upstream's rules (`_yaml_quote`, colour table,
   body verbatim) and writes it globally or into a project. It never follows
@@ -2202,9 +2202,10 @@ only `perun-docs`, and `all` is explicit and unfiltered. It reads
 directories still counts as assigned. Pure filtering - no file or OpenCode
 behaviour changes.
 
-**Removing a roster agent.** Settings → Agent roster → *Installed* removes one
-agent, a whole division, or forgets an edited one (the file stays); the list can
-be filtered by division. The same is available as
+**Removing a roster agent.** The **Agents** page (`#/agents`) lists what is
+installed, with a search and a division filter; a row's *Remove* deletes exactly
+that agent, *Forget* drops Perun's record of an edited one and leaves the file,
+and the bulk bar removes a whole division. The same is available as
 `perun agent-catalog installed` / `remove <path>` / `remove --division <name>`
 (with `--dry-run` to preview and `--yes` to confirm a whole division). Removal is
 batched into one manifest transaction, keeps a backup under the `agency` label,
@@ -3076,7 +3077,7 @@ a few seconds and lists all 37 tools.
   with tabs Overview/Console/Sessions/Memory/Activity/Git/Manifest/Instructions/
   Config), Agent Console (live SSE), Coroutines (`#/coroutines`), Memory Explorer,
   Activity (live `/api/stream`), MCP Servers (`#/mcp`), Skills & Tools
-  (`#/skills`), Telegram, PerunChat (`#/perunchat`), Needs you (`#/attention`),
+  (`#/skills`), Agents (`#/agents`), Telegram, PerunChat (`#/perunchat`), Needs you (`#/attention`),
   **Providers** (`#/providers`), Updates (`#/updates`), Settings.
 * **Orchestrator chat (`#/orchestrator`).** A client of the run stream, not a
   bubble: `web/js/orchestrator_chat.js` owns the thread model and renderer, and
@@ -3165,6 +3166,30 @@ a few seconds and lists all 37 tools.
     non-elevated browser, and the button would look hung; the composer says "opening
     the file dialog" at once, and every refusal (cancelled, gone, unanswered, another
     platform) is a sentence rather than an exception.
+* **Agents page (`#/agents`).** The roster is an inventory with a lifecycle, not a
+  settings field, so it has its own page and Settings keeps a pointer (a count and
+  *Manage agents*). The card it replaces was the problem: a few hundred agents in a
+  260 px scroll box, three filters and no way to find one by name. The page owns the
+  whole surface - search, division filter, primary-only toggle, one row per agent
+  with its custody state, the install/adopt/back-up trio and the agent ceiling - and
+  exactly one place can change the inventory: `/api/agent-catalog/install` appears
+  once in `perun.js`, so two screens cannot disagree about what is installed.
+  * **The search matches what the row shows.** `rosterMatches()` runs
+    case-insensitively over the id, the division, the mode and every assignment, so
+    a fragment like `audit` or a word like `engineer` is enough, and several words
+    must all match in any order. It never matches a field the row does not draw: a
+    result you cannot see is a bug with a friendly face.
+  * **Typing rebuilds only the list.** `renderList()` replaces the rows, never the
+    toolbar, so the caret stays in the box. The count line reads *"12 of 112
+    shown"*, and the group headings count the rows under them, so a filtered view
+    never quotes an unfiltered total.
+  * **A row says what it is.** *Primary* means OpenCode may use it as the session
+    agent; *edited* means the file changed since install and will never be
+    overwritten (*Accept* is how you keep your version); *not tracked* is a file
+    Perun found but never installed, which can only be *Adopt*ed - promote, assign
+    or remove would need a manifest entry it does not have.
+  The rules that decide what is shown are pure (`web/js/agents_view.js`,
+  `node --test`) and the page is only DOM around them.
 * **Providers view (`#/providers`).** Shows active LLM providers merged from
   `opencode auth list` and providers configured in `opencode.json[c]`. API-key
   and local providers can be added/edited directly: the dashboard writes the

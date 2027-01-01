@@ -46,6 +46,11 @@ them all — no matter which folder you happened to open.
   searchable from any project — "which project handled the OAuth callback?".
 * **Start any agent from anywhere.** Kick off a task in `project-a` while
   you're "in" `project-b`.
+* **A few hundred agents, and a search box.** The roster has its own page: type a
+  fragment of an id (`audit`), a division or an assignment and the list narrows, with
+  each row showing its custody state — *primary*, *edited*, *not tracked*. Install a
+  division from one pinned snapshot, adopt what upstream left behind, promote an agent
+  to a session agent or remove it. Settings keeps the count and a link.
 * **Phone access.** A single Telegram bot with per-chat project switching. Swap
   the bot for a different one from the dashboard (name, API key, chat ids) — the
   key is verified before it is saved, stays masked, and the bridge restarts in

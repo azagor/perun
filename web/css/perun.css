@@ -194,14 +194,14 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
    by the widest label. */
 .skill-group-head { display: flex; align-items: center; gap: 10px; margin: 16px 0 6px; }
 .skill-group-head:first-of-type { margin-top: 6px; }
-.skill-row {
+.skill-row, .roster-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     padding: 8px 0;
     border-bottom: 1px solid var(--border);
 }
-.skill-row > span { min-width: 0; }
+.skill-row > span, .roster-row > span { min-width: 0; }
 /* The identity cell holds an id long enough to wrap and up to three pills; the
    pills move to a second line instead of shrinking until their own text clips. */
 .skill-ident { flex-wrap: wrap; row-gap: 4px; align-items: center; gap: 8px; }
@@ -210,6 +210,16 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
 .skill-path { font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A narrow row stacks, so the buttons wrap rather than leave the card. */
 .skill-actions { flex-wrap: wrap; row-gap: 6px; }
+/* ---------- the Agents page (the roster) ---------- */
+/* The search takes the room it needs and the filters sit beside it; on a narrow
+   screen they wrap instead of squeezing the field until the placeholder clips. */
+.roster-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.roster-toolbar .roster-search { flex: 1 1 240px; max-width: 360px; }
+.roster-toolbar > select { flex: 0 0 auto; width: auto; max-width: 240px; }
+/* The list has no scroll box of its own: a few hundred rows are meant to be
+   scrolled with the page, and the count line says how many the filter kept. */
+.roster-count { font-size: .78rem; color: var(--text-muted); margin-bottom: 4px; }
+.roster-row .skill-path { max-width: 100%; }
 .skill-detail pre.skill-body {
     margin: 10px 0 0;
     padding: 12px 14px;
@@ -227,7 +237,7 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
     /* On a wide screen the row is one line: identity, description (with its
        path beneath), then actions. 1100px is where three columns still leave
        the description a readable width. */
-    .skill-row {
+    .skill-row, .roster-row {
         grid-template-columns: minmax(200px, 1.2fr) minmax(0, 2.6fr) auto;
         align-items: center; gap: 12px;
     }
@@ -261,7 +271,7 @@ h1, h2, h3, h4 { font-family: 'Cinzel', Georgia, serif; font-weight: 600; letter
 /* ---------- forms ---------- */
 label.field { display: block; margin-bottom: 12px; }
 label.field .lab { display: block; font-size: .74rem; text-transform: uppercase; letter-spacing: 1.3px; color: var(--text-muted); margin-bottom: 5px; }
-input[type=text], input[type=number], input[type=password], textarea, select {
+input[type=text], input[type=number], input[type=password], input[type=search], textarea, select {
     width: 100%; background: var(--bg-inset); border: 1px solid var(--border);
     border-radius: var(--radius-sm); padding: 9px 12px; color: var(--text-primary);
     font-family: inherit; font-size: .88rem; outline: none; transition: border-color .15s ease;

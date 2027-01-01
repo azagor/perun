@@ -2431,6 +2431,24 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   makes, checked before a round trip, `newSkillRequest()` collapses a description
   exactly as the service stores it, and `createNotice()` repeats the local-only
   warning for a skill written into an ignored folder.
+* `web/js/agents_view.js` - the Agents page's pure rules, moved out of `perun.js`
+  so `node --test` can cover them. The roster used to be a 260 px scroll box inside
+  Settings with a division filter and no search, which is unusable at a few hundred
+  agents. `rosterMatches(row, query)` is the search: case-insensitive over the id,
+  the division, the mode and every assignment - the fields the row actually draws,
+  so a hit is never invisible - and several words must all match in any order.
+  `filterRoster(rows, {query, division, primaryOnly})` combines the three filters in
+  one place, so the count line and the list cannot disagree, and it never mutates the
+  rows. `groupRoster(rows, labels)` groups by division alphabetically with the unknown
+  bucket last, counting the rows passed in (an unfiltered `by_division` map would
+  overstate a narrowed view); `divisionLabel(name)` turns a slug into a heading when
+  the pinned index has no label for it. `isPrimary(row)` is the one definition of "may
+  be the session agent" (`all` or `primary`), `assignmentText(row)` says global /
+  project only / unassigned, `stateBadge(row)` marks an edited file (*amber*, never
+  overwritten) or an untracked one (*blue*, adopt before anything else), and
+  `emptyText(query, total)` distinguishes "no match for what you typed" from "nothing
+  installed". `perun.js` keeps the DOM: `viewAgents()` renders, and only the list is
+  rebuilt on a keystroke so the caret stays in the box.
 * `web/js/card_controls.js` - the project card's run-control decision, moved out
   of `perun.js` so `node --test` can cover it: `runControlSpec(run)` returns
   **Run** for no run and **Stop** for any active run (a headless cancel, or closing
@@ -2967,6 +2985,12 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   following the service's ladder and downgrades; skips when `node` is unavailable.
 * `test_js_session_pick.py` - runs `node web/js/session_pick.test.js` and asserts
   `session_pick.js` loads before `perun.js`; skips when `node` is unavailable.
+* `test_js_agents_view.py` - runs `node --test web/js/agents_view.test.js`, asserts
+  the module loads before `perun.js`, that the page searches through the module's
+  rules instead of an inline filter, that typing rebuilds only the list (so the caret
+  stays in the box), that the search box is a real input in the card and not a
+  browser find, and that the roster still has one home (`viewAgents`, no
+  `agentRosterSettingsCard`); skips when `node` is unavailable.
 * `test_js_skills_view.py` - runs `node --test web/js/skills_view.test.js`, asserts
   the module loads before `perun.js`, that `#/skills` is routed and in the nav,
   that the task picker only offers what the module marks selectable, that one
