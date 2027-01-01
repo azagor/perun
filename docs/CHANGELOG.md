@@ -4,7 +4,15 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Changed
+
+* **The agent budget badge has one guarded entry point, and the count line is
+  pinned.** The three roster panels now share `agentSlotsBadge()`, so a panel
+  degrades to "N installed" if `agents_view.js` ever fails to load instead of
+  blanking the tab it sits on. A regression test pins that the count line counts
+  the rows it is showing - not the machine-wide unassigned list, which is the bulk
+  bar's business - and the line lists only the non-zero numbers, so a view with
+  nothing edited no longer prints "· 0 edited".
 
 ## v0.25.1
 

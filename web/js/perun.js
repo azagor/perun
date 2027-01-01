@@ -4059,6 +4059,17 @@ async function proposalsCard(detail) {
     return card;
 }
 
+/* The roster's budget badge, through one guarded entry point.
+   `agents_view.js` is a separate module; if it ever fails to load (a stale cache,
+   a broken deploy) a roster panel must degrade to "N installed" rather than
+   blanking the tab it sits on. The rule itself is node-tested in that module. */
+function agentSlotsBadge(slots) {
+    if (typeof AgentsView === 'undefined' || !AgentsView) {
+        return { text: `${(slots && slots.installed) || 0} installed`, cls: 'badge' };
+    }
+    return AgentsView.slotsBadge(slots);
+}
+
 async function renderAgentCatalogPanel(host, slug) {
     if (!host) return;
     host.innerHTML = '<div class="muted">Checking roster agents…</div>';
@@ -4074,7 +4085,7 @@ async function renderAgentCatalogPanel(host, slug) {
     const index = data.index || {};
     // Shared with the Agents page and the Settings pointer: an unmeasured runtime
     // (`registered === null`) must not read as "0 registered".
-    const budget = AgentsView.slotsBadge(slots);
+    const budget = agentSlotsBadge(slots);
 
     host.innerHTML = '';
     host.appendChild(el('div', { class: 'card-head' },
@@ -9367,7 +9378,7 @@ async function viewAgents() {
             installed = list;
             const slots = (st && st.slots) || {};
             // One rule for the badge: an unmeasured runtime is not a measured zero.
-            const badge = AgentsView.slotsBadge(slots);
+            const badge = agentSlotsBadge(slots);
             budget.textContent = badge.text;
             budget.className = badge.cls;
             ceiling.value = slots.limit || 300;
@@ -9503,7 +9514,7 @@ function agentsSettingsCard() {
     card.appendChild(el('a', { class: 'btn sm', href: '#/agents' }, 'Manage agents'));
     api('/api/agent-catalog/status?agents=false')
         .then((st) => {
-            const info = AgentsView.slotsBadge((st && st.slots) || {});
+            const info = agentSlotsBadge((st && st.slots) || {});
             badge.textContent = info.text;
             badge.className = info.cls;
         })

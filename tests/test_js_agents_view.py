@@ -60,10 +60,27 @@ def test_the_page_searches_through_the_pure_rules():
 def test_every_registered_badge_goes_through_the_pure_rule():
     """Three hand-rolled copies of one rule is how an unmeasured zero shipped twice."""
     src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
-    # The Agents page, the Settings pointer and the project Config panel.
-    assert src.count("AgentsView.slotsBadge(") == 3
+    # The Agents page, the Settings pointer and the project Config panel, plus the
+    # guarded accessor that defines them.
+    assert src.count("agentSlotsBadge(") == 4
+    # Exactly one call into the node-tested rule, behind the module guard.
+    assert src.count("AgentsView.slotsBadge(") == 1
     # `Number(null)` is 0: an unmeasured runtime must never be coerced to a count.
     assert "Number(slots.registered)" not in src
+
+
+def test_the_count_line_counts_the_rows_it_is_showing():
+    """A filtered list must not quote a machine-wide total beside a filtered count."""
+    src = (JS_DIR / "perun.js").read_text(encoding="utf-8")
+    start = src.index("const renderList = () => {")
+    end = src.index("listHost.innerHTML = '';", start)
+    body = src[start:end]
+    assert "AgentsView.filterRoster(" in body
+    assert "AgentsView.assignmentText(row) === 'unassigned'" in body
+    assert "AgentsView.isEdited(row)" in body
+    # `installed.unassigned` is the machine-wide list: the bulk bar's business,
+    # never the count line's.
+    assert "installed.unassigned" not in body
 
 
 def test_typing_only_rebuilds_the_list_so_the_caret_stays():

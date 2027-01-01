@@ -165,8 +165,10 @@ test('the badge warns before the ceiling drops agents', () => {
     assert.equal(view.slotsBadge({ registered: 301, limit: 300 }).cls, 'badge red');
     assert.equal(view.slotsBadge({ registered: 271, limit: 300 }).cls, 'badge amber');
     assert.equal(view.slotsBadge({ registered: 270, limit: 300 }).cls, 'badge');
-    // No ceiling known: nothing to warn about.
-    assert.equal(view.slotsBadge({ registered: 12, limit: null }).cls, 'badge');
+    // No ceiling known: nothing to warn about, and no "null" in the text either.
+    const unbounded = view.slotsBadge({ registered: 12, limit: null });
+    assert.equal(unbounded.cls, 'badge');
+    assert.equal(unbounded.text, '12 of ? registered');
 });
 
 test('string counts are still counts', () => {
