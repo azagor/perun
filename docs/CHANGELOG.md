@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.25.2
+
+*Released 2027-01-01.*
+
 ### Changed
 
 * **The agent budget badge has one guarded entry point, and the count line is
