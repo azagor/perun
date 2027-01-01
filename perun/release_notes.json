@@ -1,6 +1,11 @@
 {
-  "generated": "2026-12-31T03:31:17+00:00",
+  "generated": "2027-01-01T18:41:40+00:00",
   "releases": [
+    {
+      "version": "0.25.0",
+      "date": "2027-01-01",
+      "body": "### Added\n\n* **Agents page (`#/agents`): the roster is searchable.** The agent roster moved out\n  of Settings and onto its own page - a search over the id, division, mode and\n  assignment, the division and primary-only filters, one row per agent with its\n  custody state, and the install / adopt / back up / ceiling controls in one place.\n  Settings now shows a count and a *Manage agents* link, so exactly one surface can\n  change what is installed. A file Perun found but never installed can be adopted\n  from its own row instead of only in bulk, and a filtered list counts what it shows."
+    },
     {
       "version": "0.24.1",
       "date": "2026-12-31",
@@ -45,11 +50,6 @@
       "version": "0.22.5",
       "date": "2026-12-22",
       "body": "### Added\n\n* **A Skills & Tools page (`#/skills`) shows what an agent is actually told**: the\n  instruction files at both scopes, every skill with the reason it does or does\n  not reach the model, and every tool with where it comes from. Global instruction\n  files had a manager buried in Settings and project files one inside a project's\n  Config tab; skills had no page at all, only a multi-select inside a task editor.\n  One `instructionsManager()` now serves both surfaces so they cannot drift apart\n  again, and a skill can be previewed through `GET /api/skills/{id}`, which only\n  ever reads a path the same scan already returned.\n* **`GET /api/skills/{id}`** returns one skill's body and the files beside it. A\n  bundled skill reports that it has no file instead of inventing a body.\n\n### Fixed\n\n* **The skill inventory stopped inventing skills.** `perun/skills.py` asserted\n  `code-audit`, `android-design-guidelines` and `find-skills` as \"builtin\"; all\n  three had been moved to `skills_archive`, which OpenCode does not scan, so a\n  task that emitted `/find-skills` did nothing at all. Meanwhile the two skills\n  OpenCode really ships (`opencode`, `report`) were missing. Discovery is now\n  measured: the documented sources in precedence order (bundled, the `~/.claude`\n  and `~/.agents` compatibility directories, `~/.config/opencode/skills`, the\n  project's own sources, then the `skills` array of each `opencode.json`), a\n  path-derived id, and an `advertised` flag that accounts for the autoinvoke\n  frontmatter and for `skill` permission rules. Archived skills are still listed,\n  as archived, so it stays visible where they went.\n* **The task skill picker only offers skills OpenCode can resolve**, and shows the\n  id before the display name, because the id is what the task emits.\n* **Tool names match the current OpenCode.** `bash`, `lsp` and `apply_patch` are\n  no longer listed (`shell` and `patch` are the current names), and Perun's own\n  `perun_*` search tools appear only when a `perun` MCP server is configured."
-    },
-    {
-      "version": "0.22.4",
-      "date": "2026-12-21",
-      "body": "### Fixed\n\n* **A closed TUI terminal no longer leaves a project \"WORKING\" with no session behind\n  it.** `registry._pid_alive()` treated a successful `OpenProcess` as proof of life.\n  On Windows a terminated process keeps its kernel object alive while any handle to it\n  remains open, so the pid Perun recorded for a TUI run kept answering \"alive\" after\n  the terminal closed: the reconciler never swept the row and the dashboard showed the\n  project as *Running* — with no window, no session and no way to reach it. It now asks\n  the process object whether it is signalled (`WaitForSingleObject`); a live process is\n  still alive, and *access denied* still counts as alive because that only means the\n  process cannot be inspected. The duplicate check in `telegram.py` had the same defect\n  and now delegates. Reproduced in `tests/test_pid_liveness.py` with a `Popen` that has\n  exited while its handle is still open — the exact state a closed terminal leaves."
     }
   ]
 }

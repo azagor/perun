@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.24.1 (see §15). Docs: the README and the technical document describe what shipped
+**Latest release:** v0.25.0 (see §15). Agents page: the roster gets its own page, with a search
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3417,6 +3417,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2027-01-01 — v0.25.0: Agents page: the roster gets its own page, with a search
+
 ### 2026-12-31 — v0.24.1: Docs: the README and the technical document describe what shipped
 
 ### 2026-12-31 — v0.24.0: A file as a path (the clipboard-free way to hand over an image), and one dialog at a time
