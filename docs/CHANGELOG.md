@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.25.1
+
+*Released 2027-01-01.*
+
 ### Fixed
 
 * **An unmeasured agent count no longer reads as zero.** The project Config panel

@@ -1,6 +1,11 @@
 {
-  "generated": "2027-01-01T18:41:40+00:00",
+  "generated": "2027-01-01T19:11:34+00:00",
   "releases": [
+    {
+      "version": "0.25.1",
+      "date": "2027-01-01",
+      "body": "### Fixed\n\n* **An unmeasured agent count no longer reads as zero.** The project Config panel\n  still coerced the registration count with `Number()`, and `Number(null)` is 0 - so\n  on a machine where `opencode debug agents` had not run it claimed a confident\n  \"0 of 300 agents registered\" beside the hundred agents actually installed. That\n  rule now lives once, in `AgentsView.slotsBadge()`, and the Agents page, the\n  Settings pointer and the Config panel all go through it. On the same page: the\n  count line now derives its *unassigned* and *edited* numbers from the rows it is\n  showing instead of quoting machine-wide totals next to a filtered count, the\n  division removal chip escapes its label like every other one, and the agent\n  ceiling field has an accessible name."
+    },
     {
       "version": "0.25.0",
       "date": "2027-01-01",
@@ -45,11 +50,6 @@
       "version": "0.22.6",
       "date": "2026-12-22",
       "body": "### Fixed\n\n* **The Skills page makes no claim it cannot support.** Loaded against a service\n  that predates the `advertised` flag — anything before 0.22.5 — every skill would\n  have been labelled \"not listed\" and dropped from the task picker. A row with no\n  flag now shows no badge and stays selectable; only an explicit `false` hides a\n  skill. Found by reading the page against the service that was actually running."
-    },
-    {
-      "version": "0.22.5",
-      "date": "2026-12-22",
-      "body": "### Added\n\n* **A Skills & Tools page (`#/skills`) shows what an agent is actually told**: the\n  instruction files at both scopes, every skill with the reason it does or does\n  not reach the model, and every tool with where it comes from. Global instruction\n  files had a manager buried in Settings and project files one inside a project's\n  Config tab; skills had no page at all, only a multi-select inside a task editor.\n  One `instructionsManager()` now serves both surfaces so they cannot drift apart\n  again, and a skill can be previewed through `GET /api/skills/{id}`, which only\n  ever reads a path the same scan already returned.\n* **`GET /api/skills/{id}`** returns one skill's body and the files beside it. A\n  bundled skill reports that it has no file instead of inventing a body.\n\n### Fixed\n\n* **The skill inventory stopped inventing skills.** `perun/skills.py` asserted\n  `code-audit`, `android-design-guidelines` and `find-skills` as \"builtin\"; all\n  three had been moved to `skills_archive`, which OpenCode does not scan, so a\n  task that emitted `/find-skills` did nothing at all. Meanwhile the two skills\n  OpenCode really ships (`opencode`, `report`) were missing. Discovery is now\n  measured: the documented sources in precedence order (bundled, the `~/.claude`\n  and `~/.agents` compatibility directories, `~/.config/opencode/skills`, the\n  project's own sources, then the `skills` array of each `opencode.json`), a\n  path-derived id, and an `advertised` flag that accounts for the autoinvoke\n  frontmatter and for `skill` permission rules. Archived skills are still listed,\n  as archived, so it stays visible where they went.\n* **The task skill picker only offers skills OpenCode can resolve**, and shows the\n  id before the display name, because the id is what the task emits.\n* **Tool names match the current OpenCode.** `bash`, `lsp` and `apply_patch` are\n  no longer listed (`shell` and `patch` are the current names), and Perun's own\n  `perun_*` search tools appear only when a `perun` MCP server is configured."
     }
   ]
 }
