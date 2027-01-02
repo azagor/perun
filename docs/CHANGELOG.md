@@ -4,6 +4,12 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## v0.25.3
+
+*Released 2027-01-02.*
+
 ### Fixed
 
 * **The badge guard covers the case it was written for, and is tested.** A cached

@@ -1,6 +1,6 @@
 # Perun — Technical Documentation
 
-**Latest release:** v0.25.2 (see §15). Agents page: the count line is pinned and the badge degrades safely
+**Latest release:** v0.25.3 (see §15). Agents page: the badge guard survives a stale module, and proves it
 
 **The Context layer (shipped, §3).** `AGENTS.md` is ambient context: it is paid
 for in full on every request of every session, and it grows without bound
@@ -3430,6 +3430,8 @@ critical path and never sees a provider credential.
 ---
 
 ## 15. Revision history
+### 2027-01-02 — v0.25.3: Agents page: the badge guard survives a stale module, and proves it
+
 ### 2027-01-01 — v0.25.2: Agents page: the count line is pinned and the badge degrades safely
 
 ### 2027-01-01 — v0.25.1: Agents page: one budget badge, and a count line that follows the filter
