@@ -3189,7 +3189,13 @@ a few seconds and lists all 37 tools.
     `web/js/agents_view.js` is the one budget badge (this page, Settings, the Config
     panel). `slots.registered` is `null` when the runtime was never probed, and
     `Number(null)` is 0, so the honest reading is "N installed" rather than a
-    confident "0 of 300 registered".
+    confident "0 of 300 registered". The three panels reach it through
+    `agentSlotsBadge()` in `perun.js`, which degrades to "N installed" when the
+    module is missing *or* is an older cached copy without the method - the Agents
+    page itself needs `agents_view.js` (every rule it renders comes from there), but
+    the Settings pointer and the project Config tab must not blank because of it.
+    `web/js/perun_guard.test.js` slices the accessor out of `perun.js` and covers
+    all three states (absent, stale, loaded).
   * **A row says what it is.** *Primary* means OpenCode may use it as the session
     agent; *edited* means the file changed since install and will never be
     overwritten (*Accept* is how you keep your version); *not tracked* is a file

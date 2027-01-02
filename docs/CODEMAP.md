@@ -2453,8 +2453,13 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   absence, not a measured zero, so the badge falls back to the file count instead of
   claiming "0 of 300 registered". All three badges (this page, Settings, the Config
   panel) go through it, because three hand-rolled copies of that rule is exactly how
-  the false zero reached production twice. `perun.js` keeps the DOM: `viewAgents()`
-  renders, and only the list is rebuilt on a keystroke so the caret stays in the box.
+  the false zero reached production twice. The panels call it through
+  `agentSlotsBadge()` in `perun.js`, a guarded accessor that returns "N installed"
+  when this module is missing or predates the method (`web/js/perun_guard.test.js`);
+  the Agents page itself cannot work without the module, but the Settings pointer and
+  the project Config tab must not blank because of it. `perun.js` keeps the DOM:
+  `viewAgents()` renders, and only the list is rebuilt on a keystroke so the caret
+  stays in the box.
 * `web/js/card_controls.js` - the project card's run-control decision, moved out
   of `perun.js` so `node --test` can cover it: `runControlSpec(run)` returns
   **Run** for no run and **Stop** for any active run (a headless cancel, or closing
@@ -2991,12 +2996,19 @@ session**), `perun_await_operator` (**wait again on an already-asked question**)
   following the service's ladder and downgrades; skips when `node` is unavailable.
 * `test_js_session_pick.py` - runs `node web/js/session_pick.test.js` and asserts
   `session_pick.js` loads before `perun.js`; skips when `node` is unavailable.
-* `test_js_agents_view.py` - runs `node --test web/js/agents_view.test.js`, asserts
-  the module loads before `perun.js`, that the page searches through the module's
-  rules instead of an inline filter, that typing rebuilds only the list (so the caret
-  stays in the box), that the search box is a real input in the card and not a
+* `test_js_agents_view.py` - runs `node --test web/js/agents_view.test.js` and
+  `web/js/perun_guard.test.js`, asserts the module loads before `perun.js`, that the
+  page searches through the module's rules instead of an inline filter, that typing
+  rebuilds only the list (so the caret stays in the box), that the count line counts
+  the visible rows rather than the machine-wide list, that every budget badge goes
+  through one accessor, that the search box is a real input in the card and not a
   browser find, and that the roster still has one home (`viewAgents`, no
   `agentRosterSettingsCard`); skips when `node` is unavailable.
+* `web/js/perun_guard.test.js` - slices `agentSlotsBadge()` out of `perun.js` (which
+  needs a browser to load) and covers its three states: module absent, module present
+  but too old to have `slotsBadge()`, and module loaded (delegation, warning colours
+  included). A stale cached module is the case the guard exists for, so it is the
+  case tested.
 * `test_js_skills_view.py` - runs `node --test web/js/skills_view.test.js`, asserts
   the module loads before `perun.js`, that `#/skills` is routed and in the nav,
   that the task picker only offers what the module marks selectable, that one

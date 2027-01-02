@@ -64,9 +64,24 @@ def test_every_registered_badge_goes_through_the_pure_rule():
     # guarded accessor that defines them.
     assert src.count("agentSlotsBadge(") == 4
     # Exactly one call into the node-tested rule, behind the module guard.
-    assert src.count("AgentsView.slotsBadge(") == 1
+    assert src.count("view.slotsBadge(") == 1
     # `Number(null)` is 0: an unmeasured runtime must never be coerced to a count.
     assert "Number(slots.registered)" not in src
+
+
+def test_perun_guard_js():
+    """The accessor in `perun.js` degrades instead of blanking the panel."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    res = subprocess.run(
+        [node, "--test", str(JS_DIR / "perun_guard.test.js")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
 
 
 def test_the_count_line_counts_the_rows_it_is_showing():

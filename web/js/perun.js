@@ -4060,14 +4060,16 @@ async function proposalsCard(detail) {
 }
 
 /* The roster's budget badge, through one guarded entry point.
-   `agents_view.js` is a separate module; if it ever fails to load (a stale cache,
-   a broken deploy) a roster panel must degrade to "N installed" rather than
-   blanking the tab it sits on. The rule itself is node-tested in that module. */
+   `agents_view.js` is a separate module; if it ever fails to load - or is an older
+   cached copy that predates `slotsBadge()` - a roster panel must degrade to
+   "N installed" rather than blanking the tab it sits on. The rule itself is
+   node-tested in that module; `web/js/perun_guard.test.js` covers this guard. */
 function agentSlotsBadge(slots) {
-    if (typeof AgentsView === 'undefined' || !AgentsView) {
+    const view = typeof AgentsView === 'undefined' ? null : AgentsView;
+    if (!view || typeof view.slotsBadge !== 'function') {
         return { text: `${(slots && slots.installed) || 0} installed`, cls: 'badge' };
     }
-    return AgentsView.slotsBadge(slots);
+    return view.slotsBadge(slots);
 }
 
 async function renderAgentCatalogPanel(host, slug) {

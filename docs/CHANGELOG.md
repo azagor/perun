@@ -4,7 +4,17 @@ All notable changes are recorded here. Single source of truth for release notes.
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Fixed
+
+* **The badge guard covers the case it was written for, and is tested.** A cached
+  `agents_view.js` that predates `slotsBadge()` used to pass the old guard - the
+  module existed, so the check succeeded and the call threw - which is the one
+  failure a "stale cache" guard has to survive. The accessor now also requires the
+  method to be a function, and `web/js/perun_guard.test.js` pins all three states
+  (module absent, module too old, module loaded) by slicing the accessor out of
+  `perun.js`, which needs a browser to load. The technical document and CODEMAP now
+  name the accessor and state plainly that the Agents page needs the module, while
+  the Settings pointer and the Config tab degrade instead.
 
 ## v0.25.2
 
